@@ -302,3 +302,31 @@ fn ergebnis_aus_aelterem_format_und_quellen() {
     assert_eq!(sources_of(&m), vec!["[Reglement.pdf] Art. 12 Absenzen".to_string()]);
     assert!(same_args("{\"frage\":\"Absenzen\"}", &json!({ "frage": "Absenzen" })) && !same_args("{\"frage\":\"x\"}", &json!({ "frage": "Absenzen" })));
 }
+
+#[test]
+fn kein_werkzeug_faellt_weg_auch_bei_vielen_funktionen() {
+    // Wie im Konto beim Test der Beta: Proxmox und Moodle mit vielen Funktionen, NetBox zuletzt
+    let specs = |prefix: &str, n: usize| (0..n).map(|i| json!({ "name": format!("{prefix}_{i}"), "description": "x" })).collect::<Vec<_>>();
+    let list = json!([
+        { "id": "ask_usertools", "name": "ASK-UserTools", "specs": specs("user", 5) },
+        { "id": "moodle", "name": "Moodle", "specs": specs("moodle", 14) },
+        { "id": "server:proxmox", "name": "ProxmoxProduktiv", "specs": specs("proxmox", 120) },
+        { "id": "server:netbox", "name": "NetBox", "specs": [{ "name": "get_device", "description": "Gerät" }, { "name": "proxmox", "description": "heisst wie ein Werkzeug" }] },
+    ]);
+    let tools = parse_tools(&list);
+    let f = functions_of(&tools, &parameters_of(&list));
+    assert!(f.len() <= MAX_FUNCTIONS);
+    let keys: Vec<&str> = f.iter().map(|x| x.key.as_str()).collect();
+    assert!(keys.contains(&"ask__get_device"), "NetBox ist dabei: {keys:?}");
+    assert!(keys.contains(&"ask__proxmox") && f.iter().find(|x| x.key == "ask__proxmox").unwrap().is_task(), "Proxmox als Auftrag");
+    assert!(keys.contains(&"ask__netbox__proxmox"), "gleicher Name wie ein Auftrag bekommt das Werkzeug davor: {keys:?}");
+    assert!(keys.contains(&"ask__moodle_0") && keys.contains(&"ask__user_4"), "kleine Werkzeuge bleiben einzeln");
+    for t in &tools {
+        assert!(f.iter().any(|x| x.tool_id == t.id), "{} fehlt", t.name);
+    }
+    // Zu viele kleine zusammen: die grössten werden zum Auftrag, bis alles passt
+    let many: Vec<Value> = (0..5).map(|k| json!({ "id": format!("t{k}"), "name": format!("T{k}"), "specs": specs(&format!("f{k}"), 12) })).collect();
+    let tools = parse_tools(&Value::Array(many));
+    let f = functions_of(&tools, &HashMap::new());
+    assert!(f.len() <= MAX_FUNCTIONS && tools.iter().all(|t| f.iter().any(|x| x.tool_id == t.id)), "{}", f.len());
+}

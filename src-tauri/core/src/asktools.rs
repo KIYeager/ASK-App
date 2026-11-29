@@ -33,6 +33,8 @@ use std::time::Duration;
 pub const PREFIX: &str = "ask__";
 /// Höchstens so viele Funktionen an einmal (jede verlängert jede Anfrage)
 const MAX_FUNCTIONS: usize = 40;
+/// Hat ein Werkzeug mehr Funktionen, bekommt das Modell es als Auftrag in Worten (wie einen MCP-Server)
+const MAX_DIRECT_PER_TOOL: usize = 15;
 /// Ein Aufruf dauert höchstens so lange (der Server kann langsam sein; die App wartet auf den Chat, nicht auf einen Strom)
 const TIMEOUT_S: u64 = 600;
 /// Funktionen, die die App selbst anbietet
@@ -144,18 +146,31 @@ fn parameters_of(data: &Value) -> HashMap<(String, String), Value> {
     map
 }
 
+/// Welche Werkzeuge das Modell als Auftrag in Worten bekommt statt Funktion für Funktion: MCP-Server immer (ASK nennt
+/// ihre Parameter nicht), Werkzeuge mit sehr vielen Funktionen (z. B. ein OpenAPI-Server für Proxmox) ebenfalls, und
+/// danach die grössten, bis alle zusammen in `MAX_FUNCTIONS` passen. So fällt kein gewähltes Werkzeug weg.
+fn task_form(tools: &[AskTool]) -> Vec<bool> {
+    let mut task: Vec<bool> = tools.iter().map(|t| t.mcp || t.functions.len() > MAX_DIRECT_PER_TOOL).collect();
+    let count = |task: &[bool]| tools.iter().zip(task).map(|(t, &k)| if k { 1 } else { t.functions.len() }).sum::<usize>();
+    while count(&task) > MAX_FUNCTIONS {
+        let Some(i) = (0..tools.len()).filter(|&i| !task[i] && tools[i].functions.len() > 1).max_by_key(|&i| tools[i].functions.len()) else { break };
+        task[i] = true;
+    }
+    task
+}
+
 /// Werkzeuge für das Modell der App aus den gewählten Werkzeugen
 fn functions_of(tools: &[AskTool], params: &HashMap<(String, String), Value>) -> Vec<AskFunction> {
     let mut raw: Vec<AskFunction> = Vec::new();
-    for t in tools {
-        if t.mcp {
-            let list = t.functions.iter().map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} ({})", take_chars(d, 120)) }).collect::<Vec<_>>().join("; ");
+    for (t, as_task) in tools.iter().zip(task_form(tools)) {
+        if as_task {
+            let list = t.functions.iter().map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} ({})", take_chars(d, 80)) }).collect::<Vec<_>>().join("; ");
             raw.push(AskFunction {
                 key: String::new(),
                 tool_id: t.id.clone(),
                 tool_name: t.name.clone(),
                 name: String::new(),
-                description: format!("{}{}", t.description, if list.is_empty() { String::new() } else { format!(" Funktionen: {list}.") }),
+                description: take_chars(&format!("{}{}", t.description, if list.is_empty() { String::new() } else { format!(" Funktionen: {list}.") }), 1500),
                 parameters: json!({ "type": "object", "properties": {
                     "auftrag": { "type": "string", "description": format!("Was ASK mit «{}» erledigen soll, in ganzen Sätzen und mit allen Angaben (Namen, Nummern, Zeitraum)", t.name) },
                 }, "required": ["auftrag"] }),
@@ -167,13 +182,16 @@ fn functions_of(tools: &[AskTool], params: &HashMap<(String, String), Value>) ->
             raw.push(AskFunction { key: String::new(), tool_id: t.id.clone(), tool_name: t.name.clone(), name: name.clone(), description: description.clone(), parameters });
         }
     }
-    // Name für das Modell: ask__<funktion>, bei gleichen Namen mit dem Werkzeug davor; MCP: ask__<server>
-    let names: Vec<String> = raw.iter().map(|f| f.name.clone()).collect();
+    // Name für das Modell: Auftrag ask__<werkzeug>; Funktion ask__<funktion>, mit dem Werkzeug davor, wenn der Name
+    // doppelt vorkommt oder wie ein Auftrag heisst
+    let tool_key = |id: &str| sanitize(id.trim_start_matches("server:mcp:").trim_start_matches("server:"));
+    let task_keys: HashSet<String> = raw.iter().filter(|f| f.is_task()).map(|f| tool_key(&f.tool_id)).collect();
+    let names: Vec<String> = raw.iter().filter(|f| !f.is_task()).map(|f| f.name.clone()).collect();
     for f in raw.iter_mut() {
         let base = if f.is_task() {
-            sanitize(f.tool_id.trim_start_matches("server:mcp:"))
-        } else if names.iter().filter(|n| **n == f.name).count() > 1 {
-            format!("{}__{}", sanitize(f.tool_id.trim_start_matches("server:")), sanitize(&f.name))
+            tool_key(&f.tool_id)
+        } else if names.iter().filter(|n| **n == f.name).count() > 1 || task_keys.contains(&sanitize(&f.name)) {
+            format!("{}__{}", tool_key(&f.tool_id), sanitize(&f.name))
         } else {
             sanitize(&f.name)
         };
