@@ -82,11 +82,11 @@ const saved = [
 // Werkzeug aus ASK (E90): ?werkzeug=1 zeigt einen Aufruf von NetBox mit Ergebnis
 if (params.get('werkzeug') === '1') {
   saved.push(
-    { role: 'user', content: 'Welche IP und welches VLAN hat llm-ps04?', time: now - 60000 },
-    { role: 'assistant', content: '', stats: stats(90), calls: [{ id: 'n1', name: 'ask__get_device', label: 'ASK: NetBox', detail: 'get_device: llm-ps04' }] },
-    { role: 'tool', id: 'n1', ok: true, summary: '{"name":"llm-ps04","ip":"10.20.30.44/24","vlan":"120 Server"}',
-      output: 'Werkzeug: NetBox (get_device) (ASK)\nParameter: {"name":"llm-ps04"}\nDauer: 3.2 s\n\nErgebnis:\n{"name":"llm-ps04","ip":"10.20.30.44/24","vlan":"120 Server","site":"Lorraine"}' },
-    { role: 'assistant', content: '**llm-ps04** hat die IP `10.20.30.44/24` im VLAN **120 (Server)**, Standort Lorraine. (Werkzeug: NetBox aus ASK)', stats: stats(200), calls: [] },
+    { role: 'user', content: 'Welche IP und welches VLAN hat server-01?', time: now - 60000 },
+    { role: 'assistant', content: '', stats: stats(90), calls: [{ id: 'n1', name: 'ask__get_device', label: 'ASK: NetBox', detail: 'get_device: server-01' }] },
+    { role: 'tool', id: 'n1', ok: true, summary: '{"name":"server-01","ip":"192.0.2.44/24","vlan":"120"}',
+      output: 'Werkzeug: NetBox (get_device) (ASK)\nParameter: {"name":"server-01"}\nDauer: 3.2 s\n\nErgebnis:\n{"name":"server-01","ip":"192.0.2.44/24","vlan":"120","site":"Standort A"}' },
+    { role: 'assistant', content: '**server-01** hat die IP `192.0.2.44/24` im VLAN **120**, Standort A. (Werkzeug: NetBox aus ASK)', stats: stats(200), calls: [] },
   );
 }
 if (params.get('quellen')) {

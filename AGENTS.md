@@ -29,3 +29,12 @@ Auf `main` kommen laufend Commits dazu, auch ohne dass jemand daran arbeitet: Na
 2. **Vor dem Push und vor dem PR:** nochmals `git fetch origin main`. Ist `main` weiter als die Basis deines Branches (`git log --oneline HEAD..origin/main` zeigt etwas), `origin/main` in den Branch mergen (nicht rebasen, kein Force-Push auf fremde Branches), Konflikte lösen, Lint und Tests erneut laufen lassen.
 3. **Vor dem Mergen:** direkt davor prüfen, ob `main` seit dem letzten Lauf der CI neue Commits hat (PR-Status «hinter `main`» oder `git log HEAD..origin/main`). Wenn ja: `main` in den Branch mergen, pushen und die CI auf diesem Stand abwarten. Erst mergen, wenn alle Prüfungen auf dem aktuellen Kopf des PRs grün sind und es keinen Konflikt gibt.
 4. **Nach dem Merge:** `git fetch origin main`; der Commit «Version …» des Release-Workflows gehört zur Basis der nächsten Arbeit.
+
+## Öffentliches Repository: keine Zugangsdaten
+
+Das Repository ist öffentlich, die ganze Git-Historie auch. Geschützt ist ASK durch die Anmeldung bei Open WebUI.
+
+- Nie Passwörter, Tokens, API-Schlüssel, private Schlüssel oder andere Zugangsdaten committen, auch nicht in Tests, Doku oder PR-Texten. Test-Tokens sind erkennbar erfunden (z. B. `gh-test-token`).
+- Welche Werkzeuge und Dienste es gibt (z. B. NetBox) und die Adresse von ASK dürfen dastehen.
+- Erfundene Beispiele mit Platzhaltern schreiben: Geräte wie `server-01`, IP-Adressen aus `192.0.2.0/24`, E-Mail-Adressen unter `example.org`.
+- Vor dem Push `git diff origin/main` auf Zugangsdaten durchsehen.

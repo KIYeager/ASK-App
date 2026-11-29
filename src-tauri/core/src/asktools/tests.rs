@@ -145,29 +145,29 @@ async fn vorgaben_des_modells_und_auswahl_im_chat() {
 async fn netbox_laeuft_in_ask_mit_eigener_anfrage() {
     let script = vec![
         json!({ "content": "", "done": false, "statusHistory": [{ "description": "Frage NetBox ab", "done": false }] }),
-        json!({ "content": "", "done": false, "output": [call("x1", "get_device", "{\"name\":\"llm-ps04\"}", "in_progress")] }),
-        json!({ "content": "", "done": false, "output": [call("x1", "get_device", "{\"name\":\"llm-ps04\"}", "completed"),
-            output("x1", "{\"name\":\"llm-ps04\",\"ip\":\"10.20.30.44/24\",\"vlan\":\"120 Server\",\"site\":\"Lorraine\"}")] }),
+        json!({ "content": "", "done": false, "output": [call("x1", "get_device", "{\"name\":\"server-01\"}", "in_progress")] }),
+        json!({ "content": "", "done": false, "output": [call("x1", "get_device", "{\"name\":\"server-01\"}", "completed"),
+            output("x1", "{\"name\":\"server-01\",\"ip\":\"192.0.2.44/24\",\"vlan\":\"120\",\"site\":\"Standort A\"}")] }),
     ];
     let m = mock(script, started()).await;
     let t = tools_for(&m).await;
     t.specs(&["server:netbox".into()]);
     let (c, seen) = ctx();
-    let r = t.run("ask__get_device", &json!({ "name": "llm-ps04" }), &c).await;
+    let r = t.run("ask__get_device", &json!({ "name": "server-01" }), &c).await;
     assert!(r.ok, "{}", r.output);
-    assert!(r.output.contains("Ergebnis von «NetBox (get_device)» aus ASK") && r.output.contains("10.20.30.44/24") && r.output.contains("120 Server"), "{}", r.output);
+    assert!(r.output.contains("Ergebnis von «NetBox (get_device)» aus ASK") && r.output.contains("192.0.2.44/24") && r.output.contains("120"), "{}", r.output);
     let d = r.display.clone().unwrap();
-    assert!(d.contains("Werkzeug: NetBox (get_device) (ASK)") && d.contains("Parameter: {\"name\":\"llm-ps04\"}") && d.contains("Lorraine"), "{d}");
+    assert!(d.contains("Werkzeug: NetBox (get_device) (ASK)") && d.contains("Parameter: {\"name\":\"server-01\"}") && d.contains("Standort A"), "{d}");
     assert!(seen.lock().iter().any(|s| s.starts_with("Frage NetBox ab")), "Fortschritt: {:?}", seen.lock());
     assert!(seen.lock().iter().any(|s| s.starts_with("NetBox: Frage NetBox ab")), "Status aus ASK: {:?}", seen.lock());
-    assert_eq!(describe("ask__get_device", &json!({ "name": "llm-ps04" })), Some(("ASK: NetBox".to_string(), "get_device: llm-ps04".to_string())));
+    assert_eq!(describe("ask__get_device", &json!({ "name": "server-01" })), Some(("ASK: NetBox".to_string(), "get_device: server-01".to_string())));
     let reqs = m.server.reqs.lock().clone();
     let sent = reqs.iter().find(|r| r.path == "/api/chat/completions").unwrap().json();
     assert_eq!(sent["tool_ids"], json!(["server:netbox"]), "nur dieses Werkzeug");
     assert!(sent.get("tools").is_none(), "ohne Werkzeuge der App, sonst führt ASK nichts aus");
     assert!(sent["parent_id"].is_null() && sent["user_message"]["role"] == "user" && sent["session_id"].is_string());
     assert_eq!(sent["id"], json!(m.answer.lock().clone()));
-    assert!(js_string(&sent["messages"][1]["content"]).contains("get_device") && js_string(&sent["messages"][1]["content"]).contains("\"name\":\"llm-ps04\""));
+    assert!(js_string(&sent["messages"][1]["content"]).contains("get_device") && js_string(&sent["messages"][1]["content"]).contains("\"name\":\"server-01\""));
     assert!(reqs.iter().any(|r| r.method == "POST" && r.path == "/api/tasks/chat/c1/stop"), "Aufgabe angehalten, sobald das Ergebnis da ist");
     assert!(reqs.iter().any(|r| r.method == "DELETE" && r.path == "/api/v1/chats/c1"), "kurzer Chat gelöscht");
     assert!(!js_string(&crate::settings::get(LEFTOVER_KEY)).contains("c1"), "nichts bleibt liegen");
@@ -176,19 +176,19 @@ async fn netbox_laeuft_in_ask_mit_eigener_anfrage() {
 
 #[tokio::test]
 async fn mcp_server_mit_auftrag() {
-    let script = vec![json!({ "done": true, "running": false, "content": "llm-ps04 ist erreichbar, Last 12 %.", "output": [
-        call("m1", "monitoring_host_status", "{\"host\":\"llm-ps04\"}", "completed"), output("m1", "up, load 0.12"),
-        { "type": "message", "content": [{ "type": "output_text", "text": "llm-ps04 ist erreichbar, Last 12 %." }] } ] })];
+    let script = vec![json!({ "done": true, "running": false, "content": "server-01 ist erreichbar, Last 12 %.", "output": [
+        call("m1", "monitoring_host_status", "{\"host\":\"server-01\"}", "completed"), output("m1", "up, load 0.12"),
+        { "type": "message", "content": [{ "type": "output_text", "text": "server-01 ist erreichbar, Last 12 %." }] } ] })];
     let m = mock(script, started()).await;
     let t = tools_for(&m).await;
     t.specs(&["server:mcp:monitoring".into()]);
     let (c, _) = ctx();
-    let r = t.run("ask__monitoring", &json!({ "auftrag": "Status von llm-ps04" }), &c).await;
+    let r = t.run("ask__monitoring", &json!({ "auftrag": "Status von server-01" }), &c).await;
     assert!(r.ok, "{}", r.output);
-    assert!(r.output.contains("monitoring_host_status") && r.output.contains("up, load 0.12") && r.output.contains("Zusammenfassung von ASK:\nllm-ps04 ist erreichbar"), "{}", r.output);
+    assert!(r.output.contains("monitoring_host_status") && r.output.contains("up, load 0.12") && r.output.contains("Zusammenfassung von ASK:\nserver-01 ist erreichbar"), "{}", r.output);
     let sent = m.server.reqs.lock().iter().find(|r| r.path == "/api/chat/completions").unwrap().json();
     assert_eq!(sent["tool_ids"], json!(["server:mcp:monitoring"]));
-    assert!(js_string(&sent["messages"][1]["content"]).contains("Status von llm-ps04"));
+    assert!(js_string(&sent["messages"][1]["content"]).contains("Status von server-01"));
     assert!(!t.run("ask__monitoring", &json!({ "auftrag": " " }), &c).await.ok, "leerer Auftrag");
 }
 
@@ -305,12 +305,12 @@ fn ergebnis_aus_aelterem_format_und_quellen() {
 
 #[test]
 fn kein_werkzeug_faellt_weg_auch_bei_vielen_funktionen() {
-    // Wie im Konto beim Test der Beta: Proxmox und Moodle mit vielen Funktionen, NetBox zuletzt
+    // Ein Werkzeugserver mit sehr vielen Funktionen und kleinere Werkzeuge; NetBox zuletzt
     let specs = |prefix: &str, n: usize| (0..n).map(|i| json!({ "name": format!("{prefix}_{i}"), "description": "x" })).collect::<Vec<_>>();
     let list = json!([
         { "id": "ask_usertools", "name": "ASK-UserTools", "specs": specs("user", 5) },
         { "id": "moodle", "name": "Moodle", "specs": specs("moodle", 14) },
-        { "id": "server:proxmox", "name": "ProxmoxProduktiv", "specs": specs("proxmox", 120) },
+        { "id": "server:proxmox", "name": "Virtualisierung", "specs": specs("proxmox", 120) },
         { "id": "server:netbox", "name": "NetBox", "specs": [{ "name": "get_device", "description": "Gerät" }, { "name": "proxmox", "description": "heisst wie ein Werkzeug" }] },
     ]);
     let tools = parse_tools(&list);
