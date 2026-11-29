@@ -448,6 +448,14 @@ pub fn assess_risk(name: &str, args: &Value, ctx: &RiskCtx) -> Option<Risk> {
         }
         return None;
     }
+    // Werkzeuge aus ASK (E90) laufen auf dem Server von ASK: im Modus «Nachfragen» vor jedem Aufruf fragen
+    if name.starts_with(crate::asktools::PREFIX) {
+        if mode != "alle" {
+            return None;
+        }
+        let detail = crate::asktools::describe(name, args).map(|(l, d)| format!("{l}: {d}")).unwrap_or_else(|| name.to_string());
+        return Some(Risk::new("ask-werkzeug", "Werkzeug aus ASK ausführen?", shorten(&detail, 300), "Das Werkzeug läuft auf dem Server von ASK."));
+    }
     // Docs (ENTSCHEIDE E81) ändern wie edit_file: im Projekt, mit Sicherung; nur im Modus «Nachfragen» eine Rückfrage
     if name == "doc_bearbeiten" {
         let Ok(rel) = crate::docs::doc_rel(&text_arg(args, "pfad")) else { return None };

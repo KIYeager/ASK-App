@@ -811,3 +811,53 @@ Alle Neuerungen seit 0.4.1 (E80 bis E88) wurden durchgesehen; was Arbeit verlier
 - **Web (Härtung):** Seiten und Suche haben einen eigenen HTTP-Client ohne automatische Weiterleitung; `Web::get` prüft jedes Ziel samt DNS, bevor es angefragt wird. Ein eigener DNS-Resolver, der lokale Adressen verwirft, wurde nicht gewählt: Er hätte auch einen Proxy der Schule im lokalen Netz gesperrt.
 
 Tests: `docsync.rs` (Neustart mit und ohne gespeicherten Stand, leer gelesene Datei, unbekannter Stand, andere Werkzeuge vor dem Speichern), `docs.rs` (Teile langer Docs, nichts still löschen, Namen), `docx.rs` (C#, Nummerierung über Codeblöcke, Klammern), `tests/docmd.test.js`, `sources.rs` (Klammern in Verweisen, gleiche Orte, einzelne Zeichen), `helpers.rs` («Nur aus Quellen»), `web.rs` (IPv6-Formen, Weiterleitung), `agent.rs` (Nebenfrage ohne Eingabe). Unter Windows noch offen wie in E81 bis E88, dazu: Verlassen eines Docs mit offenem Konflikt, Neustart mit einem geteilten Doc.
+
+## E90 Werkzeuge aus ASK
+
+Die Werkzeuge der Webseite von ASK (Python-Werkzeuge, OpenAPI-Werkzeugserver, MCP-Server) sollen in der App gleich funktionieren: Das Modell ruft sie selbst auf und antwortet mit dem Ergebnis. Die Analyse von Open WebUI 0.13.5 steht in `docs/WERKZEUGE_ANALYSE.md`. Das Wichtigste daraus:
+
+- ASK führt Server-Werkzeuge nur in einem gespeicherten Chat aus.
+- Schickt eine Anfrage eigene `tools` mit, wirkt `tool_ids` nicht. Beides in einer Anfrage zu mischen geht also nicht.
+- MCP-Server geben ihre Parameter nicht heraus.
+- Die Standard-Werkzeuge eines Modells (`info.meta.toolIds`) setzt die Oberfläche, nicht der Server.
+
+Gewählt ist Weg A + B. Die Schleife bleibt in der App, und jeder Aufruf eines Server-Werkzeugs wird eine eigene, kurze Anfrage an ASK. Die App schickt sie so, wie die Webseite einen neuen Chat beginnt: `parent_id: null`, `user_message`, `id`, `session_id`, `tool_ids` = nur dieses Werkzeug, ohne eigene `tools`. ASK antwortet sofort mit der Aufgabe. Die App liest den Chat (`/api/v1/chats/{id}`: `statusHistory`, `output` mit `function_call`/`function_call_output`, sonst die Blöcke `<details type="tool_calls">`), bis das Ergebnis da ist. Danach hält sie die Aufgabe an (`/api/tasks/chat/{id}/stop`) und löscht den Chat. Ein Chat, der nach einem Absturz liegen bleibt, steht in der Einstellung `askToolChats` und wird bei der nächsten Anmeldung gelöscht.
+
+- **A, Funktion** (Python-Werkzeuge, OpenAPI-Server): Das Modell der App bekommt `ask__<funktion>` mit den echten Parametern aus der Liste. ASK erhält die Anweisung, genau diese Funktion mit genau diesen Argumenten aufzurufen. Sobald ihr Ergebnis im Chat steht, ist der Aufruf fertig; auf den Schlusstext des Modells in ASK wartet die App nicht. Ändert ASK die Argumente trotzdem, steht das im Ergebnis.
+- **B, Auftrag** (MCP-Server): `ask__<server>` mit `auftrag`. ASK erledigt ihn mit den Funktionen des Servers. Zurück kommen alle Aufrufe mit Ergebnis und die Zusammenfassung von ASK. Die Namen der Funktionen (`/api/v1/tools/id/{id}/specs`, höchstens 15 s) stehen in der Beschreibung.
+
+**Welche an sind:** Zuerst gelten die Vorgaben des gewählten Modells. Darüber liegt die Auswahl im Chat, gespeichert als `askTools: { "<id>": true|false }` am Chat. Im Eingabefeld heisst sie «Werkzeuge» und funktioniert wie das «+»-Menü der Webseite. Es zählt nur, was ASK in `/api/v1/tools/` für das Konto führt, und nur solange die Einstellung «Werkzeuge aus ASK» an ist.
+
+**Was nicht angeboten wird:**
+- Flux, das seinen eigenen Weg hat (E31).
+- Abgeschaltete Werkzeuge.
+- MCP-Server, deren eigene Anmeldung im Browser fehlt.
+- Werkzeuge im Planmodus.
+
+Ohne Projekt sind die Werkzeuge erlaubt (sie ändern nichts am Laptop). Rückfragen der App gibt es wie bei anderen Werkzeugen nur im Modus «Nachfragen». Verlangt ASK selbst eine Freigabe (Admin-Einstellung), fragt die App die Person und gibt die Antwort über `/resolve` weiter.
+
+**Rechte und Zugangsdaten:**
+- Die App schickt nur ihr Token an ASK.
+- Valves und Tokens der Werkzeuge bleiben auf dem Server.
+- Die Rechte prüft ASK bei jeder Anfrage selbst.
+- `/api/v1/tools/id/{id}/mcp/app/rpc` benutzt die App nicht, weil er eine vom Server signierte Bindung verlangt.
+
+**Anzeige:**
+- Während des Aufrufs: «Frage NetBox ab … 3 s» bzw. die Status-Meldung des Werkzeugs aus ASK.
+- Danach im aufklappbaren Block: Werkzeug, Parameter, Dauer und Ergebnis, bei MCP jeder Aufruf.
+- Fehler gehen als verständlicher Text an das Modell, mit dem Hinweis, nicht zu raten. Gemeint sind Fehler des Werkzeugs, Fehler von ASK oder LiteLLM, kein Recht, kein Aufruf und Zeitüberschreitung.
+
+**Zeitlimit:** Ein Aufruf darf 10 Minuten dauern. Die App wartet dabei auf den Chat und nicht auf einen offenen Datenstrom; ein langsames Werkzeug reisst so nichts ab. «Timeout on reading data from socket» kommt von LiteLLM und lässt sich nur dort einstellen (Analyse, Abschnitt 6).
+
+**Offen:** Ohne Redis in ASK steht `output` erst am Ende im Chat. Dann zeigt die App bis zum Ergebnis nur die Status-Meldungen, und bei Form A wartet sie auf das Ende der Antwort in ASK.
+
+Tests: `asktools/tests.rs` mit einem Nachbau von Open WebUI 0.13.5. Er deckt ab:
+- Liste mit Rechten, Vorgaben und Auswahl.
+- NetBox mit Fortschritt, Anhalten und Löschen.
+- MCP-Auftrag.
+- Fehler des Werkzeugs, Fehler von LiteLLM, 403 und Modell ohne Aufruf.
+- Zeitüberschreitung und Stopp.
+- Freigabe ja und nein.
+- Älteres Format mit Quellen.
+
+Dazu kommt `agent.rs` mit NetBox und Datei in einem Auftrag sowie dem Ausschalten im Chat. Von Hand: `docs/WERKZEUGE_TEST.md`.

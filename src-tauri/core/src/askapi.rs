@@ -931,6 +931,9 @@ pub struct Model {
     pub vision: Option<bool>,
     /// Grösse des Kontextfensters in Token, falls ASK oder der Modellserver sie nennt; sonst 0
     pub context: i64,
+    /// Standard-Werkzeuge des Modells in ASK (`info.meta.toolIds`, ENTSCHEIDE E90)
+    #[serde(default, rename = "toolIds", skip_serializing_if = "Vec::is_empty")]
+    pub tool_ids: Vec<String>,
 }
 
 /// Angemeldetes Konto
@@ -1670,6 +1673,7 @@ impl AskSession {
                     name,
                     vision: m.pointer("/info/meta/capabilities/vision").filter(|v| !v.is_null()).map(truthy),
                     context: context_of(m),
+                    tool_ids: m.pointer("/info/meta/toolIds").and_then(Value::as_array).map(|a| a.iter().map(js_string).filter(|t| !t.is_empty()).collect()).unwrap_or_default(),
                 }
             })
             .collect();
@@ -2383,7 +2387,7 @@ mod tests {
                 Resp::json(200, &json!({ "name": "Anna", "role": "user", "permissions": { "features": { "web_search": true } } }))
             } else if p == "/api/models" {
                 Resp::json(200, &json!({ "data": [
-                    { "id": "a", "name": "Modell A", "info": { "meta": { "capabilities": { "vision": true } }, "params": { "num_ctx": 32768 } } },
+                    { "id": "a", "name": "Modell A", "info": { "meta": { "capabilities": { "vision": true }, "toolIds": ["server:netbox", ""] }, "params": { "num_ctx": 32768 } } },
                     { "id": "b", "info": { "meta": { "hidden": true } } },
                     { "id": "c" },
                 ] }))
@@ -2403,8 +2407,8 @@ mod tests {
         assert!(ask.web_search());
         let models = ask.models();
         assert_eq!(models.len(), 2);
-        assert_eq!(models[0], Model { id: "a".into(), name: "Modell A".into(), vision: Some(true), context: 32768 });
-        assert_eq!(models[1], Model { id: "c".into(), name: "c".into(), vision: None, context: 0 });
+        assert_eq!(models[0], Model { id: "a".into(), name: "Modell A".into(), vision: Some(true), context: 32768, tool_ids: vec!["server:netbox".into()] });
+        assert_eq!(models[1], Model { id: "c".into(), name: "c".into(), vision: None, context: 0, tool_ids: vec![] });
     }
 
     /// Nachgebaute ASK-Seite für `check`

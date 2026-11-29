@@ -658,6 +658,8 @@ pub struct AgentOptions {
     pub visual: Option<Arc<dyn VisualTools>>,
     pub web: Option<Arc<Web>>,
     pub images: Option<Arc<Images>>,
+    /// Werkzeuge aus ASK (asktools.rs, ENTSCHEIDE E90); nur angeboten, wenn die Einstellung an ist
+    pub ask_tools: Option<Arc<crate::asktools::AskTools>>,
     /// Rückfrage vor Aktionen nach aussen und vor dem Zurücksetzen; ohne: immer Nein
     pub confirm: Option<ConfirmFn>,
     /// Anhang → data-URL für das Modell
@@ -720,6 +722,7 @@ impl AgentOptions {
             visual: None,
             web: None,
             images: None,
+            ask_tools: None,
             confirm: None,
             get_image_url: None,
             get_vision: Arc::new(|| None),
@@ -1034,6 +1037,7 @@ impl Agent {
             "textMode": g.text_mode_for.contains(&model),
             "goal": if truthy(&g.chat["goal"]) { g.chat["goal"].clone() } else { Value::Null },
             "pinned": truthy(&g.chat["pinned"]), "context": context,
+            "askTools": g.chat.get("askTools").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({})),
             // Beginn des laufenden Auftrags: Wer in einen Chat wechselt, der schon arbeitet, sieht die richtige Dauer
             "started": if self.running() { self.turn_started.load(Ordering::SeqCst) } else { 0 },
         })
@@ -1283,6 +1287,43 @@ impl Agent {
             chat["title"] = json!(clean);
             if let Some(o) = chat.as_object_mut() { o.remove("titleAuto"); } // selbst benannt: ASK ändert ihn nicht mehr
         })
+    }
+
+    /// Auswahl der Werkzeuge aus ASK in diesem Chat (`{ "<id>": true|false }`, E90); fehlt eine, gilt die Vorgabe des Modells
+    pub fn ask_tool_choice(&self) -> Value {
+        self.inner.lock().chat.get("askTools").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}))
+    }
+
+    /// Kennungen der Werkzeuge aus ASK, die in diesem Chat an sind
+    fn ask_tool_ids(&self, model: &str) -> Vec<String> {
+        self.o.ask_tools.as_ref().map(|t| t.active(model, &self.ask_tool_choice())).unwrap_or_default()
+    }
+
+    fn ask_tools_hint(&self, model: &str, specs: &[Value]) -> String {
+        let offered = specs.iter().any(|s| s["function"]["name"].as_str().is_some_and(|n| n.starts_with(crate::asktools::PREFIX)));
+        match self.o.ask_tools.as_ref().filter(|_| offered) {
+            Some(t) => t.hint(&self.ask_tool_ids(model)),
+            None => String::new(),
+        }
+    }
+
+    /// Werkzeug aus ASK in diesem Chat an- oder ausschalten; None: wieder wie die Vorgabe des Modells
+    pub fn set_ask_tool(&self, id: &str, on: Option<bool>) {
+        {
+            let mut g = self.inner.lock();
+            if !g.chat["askTools"].is_object() {
+                g.chat["askTools"] = json!({});
+            }
+            let o = g.chat["askTools"].as_object_mut().expect("Objekt");
+            match on {
+                Some(v) => { o.insert(id.to_string(), json!(v)); }
+                None => { o.shift_remove(id); }
+            }
+            if o.is_empty() {
+                if let Some(c) = g.chat.as_object_mut() { c.shift_remove("askTools"); }
+            }
+        }
+        self.save();
     }
 
     pub fn pin(&self, folder: &str, id: &str, on: bool) -> bool {
@@ -1825,12 +1866,17 @@ impl Agent {
         if (self.o.get_thinking)() == "standard" {
             specs.push(effort_tool());
         }
+        // Werkzeuge aus ASK (E90): Vorgaben des Modells und Auswahl im Chat; laufen auf dem Server von ASK.
+        // Im Planmodus nicht (sie können nach aussen wirken).
+        if let Some(t) = self.o.ask_tools.as_ref() {
+            specs.extend(t.specs(&self.ask_tool_ids(&model)));
+        }
         if plan {
             specs.push(plan_tool());
             specs.retain(|s| PLAN_ALLOWED.contains(&name_of(s).as_str()));
         }
         if free {
-            specs.retain(|s| FREE_ALLOWED.contains(&name_of(s).as_str()));
+            specs.retain(|s| FREE_ALLOWED.contains(&name_of(s).as_str()) || name_of(s).starts_with(crate::asktools::PREFIX));
         }
         let sent_images = AtomicBool::new(false);
         let request = |this: Arc<Agent>| {
@@ -2017,7 +2063,7 @@ impl Agent {
                 v
             } else if plan && !PLAN_ALLOWED.contains(&name.as_str()) {
                 "plan".to_string()
-            } else if free && !FREE_ALLOWED.contains(&name.as_str()) {
+            } else if free && !FREE_ALLOWED.contains(&name.as_str()) && !name.starts_with(crate::asktools::PREFIX) {
                 "frei".to_string()
             } else {
                 self.approve(call, signal).await
@@ -2044,7 +2090,19 @@ impl Agent {
             } else if let Some((batch, k)) = helper_runs.get(&id) {
                 batch.get(*k).await
             } else {
-                self.run_plain_tool(&id, &name, &arguments, signal, flux, memory, can_see).await
+                match self.o.ask_tools.as_ref().filter(|_| name.starts_with(crate::asktools::PREFIX)) {
+                    Some(t) => {
+                        let args = serde_json::from_str::<Value>(if arguments.trim().is_empty() { "{}" } else { &arguments }).unwrap_or(json!({}));
+                        let (me, call_id) = (self.clone(), id.clone());
+                        let ctx = crate::asktools::RunCtx {
+                            signal: signal.clone(),
+                            on_progress: Some(Arc::new(move |output: &str| me.event(json!({ "type": "tool-progress", "id": call_id, "output": clip(output, 4000) })))),
+                            confirm: self.o.confirm.clone(),
+                        };
+                        t.run(&name, &args, &ctx).await
+                    }
+                    None => self.run_plain_tool(&id, &name, &arguments, signal, flux, memory, can_see).await,
+                }
             };
             if result.ok && name == "write_file" {
                 if let Ok(a) = serde_json::from_str::<Value>(if arguments.is_empty() { "{}" } else { &arguments }) {
@@ -2124,6 +2182,7 @@ impl Agent {
             + &goal.map(goal_prompt).unwrap_or_default()
             + if plan { PLAN_PROMPT } else { "" }
             + if self.o.free { FREE_PROMPT } else { "" }
+            + &self.ask_tools_hint(model, specs)
             + &if text_mode { text_mode_prompt(specs) } else { String::new() };
         let image_url = if self.can_see() { self.o.get_image_url.clone() } else { None };
         let budget = if self.inner.lock().tight_for.contains(&chat_id) { TIGHT } else { NORMAL };
@@ -3351,6 +3410,50 @@ mod tests {
 
     fn tool_names(req: &ChatRequest) -> Vec<String> {
         req.tools.as_ref().unwrap().iter().map(|s| js_string(&s["function"]["name"])).collect()
+    }
+
+    // ---------- Werkzeuge aus ASK (E90) ----------
+
+    #[tokio::test]
+    async fn werkzeug_aus_ask_und_datei_in_einem_auftrag() {
+        use crate::asktools::tests::{call as ask_call, mock, output, started, tools_for};
+        let owui = mock(vec![json!({ "done": false, "output": [ask_call("x1", "get_device", "{\"name\":\"llm-ps04\"}", "completed"),
+            output("x1", "{\"ip\":\"10.20.30.44/24\",\"vlan\":\"120 Server\"}")] })], started()).await;
+        let tools = Arc::new(tools_for(&owui).await);
+        crate::settings::set(json!({ "askTools": true }));
+        let ask = Fake::new(vec![
+            calls(vec![call("a", "ask__get_device", json!({ "name": "llm-ps04" }))]),
+            calls(vec![call("b", "write_file", json!({ "path": "llm-ps04.md", "content": "IP 10.20.30.44/24, VLAN 120" }))]),
+            text("Erledigt."),
+        ]);
+        let t = make(ask, |o| { auto(o); o.ask_tools = Some(tools.clone()); });
+        *t.model.lock() = "ask-tfbern".into(); // Modell mit NetBox als Vorgabe
+        t.send("Welche IP und welches VLAN hat llm-ps04? Schreib es in eine Datei.").await;
+        let requests = t.ask.requests();
+        let names = tool_names(&requests[0]);
+        assert!(names.contains(&"ask__get_device".to_string()) && names.contains(&"write_file".to_string()), "beide Arten in derselben Anfrage: {names:?}");
+        assert!(js_string(&requests[0].messages[0]["content"]).contains("# Werkzeuge aus ASK"));
+        let tool_msg = requests[1].messages.iter().find(|m| m["role"] == "tool").unwrap();
+        assert!(js_string(&tool_msg["content"]).contains("10.20.30.44/24"), "Ergebnis aus ASK geht an das Modell: {tool_msg}");
+        let ends = t.events_of("tool-end");
+        assert_eq!(ends[0]["ok"], true, "{}", ends[0]);
+        assert!(js_string(&ends[0]["output"]).contains("Werkzeug: NetBox (get_device) (ASK)"));
+        let start = &t.events_of("tool-start")[0];
+        assert_eq!(start["label"], "ASK: NetBox");
+        assert!(t.events_of("tool-progress").iter().any(|e| js_string(&e["output"]).starts_with("Frage NetBox ab")));
+        assert_eq!(requests.len(), 3, "danach geht es mit dem Werkzeug der App weiter");
+        assert_eq!(tool_names(&requests[2]).len(), names.len());
+        assert!(owui.server.reqs.lock().iter().any(|r| r.path == "/api/chat/completions" && r.json()["tool_ids"] == json!(["server:netbox"])));
+
+        // Im Chat ausgeschaltet: nicht mehr angeboten
+        t.agent.set_ask_tool("server:netbox", Some(false));
+        assert_eq!(t.agent.state()["askTools"], json!({ "server:netbox": false }));
+        t.send("nochmals").await;
+        let last = t.ask.requests().last().cloned().unwrap();
+        assert!(!tool_names(&last).iter().any(|n| n.starts_with("ask__")));
+        assert!(!js_string(&last.messages[0]["content"]).contains("# Werkzeuge aus ASK"));
+        t.agent.set_ask_tool("server:netbox", None);
+        assert_eq!(t.agent.state()["askTools"], json!({}));
     }
 
     #[tokio::test]

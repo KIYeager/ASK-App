@@ -53,6 +53,7 @@ pub mod docx;
 pub mod docs;
 pub mod docsync;
 pub mod msgraph;
+pub mod asktools;
 
 // Welle 3
 pub mod agent;

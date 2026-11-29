@@ -65,7 +65,7 @@ Die Meldung `litellm.APIConnectionError … Timeout on reading data from socket`
 - **LiteLLM:** `timeout` bzw. `stream_timeout` pro Modell in `model_list` (oder `litellm_settings.request_timeout`); bei Proxys davor (nginx/Traefik) `proxy_read_timeout`.
 - **Open WebUI:** `AIOHTTP_CLIENT_TIMEOUT` (Standard 300 s, `env.py`, Zeile 598) für Modellanfragen, `AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER` für OpenAPI-Werkzeugserver (Standard wie oben), `AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA` (10 s, Laden der Spezifikation), `MCP_INITIALIZE_TIMEOUT` (10 s, Verbindung zum MCP-Server).
 
-Die App selbst bricht erst nach 5 Minuten ohne jedes Zeichen ab. Läuft ein Werkzeug auf dem Server (Wege A–C unten), wartet sie auf den Chat, nicht auf einen Datenstrom. Ein langsames Werkzeug lässt dort also nichts abreissen. Die Grenze dafür lege ich fest; Vorschlag 10 Minuten.
+Die App selbst bricht erst nach 5 Minuten ohne jedes Zeichen ab. Läuft ein Werkzeug auf dem Server (Wege A–C unten), wartet sie auf den Chat, nicht auf einen Datenstrom. Ein langsames Werkzeug lässt dort also nichts abreissen. Die Grenze dafür liegt bei 10 Minuten.
 
 ## 3. Lassen sich Server- und App-Werkzeuge in einem Lauf mischen?
 
@@ -121,7 +121,7 @@ Sind in einem Chat Server-Werkzeuge an, schickt die App die Runde als normalen A
   - Die App-Chats würden in ASK gespeichert.
   - Bestehende Funktionen ändern ihr Verhalten, sobald ein Werkzeug an ist.
 
-### Vorschlag: A und B zusammen
+### Entscheid: A und B zusammen (umgesetzt, ENTSCHEIDE E90)
 
 - Funktionen mit bekannten Parametern (Python-Werkzeuge wie Flux und «TF Bern Dokumente», OpenAPI-Server wie NetBox) gehen über **A**. Das Modell ruft sie direkt mit Parametern auf.
 - **MCP-Server** gehen über **B**, als ein Werkzeug pro Server mit Parameter `auftrag`. Ihre Parameter kennt nur ASK.

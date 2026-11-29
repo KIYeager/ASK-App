@@ -233,6 +233,8 @@ pub struct App {
     github_trust: Arc<GithubTrust>,
     web: Arc<Web>,
     images: Arc<Images>,
+    /// Werkzeuge aus ASK (ENTSCHEIDE E90)
+    pub(crate) ask_tools: Arc<crate::asktools::AskTools>,
     visual: Arc<Visual>,
     pub knowledge: Arc<Knowledge>,
     /// Kataloge für Skills und Mods auf GitHub (catalog.rs, E71)
@@ -315,6 +317,8 @@ impl App {
             let images = Arc::new(Images::new(ask.clone(), Arc::new(move || m1.upgrade().map(|a| a.current_model()).unwrap_or_default()))
                 .with_client(client.clone())
                 .with_allow_local(test_mode));
+            let m5 = me.clone();
+            let ask_tools = Arc::new(crate::asktools::AskTools::new(ask.clone(), Arc::new(move || m5.upgrade().map(|a| a.current_model()).unwrap_or_default())));
             let visual = Arc::new(Visual::new(o.pages.clone(), test_mode));
             let m2 = me.clone();
             let m3 = me.clone();
@@ -385,6 +389,7 @@ impl App {
                 github_trust,
                 web,
                 images,
+                ask_tools,
                 visual,
                 knowledge,
                 catalog,
@@ -589,10 +594,14 @@ impl App {
             let Some(a) = me.upgrade() else { return };
             match s.get("state").and_then(Value::as_str) {
                 Some("angemeldet") => {
-                    let images = a.images.clone();
-                    spawn(async move { images.discover().await; });
+                    let (images, tools, me2) = (a.images.clone(), a.ask_tools.clone(), Arc::downgrade(&a));
+                    spawn(async move {
+                        images.discover().await;
+                        tools.discover().await;
+                        if let Some(a) = me2.upgrade() { a.push_state(); }
+                    });
                 }
-                Some("nicht-angemeldet") => a.images.forget(),
+                Some("nicht-angemeldet") => { a.images.forget(); a.ask_tools.forget(); }
                 _ => {}
             }
             // Ausweich-DNS hat geholfen: ASK lädt jetzt, also auch beim nächsten Start gleich so
@@ -804,6 +813,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "webSearch": truthy(&s["webSearch"]),
             "chatMemory": truthy(&s["chatMemory"]),
             "interactiveUi": truthy(&s["interactiveUi"]),
+            "askTools": self.ask_tools.enabled(),
+            "askToolList": self.ask_tools.ui_list(&self.current_model(), &self.agent().ask_tool_choice()),
             "memory": self.knowledge.memory_on(),
             "thinking": self.thinking_level(),
             "webSearchAvailable": self.ask.web_search(),
@@ -1012,6 +1023,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         o.visual = Some(self.visual.clone() as Arc<dyn crate::tools::VisualTools>);
         o.web = Some(self.web.clone());
         o.images = Some(self.images.clone());
+        o.ask_tools = Some(self.ask_tools.clone());
         o.confirm = Some(self.confirm_fn());
         o.get_image_url = Some(Arc::new({ let f = f.clone(); move |att: &Value| image_url(Path::new(&f), &str_of(att, "path"), Some(&native_resize)) }));
         o.get_vision = Arc::new({ let me = me.clone(); move || me.upgrade().and_then(|a| { let m = a.current_model(); a.ask.models().into_iter().find(|x| x.id == m).and_then(|x| x.vision) }) });
@@ -2083,6 +2095,15 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             }
             "memory:set" => { settings::set(json!({ "chatMemory": truthy(&arg(a, 0)) })); self.push_state(); Value::Null }
             "ui:set" => { settings::set(json!({ "interactiveUi": truthy(&arg(a, 0)) })); self.push_state(); Value::Null }
+            "asktools:set" => { settings::set(json!({ "askTools": truthy(&arg(a, 0)) })); self.push_state(); Value::Null }
+            "asktools:refresh" => { let n = self.ask_tools.discover().await; self.push_state(); json!({ "ok": true, "anzahl": n }) }
+            // Werkzeug aus ASK im aktuellen Chat an/aus (E90); null: wie die Vorgabe des Modells
+            "asktools:chat" => {
+                let on = match arg(a, 1) { Value::Bool(b) => Some(b), _ => None };
+                self.agent().set_ask_tool(&sarg(a, 0), on);
+                self.push_state();
+                Value::Null
+            }
             // Adresse wie askfile, nur mit askui und «ansicht» (http://askui.localhost/ansicht/<id> bzw. askui://ansicht/<id>)
             "ui:put" => crate::uiblocks::put(&sarg(a, 0))
                 .map(|id| json!(format!("{}{id}", self.file_base.replace("askfile", "askui").replace("/datei/", "/ansicht/"))))
