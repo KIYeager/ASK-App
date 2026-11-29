@@ -107,6 +107,13 @@ function rowsOf(state, go, onVerbose, close) {
     { pane: 'chat', title: 'Interaktive Antworten', text: 'ASK darf Antworten mit Diagrammen, Quiz, Rechnern, Auswahlknöpfen und kleinen Programmen ohne Internet zeigen. Aus: nur Text.',
       keywords: 'intelligent ui interaktiv diagramm quiz rechner widget bausteine html',
       control: <Toggle id="pref-interactive" label="Interaktive Antworten" checked={!!state.interactiveUi} onChange={(v) => api().setInteractiveUi(v)} /> },
+    { pane: 'chat', title: 'Werkzeuge aus ASK',
+      text: (state.askToolList || []).length
+        ? `Dieselben Werkzeuge wie auf der Webseite von ASK: ${state.askToolList.map((t) => t.name).join(', ')}. Sie laufen auf dem Server von ASK und sehen keine Dateien des Projekts. Die Vorgaben des Modells sind von selbst an; weitere schaltest du im Eingabefeld unter «Werkzeuge» pro Chat ein.`
+        : 'ASK bietet deinem Konto keine Werkzeuge an (oder du bist nicht angemeldet). Bilder mit Flux stehen unter «Bilder erstellen».',
+      keywords: 'tools werkzeuge open webui server mcp netbox funktionen',
+      control: <span className="row-ctrl"><Toggle id="pref-asktools" label="Werkzeuge aus ASK" checked={state.askTools !== false} onChange={(v) => api().setAskTools(v)} />
+        <button type="button" className="btn small" onClick={() => api().refreshAskTools()}>Neu laden</button></span> },
     { pane: 'modelle', title: 'Prüfung im Modus «Auto»', text: 'Ein Modell in ASK prüft jeden Befehl und fragt nur bei Gefährlichem. Ein schnelles Modell genügt.',
       control: <ModelSelect id="review-model" label="Modell für die Prüfung" value={state.reviewModel} models={state.models} onChange={(v) => api().setSettings({ reviewModel: v })} /> },
     { pane: 'modelle', title: 'Hilfsagenten', text: 'ASK kann Teilfragen an Hilfsagenten abgeben, die nur lesen und recherchieren (bis 3 gleichzeitig). Ein schnelles Modell spart Zeit.',

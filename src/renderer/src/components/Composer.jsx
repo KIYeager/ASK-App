@@ -239,6 +239,50 @@ function ThinkPicker({ level, autoLevel = '', onChange }) {
   );
 }
 
+// Werkzeuge aus ASK (ENTSCHEIDE E90): wie das «+»-Menü der Webseite. Vorgaben des Modells sind von selbst an,
+// jeder Schalter gilt für diesen Chat. Die Liste kommt von ASK; was das Konto nicht darf, steht nicht darin.
+function AskToolsPicker({ tools, onToggle, onReload }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc, true); };
+  }, [open]);
+  useEffect(() => { if (open) ref.current?.querySelector('.asktools-pop button')?.focus(); }, [open]);
+  const on = tools.filter((t) => t.an);
+  return (
+    <div className="think-wrap" ref={ref}>
+      <button type="button" id="asktools-btn" className={`chip${on.length ? ' on' : ''}`} onClick={() => setOpen(!open)} aria-expanded={open}
+        title={on.length ? `Werkzeuge aus ASK an: ${on.map((t) => t.name).join(', ')}` : 'Werkzeuge aus ASK (laufen auf dem Server von ASK)'}>
+        <Icon name="puzzle" size={14} /> <span className="chip-label">{on.length ? `Werkzeuge · ${on.length}` : 'Werkzeuge'}</span>
+      </button>
+      {open ? (
+        <div id="asktools-pop" className="popover think-pop asktools-pop" role="dialog" aria-label="Werkzeuge aus ASK">
+          <div className="think-head">
+            <span>Werkzeuge aus ASK</span>
+            <button type="button" className="icon-btn" title="Liste neu von ASK holen" aria-label="Neu laden" onClick={onReload}><Icon name="reload" size={14} /></button>
+          </div>
+          <div className="asktools-list">
+            {tools.map((t) => (
+              <button key={t.id} type="button" role="switch" aria-checked={!!t.an} disabled={t.anmelden}
+                className={`think-switch asktools-item${t.an ? ' on' : ''}`} onClick={() => onToggle(t.id, !t.an, t.standard)}
+                title={t.anmelden ? 'Dieses Werkzeug braucht eine eigene Anmeldung. Melde dich dafür einmal auf der Webseite von ASK an.' : (t.beschreibung || (t.funktionen || []).join(', '))}>
+                <span className="asktools-name">{t.name}{t.standard ? <span className="asktools-tag">Standard</span> : null}{t.anmelden ? <span className="asktools-tag">Anmeldung fehlt</span> : null}</span>
+                <span className="think-switch-track" aria-hidden="true"><span /></span>
+              </button>
+            ))}
+          </div>
+          <p className="think-info">Sie laufen auf dem Server von ASK mit dessen Zugangsdaten und sehen keine Dateien des Projekts. «Standard» ist beim Modell in ASK voreingestellt. Die Auswahl gilt für diesen Chat.</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 // Modus im Eingabefeld (ENTSCHEIDE E52); Shift+Tab wechselt der Reihe nach
 export const MODES = [
   { id: 'auto', name: 'Auto', icon: 'bolt', text: 'ASK prüft jeden Befehl und fragt nur bei Gefährlichem.' },
@@ -696,6 +740,11 @@ const Composer = forwardRef(function Composer(props, ref) {
                 : state.webSearch ? 'Websuche an: ASK sucht vor der Antwort im Web (/web)' : 'Websuche aus (/web)'}>
               <Icon name="globe" size={14} /> <span className="chip-label">Web</span>
             </button>
+            {state.askTools !== false && (state.askToolList || []).length ? (
+              <AskToolsPicker tools={state.askToolList}
+                onToggle={(id, next, standard) => api().setChatAskTool(id, next === standard ? null : next)}
+                onReload={() => api().refreshAskTools()} />
+            ) : null}
             <ThinkPicker level={state.thinking || 'standard'} autoLevel={autoEffort} onChange={setThinking} />
             {/* Ohne Projekt ändert ASK nichts: kein Modus zu wählen */}
             {free ? null : <ModePicker mode={mode} onChange={setMode} />}

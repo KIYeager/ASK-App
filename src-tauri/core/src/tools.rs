@@ -2010,6 +2010,9 @@ fn describe_detail(name: &str, a: &Value) -> String {
 
 /// Titel und Kurztext eines Werkzeugaufrufs (Kurztext auf eine Zeile und 200 Zeichen gekürzt)
 pub fn describe(name: &str, args: &Value) -> Described {
+    if let Some((label, detail)) = crate::asktools::describe(name, args) {
+        return Described { label, detail: take_chars(&re!(r"\s+").replace_all(&detail, " "), 200) }; // Werkzeug aus ASK (E90)
+    }
     if name == "goal_done" {
         return Described { label: "Ziel erreicht".into(), detail: String::new() }; // Werkzeug der Arbeitsschleife (agent.js)
     }

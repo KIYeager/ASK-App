@@ -1442,3 +1442,12 @@ button.docs-quote:hover { filter: brightness(.97); }
 /* «Wiederherstellen» beim letzten Rückgängig: wie «Rückgängig» bei den Änderungen */
 .msg.notice .redo-btn { margin-left: auto; flex: none; color: var(--text); align-self: center; }
 .msg.notice .redo-btn:hover { background: var(--hover); }
+/* Werkzeuge aus ASK (E90): Schalter mit «Neu laden», Menü im Eingabefeld */
+.row-ctrl { display: inline-flex; align-items: center; gap: 8px; }
+.asktools-pop { width: 300px; }
+.asktools-list { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; }
+.asktools-item { justify-content: space-between; width: 100%; padding: 6px 4px; color: var(--text); font-size: 13px; border-radius: 6px; }
+.asktools-item:hover { background: var(--hover); }
+.asktools-item:disabled { opacity: .55; cursor: default; }
+.asktools-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; text-align: left; }
+.asktools-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 6px; }
