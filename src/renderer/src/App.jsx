@@ -12,6 +12,7 @@ import Dialogs, { activeDialog } from './components/Dialogs.jsx';
 import { useSkillCommands } from './components/Knowledge.jsx';
 import { Turn } from './components/Chat.jsx';
 import Guard from './components/Crash.jsx';
+import { QuickSwitcher } from './components/Extras.jsx';
 import { applyEvent, buildTurns, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
@@ -138,6 +139,7 @@ export default function App() {
   const [tab, setTab] = useState('dateien');
   // ASK Docs (ENTSCHEIDE E81): offenes Doc im Reiter und letzte Änderung durch ASK
   const [docPath, setDocPath] = useState('');
+  const [switching, setSwitching] = useState(false); // Ctrl+K
   const [docLive, setDocLive] = useState(null);
   const [verbose, setVerbose] = useState(false);
   const [query, setQuery] = useState('');
@@ -702,6 +704,8 @@ export default function App() {
       // Chats und Tabs wechseln nur, wenn kein Dialog davor liegt und man angemeldet ist (sonst geschähe es unsichtbar dahinter)
       const chats = !dialogName && !needsLogin && !uiMenu;
       if (e.ctrlKey && !e.shiftKey && !e.altKey && k === 'n') { e.preventDefault(); if (chats && state?.folder) newChat(); }
+      // Ctrl+K (aus der Fork): zu einem Chat oder Projekt springen
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && k === 'k') { e.preventDefault(); if (chats) setSwitching((x) => !x); }
       // Suche im Chat; nicht hinter einem Dialog und nicht auf der Anmeldeseite
       if (e.ctrlKey && !e.shiftKey && !e.altKey && k === 'f') {
         e.preventDefault();
@@ -1055,6 +1059,12 @@ export default function App() {
       <Dialogs state={state} dialog={dialog} setDialog={setDialog} selected={selected} startError={startError} onVerbose={setVerboseSaved}
         onCompose={(t) => setTimeout(() => composer.current?.setText(t), 0)} />
       {uiAsk ? <AppAsk key={uiAsk.id} ask={uiAsk} onAnswer={answerUiAsk} /> : null}
+      {switching ? (
+        <div className="overlay switcher-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setSwitching(false); }}>
+          <QuickSwitcher groups={groups} onClose={() => setSwitching(false)} onOpenChat={openChat}
+            onOpenProject={(f) => openFolder(() => api().openFolder(f))} />
+        </div>
+      ) : null}
       {uiMenu ? <PopMenu key={uiMenu.id} x={uiMenu.right && uiMenu.right > window.innerWidth - 280 ? uiMenu.right - 260 : uiMenu.x} y={uiMenu.y} label="Menü"
         onClose={closeUiMenu} items={menuItems(uiMenu.items, pickUiMenu)} /> : null}
     </div>

@@ -902,3 +902,11 @@ Tests: `agent.rs` (Steuern während eines Werkzeugs und nach der Schlussantwort,
 - **Markdown als Doc:** `docs::doc_rel` nimmt einen Pfad mit Ordner, der auf `.md` endet, wie er ist; nur ein blosser Name gehört nach `docs/`. Neue Docs (`doc_erstellen`) entstehen weiter unter `docs/`, und die Liste der Docs zeigt nur `docs/`.
 
 Tests: `snapshot.rs` (eine Datei ansehen und zurücksetzen), `workspace.rs` (umbenennen, löschen, Ordner, nie `.ask`), `docs.rs` (Pfade).
+
+## E95 Archiv, Papierkorb und Ctrl+K (aus der Fork)
+
+- **Archiv:** «Archivieren» im Menü eines Chats setzt `archived` im Chat (wie `pinned`, ein archivierter Chat verliert das Anheften). In der Seitenleiste steht er dann nur unter «Archiv (n)» am Ende seiner Gruppe; die Suche und Ctrl+K finden ihn trotzdem. Der offene Chat bleibt sichtbar, auch archiviert.
+- **Papierkorb:** «Löschen» verschiebt den Chat mit Anhängen, Skripten und Zwischendateien nach `%APPDATA%\ASK\papierkorb\<Zeit>_<id>\` (`trash.rs`), ausserhalb der Projekte: Das Modell sieht ihn dort nicht, und ein gelöschter Projektordner nimmt ihn nicht mit. Im Benutzermenü «Papierkorb» lässt er sich 30 Tage lang wiederherstellen (in seinen Ordner, wenn es ihn noch gibt) oder endgültig löschen. Ältere Einträge löscht ASK beim Öffnen des Papierkorbs.
+- **Ctrl+K:** unscharfe Suche über Projekte und Chats (`lib/switcher.mjs`): alle Zeichen der Reihe nach, zusammenhängend und am Wortanfang zählt mehr, Umlaute und ß gleich wie ohne. Ohne Suche die letzten Chats. Enter öffnet, Esc schliesst.
+
+Tests: `trash.rs`, `tests/switcher.test.js`.

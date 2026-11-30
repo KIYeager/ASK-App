@@ -49,6 +49,7 @@ pub mod bild;
 pub mod helpers;
 pub mod modes;
 pub mod diff;
+pub mod trash;
 pub mod knowledge;
 pub mod extensions;
 pub mod visual;

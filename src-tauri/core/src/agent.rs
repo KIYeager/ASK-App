@@ -721,6 +721,8 @@ pub struct AgentOptions {
     pub get_approve_files: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Ziel-Prüfer (/goal): ein eigener Aufruf prüft «Ziel erreicht», bevor es gilt
     pub goal_judge: bool,
+    /// Papierkorb für gelöschte Chats (trash.rs); ohne: endgültig löschen
+    pub trash_dir: Option<PathBuf>,
 }
 
 impl AgentOptions {
@@ -766,6 +768,7 @@ impl AgentOptions {
             get_learn_allowed: Arc::new(|| true),
             get_approve_files: Arc::new(|| false),
             goal_judge: false,
+            trash_dir: None,
         }
     }
 }
@@ -1222,7 +1225,7 @@ impl Agent {
         None
     }
 
-    fn chat_dir_of(folder: &str) -> PathBuf {
+    pub fn chat_dir_of(folder: &str) -> PathBuf {
         if folder.is_empty() {
             return PathBuf::new();
         }
@@ -1294,7 +1297,7 @@ impl Agent {
             let summary = json!({
                 "id": c["id"],
                 "title": if truthy(&c["title"]) { c["title"].clone() } else { json!("(ohne Titel)") },
-                "updated": c["updated"], "pinned": truthy(&c["pinned"]),
+                "updated": c["updated"], "pinned": truthy(&c["pinned"]), "archived": truthy(&c["archived"]),
                 "count": messages.iter().filter(|m| m["role"] == "user" && !truthy(&m["auto"])).count(),
             });
             self.inner.lock().summaries.insert(file, (mtime, summary.clone()));
@@ -1390,6 +1393,20 @@ impl Agent {
                 chat["pinned"] = json!(true);
             } else if let Some(o) = chat.as_object_mut() {
                 o.shift_remove("pinned");
+            }
+        })
+    }
+
+    /// Archivieren (aus der Fork): Der Chat verschwindet aus der Liste und steht unter «Archiv»
+    pub fn archive(&self, folder: &str, id: &str, on: bool) -> bool {
+        self.patch(folder, id, |chat| {
+            if on {
+                chat["archived"] = json!(true);
+                if let Some(o) = chat.as_object_mut() {
+                    o.shift_remove("pinned");
+                }
+            } else if let Some(o) = chat.as_object_mut() {
+                o.shift_remove("archived");
             }
         })
     }
@@ -1552,12 +1569,19 @@ impl Agent {
         if current && self.running() {
             return false;
         }
-        if std::fs::remove_file(Self::chat_dir_of(folder).join(format!("{id}.json"))).is_err() {
-            return false;
-        }
-        // Skripte und Zwischendateien dieses Chats gehören mit dazu
-        for sub in WORK_DIRS {
-            let _ = std::fs::remove_dir_all(Path::new(folder).join(".ask").join(sub).join(id));
+        if let Some(dir) = &self.o.trash_dir {
+            // In den Papierkorb (aus der Fork): 30 Tage wiederherstellbar, mit Anhängen und Skripten
+            if crate::trash::Trash::new(dir.clone()).put(folder, &Self::chat_dir_of(folder), id).is_err() {
+                return false;
+            }
+        } else {
+            if std::fs::remove_file(Self::chat_dir_of(folder).join(format!("{id}.json"))).is_err() {
+                return false;
+            }
+            // Skripte und Zwischendateien dieses Chats gehören mit dazu
+            for sub in WORK_DIRS {
+                let _ = std::fs::remove_dir_all(Path::new(folder).join(".ask").join(sub).join(id));
+            }
         }
         if current {
             self.new_chat();

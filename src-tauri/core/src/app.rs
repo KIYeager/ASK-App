@@ -1022,6 +1022,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         // Lernmodus und Ziel-Prüfer (aus der Fork): in den Einstellungen abschaltbar, sonst an
         o.get_learn_allowed = Arc::new(|| settings::get("learnMode") != json!(false));
         o.get_approve_files = Arc::new(|| truthy(&settings::get("approveFiles")));
+        o.trash_dir = Some(crate::trash::default_dir());
         o.goal_judge = settings::get("goalJudge") != json!(false);
         o.get_sources = Arc::new({ let f = f.clone(); move || if free { (false, false) } else { let p = Path::new(&f); (crate::sources::count(p) > 0, crate::sources::strict(p)) } });
         o.get_thinking = Arc::new({ let me = me.clone(); move || me.upgrade().map(|a| a.thinking_level()).unwrap_or_default() });
@@ -2135,6 +2136,14 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             // Läuft der Chat (auch im Hintergrund), ändert sein eigener Agent ihn: sonst überschriebe dessen nächstes
             // Speichern den neuen Titel wieder
             "chat:rename" => { let o = self.chat_owner(&sarg(a, 0), &sarg(a, 1)); json!(o.rename(&sarg(a, 0), &sarg(a, 1), &sarg(a, 2))) }
+            "chat:archive" => { let o = self.chat_owner(&sarg(a, 0), &sarg(a, 1)); let r = json!(o.archive(&sarg(a, 0), &sarg(a, 1), truthy(&arg(a, 2)))); self.send("chat:groups-changed", Value::Null); r }
+            // Papierkorb (aus der Fork): gelöschte Chats 30 Tage lang
+            "trash:list" => { let t = crate::trash::Trash::new(crate::trash::default_dir()); t.prune(crate::util::now_ms()); json!(t.list()) }
+            "trash:remove" => match crate::trash::Trash::new(crate::trash::default_dir()).remove(&sarg(a, 0)) { Ok(()) => json!({ "ok": true }), Err(e) => fail(e.to_string()) },
+            "trash:restore" => match crate::trash::Trash::new(crate::trash::default_dir()).restore(&sarg(a, 0), Agent::chat_dir_of) {
+                Ok((folder, id)) => { self.send("chat:groups-changed", Value::Null); json!({ "ok": true, "folder": folder, "id": id }) }
+                Err(e) => fail(e.to_string()),
+            },
             "chat:pin" => { let o = self.chat_owner(&sarg(a, 0), &sarg(a, 1)); json!(o.pin(&sarg(a, 0), &sarg(a, 1), truthy(&arg(a, 2)))) }
             // Suche über den Inhalt aller Chats der Ordner in der Liste: [{ folder, id, title, updated, snippets }]
             "chat:search" => {
@@ -2237,8 +2246,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:delete" => {
                 let (folder, id, title) = (sarg(a, 0), sarg(a, 1), sarg(a, 2));
                 let res = self.show_box(json!({ "type": "question", "buttons": ["Löschen", "Abbrechen"], "defaultId": 1, "cancelId": 1, "dangerId": 0,
-                    "message": "Chat löschen?", "detail": if paths::is_free_dir(&folder) { format!("«{title}» wird gelöscht.") }
-                        else { format!("«{title}» wird aus {folder} entfernt. Die Dateien im Ordner bleiben.") } })).await;
+                    "message": "Chat löschen?", "detail": if paths::is_free_dir(&folder) { format!("«{title}» kommt in den Papierkorb (Menü unten links) und lässt sich dort 30 Tage lang wiederherstellen.") }
+                        else { format!("«{title}» wird aus {folder} entfernt und kommt in den Papierkorb (Menü unten links), 30 Tage lang. Die Dateien im Ordner bleiben.") } })).await;
                 // Während der Rückfrage kann ein anderer Chat sichtbar geworden sein (Klick auf eine Benachrichtigung)
                 let agent = self.agent();
                 let rt = self.st.lock().runtimes.get(&path_key(&folder)).cloned();

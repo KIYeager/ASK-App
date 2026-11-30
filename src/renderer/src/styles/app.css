@@ -1475,3 +1475,20 @@ button.docs-quote:hover { filter: brightness(.97); }
 .cf-actions { margin-left: auto; display: inline-flex; gap: 4px; }
 .ex-rename { flex: 1; min-width: 0; font: inherit; padding: 1px 4px; }
 .chat-menu .danger { color: #cf222e; }
+.chat-archive { list-style: none; margin-top: 4px; }
+.archive-toggle { font-size: 12px; opacity: .75; display: inline-flex; align-items: center; gap: 4px; }
+.chat-items.archived { opacity: .8; }
+.trash-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.trash-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+.trash-item .t-sub { grid-column: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-item .t-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 4px; align-items: center; }
+.switcher-overlay { align-items: flex-start; padding-top: 12vh; }
+.dialog.switcher { width: min(560px, 92vw); padding: 0; overflow: hidden; }
+.sw-input { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)); }
+.sw-input input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: inherit; }
+.sw-list { list-style: none; margin: 0; padding: 4px; max-height: 50vh; overflow: auto; }
+.sw-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.sw-item.on { background: var(--hover, rgba(127,127,127,.14)); }
+.sw-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-sub { font-size: 12px; }
+.sw-empty { padding: 10px; }
