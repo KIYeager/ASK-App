@@ -1493,3 +1493,21 @@ Tests:
 - `helpers.rs`: Kürzen ab 70 % und Anteil in den Schritten
 - `tests/ui/context.test.mjs`: Fenster am Ring mit allen Zeilen, Balken, Zusammenfassen; Kontext und «komprimiert» bei Subagents
 - `tests/chatmodel.test.js`: Eine Korrektur mit neuem Titel («A korrigieren: …») steht in der Bahn der Teilaufgabe, die sie korrigiert (`korrekturVon`).
+
+## E111 Gruppen sauberer, Modell pro Gruppe
+
+Rückmeldung aus der Beta: «funktioniert nicht sauber», dazu der Wunsch, das Modell für ASK in einer Gruppe zu wählen. Ein Rundgang durch alle Funktionen der Attrappe, hell und dunkel, mit Blick auf Fehler in der Konsole, fand Folgendes:
+
+- **Öffnen scheiterte ganz:** Liess sich das Dokument beim ersten Öffnen nicht teilen (wie beim HTTP 400 aus E110), brach das Öffnen der Gruppe ab. Die schon angelegte Note merkte sich die App nicht, beim nächsten Versuch kam eine zweite.
+  - Jetzt merkt sie die Note sofort in `.ask/gruppe.json`.
+  - Ein Fehler beim Teilen ist nur noch ein Hinweis im Gruppenchat; die Gruppe öffnet sich trotzdem.
+  - Ist die Note schon in einem anderen Ordner offen, legt die App sie nicht nochmals an (`note_path_any`).
+- **Endlosschleife in der Personensuche:** «Neue Gruppe» und «Mitglieder» renderten endlos («Maximum update depth exceeded»), sobald man einen Buchstaben tippte. Die Ursache war eine leere Liste, die bei jedem Rendern neu entstand. Jetzt hängt der Effekt an einem Text aus den Kennungen.
+- **Antwort von ASK erkennen:** Liefert Open WebUI in der Liste der Nachrichten `data` nicht mit, erkennt die App Antworten von ASK am Anfang «🤖 ASK:». Sonst blieb «ASK arbeitet …» stehen, und die Antwort stand rechts als eigene Nachricht.
+- **Chats im Ordner der Gruppe:** Sie standen nirgends in der Seitenleiste, weil der Ordner einer Gruppe nicht bei den Projekten steht. Jetzt stehen sie eingerückt unter der offenen Gruppe.
+- **Modell pro Gruppe:** Oben im Gruppenchat steht «ASK: Wie in der App» oder ein Modell aus ASK. Gespeichert wird es in `.ask/gruppe.json` (`groups:model`). Bei @ASK nimmt der Agent dieses Modell (`Agent::set_model_override`, `Agent::model`); der Rest der App bleibt beim gewählten.
+
+Tests:
+- `agent.rs`: eigenes Modell eines Agenten
+- `groups.rs`: Antwort von ASK am Text erkannt
+- `tests/ui/groups.test.mjs`: Modell wählen; ein Buchstabe in der Personensuche ohne Endlosschleife (der Test schlägt mit dem alten Code fehl)

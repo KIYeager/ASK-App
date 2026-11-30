@@ -758,7 +758,7 @@ const groupsApi = {
     const g = groups.find((x) => x.id === id);
     if (!g) return { ok: false, reason: 'Die Gruppe gibt es nicht mehr.' };
     g.unread = 0;
-    return { ok: true, folder: FOLDER, doc: groupDoc, name: g.name, chat: 'c1' };
+    return { ok: true, folder: FOLDER, doc: groupDoc, name: g.name, chat: 'c1', model: g.model || '' };
   },
   groupsCreate: async (name, ids) => {
     record('groupsCreate', name, ids);
@@ -769,6 +769,7 @@ const groupsApi = {
     emit('groups:changed', { id: g.id });
     return { ok: true, group: groupOut(g), folder: FOLDER, doc: groupDoc };
   },
+  groupsSetModel: async (id, m) => { record('groupsSetModel', id, m); const g = groups.find((x) => x.id === id); if (g) g.model = m; return { ok: true }; },
   groupsAdd: async (id, ids) => { record('groupsAdd', id, ids); const g = groups.find((x) => x.id === id); if (g) g.members = [...new Set([...g.members, ...ids])]; return { ok: true }; },
   groupsSend: async (id, text) => {
     record('groupsSend', id, text);

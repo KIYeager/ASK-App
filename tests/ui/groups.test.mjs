@@ -29,6 +29,11 @@ test('Gruppen links, Gruppenchat mit Nachrichten, Dokument rechts, @ASK antworte
   assert.equal(await page.locator('.group-msg.mine').last().innerText().then((t) => t.includes('@ASK ergänze die Präsentation')), true);
   await page.waitForSelector('.group-msg.pending', { state: 'detached', timeout: 8000 });
   assert.match(await page.locator('.group-msg.ask .group-bubble').last().innerText(), /Dokument angeschaut/);
+  // Modell für ASK in dieser Gruppe (E111)
+  assert.equal(await page.locator('#group-model').inputValue(), '', 'Standard: wie in der App');
+  const model = await page.locator('#group-model option').nth(1).getAttribute('value');
+  await page.selectOption('#group-model', model);
+  assert.deepEqual((await page.calls('groupsSetModel')).at(-1), ['g1', model]);
   // Ein normaler Chat schliesst die Gruppe
   await page.click('.chat-item:has-text("Ausgaben auswerten")');
   await page.waitForSelector('.group-view', { state: 'detached' });
@@ -38,7 +43,13 @@ test('Gruppen links, Gruppenchat mit Nachrichten, Dokument rechts, @ASK antworte
 test('Neue Gruppe mit Personensuche, Mitglieder einladen', async () => {
   const page = await h.page();
   await page.waitForSelector('#team-new');
+  const warnings = [];
+  page.on('console', (m) => { if (m.type() === 'error') warnings.push(m.text()); });
   await page.click('#team-new');
+  // Ein Buchstabe in der Suche: früher eine Endlosschleife beim Rendern (E111)
+  await page.fill('#people-search', 'T');
+  await page.waitForTimeout(400);
+  assert.deepEqual(warnings.filter((w) => /Maximum update depth/.test(w)), []);
   await page.fill('#group-name', 'Abschlussprojekt');
   await page.fill('#people-search', 'Ti');
   await page.click('.people-hits button:has-text("Tim Keller")');

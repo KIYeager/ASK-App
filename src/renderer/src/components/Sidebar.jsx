@@ -181,14 +181,20 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
               <button type="button" id="team-new" className="icon-btn" title="Neue Gruppe: zusammen chatten und an einem Dokument arbeiten" aria-label="Neue Gruppe" onClick={onNewTeam}><Icon name="plus" size={15} /></button>
             </div>
             <ul className="chat-items">
-              {shownTeams.map((t) => (
-                <li key={t.id} className={`chat-item team-item${activeTeam === t.id ? ' active' : ''}`} aria-current={activeTeam === t.id ? 'true' : undefined} data-team={t.id}
-                  title={`${t.name}\nGruppenchat mit gemeinsamem Dokument`} onClick={() => onOpenTeam?.(t.id)}>
-                  <Icon name="user" size={13} className="team-ic" />
-                  <span className="ctitle">{t.name}</span>
-                  {t.unread && activeTeam !== t.id ? <span className="team-unread" aria-label={`${t.unread} neu`}>{t.unread > 99 ? '99+' : t.unread}</span> : null}
-                </li>
-              ))}
+              {shownTeams.map((t) => {
+                // Chats im Ordner der Gruppe (z. B. «Gruppe: …» mit der Arbeit von ASK) unter der offenen Gruppe (E111)
+                const g = t.folder ? groups.find((x) => !x.free && String(x.folder).toLowerCase() === String(t.folder).toLowerCase()) : null;
+                const chats = g && (g.current || activeTeam === t.id) ? chatsOf(ofView(g)) : [];
+                return [
+                  <li key={t.id} className={`chat-item team-item${activeTeam === t.id ? ' active' : ''}`} aria-current={activeTeam === t.id ? 'true' : undefined} data-team={t.id}
+                    title={`${t.name}\nGruppenchat mit gemeinsamem Dokument`} onClick={() => onOpenTeam?.(t.id)}>
+                    <Icon name="user" size={13} className="team-ic" />
+                    <span className="ctitle">{t.name}</span>
+                    {t.unread && activeTeam !== t.id ? <span className="team-unread" aria-label={`${t.unread} neu`}>{t.unread > 99 ? '99+' : t.unread}</span> : null}
+                  </li>,
+                  ...chats.filter((c) => !c.placeholder).map((c) => chatRow(g, c)),
+                ];
+              })}
               {!shownTeams.length && !q ? <li className="chat-empty">Noch keine Gruppen. Mit + eine anlegen und Leute einladen.</li> : null}
             </ul>
           </section>

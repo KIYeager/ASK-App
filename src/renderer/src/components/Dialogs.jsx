@@ -24,17 +24,21 @@ function Dialog({ id, title, wide, full, children, actions, onClose }) {
 }
 
 // Personen aus ASK suchen und auswählen (Gruppen, E109)
-function PeoplePicker({ picked, setPicked, exclude = [] }) {
+const NOBODY = [];
+function PeoplePicker({ picked, setPicked, exclude = NOBODY }) {
   const [q, setQ] = useState('');
-  const [hits, setHits] = useState([]);
+  const [hits, setHits] = useState(NOBODY);
+  // Als Text in den Abhängigkeiten: eine neue, gleiche Liste darf den Effekt nicht neu auslösen (sonst Endlosschleife)
+  const skip = [...exclude, ...picked.map((p) => p.id)].join(',');
   useEffect(() => {
-    if (q.trim().length < 2) { setHits([]); return undefined; }
+    if (q.trim().length < 2) { setHits(NOBODY); return undefined; }
     const t = setTimeout(async () => {
       const r = await api().groupsUsers(q.trim());
-      setHits(r?.ok ? (r.users || []).filter((u) => !exclude.includes(u.id) && !picked.some((p) => p.id === u.id)) : []);
+      const no = new Set(skip.split(','));
+      setHits(r?.ok ? (r.users || []).filter((u) => !no.has(u.id)) : NOBODY);
     }, 250);
     return () => clearTimeout(t);
-  }, [q, picked, exclude]);
+  }, [q, skip]);
   return (
     <div className="people-picker">
       {picked.length ? (

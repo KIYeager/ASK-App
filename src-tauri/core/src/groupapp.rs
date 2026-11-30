@@ -91,15 +91,25 @@ impl App {
             let content = format!("# {name}\n\nGemeinsames Dokument der Gruppe.\n");
             match api.create_note(id, &name, &members, &content).await {
                 Ok(n) => {
-                    let rel = crate::docs::create(&project, &name, &content).map_err(|e| e.to_string())?;
-                    let who = self.my_name().await;
-                    let (p, r, nn) = (project.clone(), rel.clone(), n.clone());
-                    tokio::task::spawn_blocking(move || crate::docsync::share_note(&p, &r, &who, &nn)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-                    note = n;
+                    // Gleich merken: Scheitert das Teilen, legt das nächste Öffnen keine zweite Note an (E111)
+                    note = n.clone();
+                    info["note"] = json!(n);
+                    let _ = write_info(&folder, &info);
+                    match crate::docs::create(&project, &name, &content) {
+                        Ok(rel) => {
+                            let who = self.my_name().await;
+                            let (p, r, nn) = (project.clone(), rel.clone(), n.clone());
+                            let shared = tokio::task::spawn_blocking(move || crate::docsync::share_note(&p, &r, &who, &nn)).await;
+                            if let Some(e) = match shared { Ok(Ok(_)) => None, Ok(Err(e)) => Some(e.to_string()), Err(e) => Some(e.to_string()) } {
+                                info["fehler"] = json!(format!("Das Dokument der Gruppe liess sich noch nicht abgleichen: {e}"));
+                            }
+                        }
+                        Err(e) => info["fehler"] = json!(format!("Das Dokument liess sich nicht anlegen: {e}")),
+                    }
                 }
                 Err(e) => info["fehler"] = json!(e.to_string()),
             }
-        } else if crate::docsync::note_path(&project, &note).is_none() {
+        } else if crate::docsync::note_path(&project, &note).is_none() && !crate::docsync::note_path_any(&note) {
             let title = api.note_title(&note).await.unwrap_or_else(|_| name.clone());
             let who = self.my_name().await;
             let (p, nn) = (project.clone(), note.clone());
@@ -122,6 +132,8 @@ impl App {
         let history = self.group_api().messages(id).await.unwrap_or_default();
         let prompt = ask_prompt(&name, &history, who, text, &str_of(&info, "doc"));
         let a = self.background_agent(&project, &format!("Gruppe: {name}"), Some(&str_of(&info, "chat"))).await.map_err(|e| e.to_string())?;
+        // Modell der Gruppe (E111): leer heisst das in der App gewählte
+        a.set_model_override(&str_of(&info, "model"));
         if a.running() {
             return Err("ASK arbeitet in dieser Gruppe gerade schon. Schreib @ASK nochmals, wenn die Antwort da ist.".into());
         }
@@ -189,9 +201,18 @@ impl App {
             "groups:open" => match self.prepare_group(&s(a, 0)).await {
                 Ok((folder, info)) => {
                     let open = self.open_folder(&folder.to_string_lossy(), &format!("Gruppe: {}", str_of(&info, "name"))).await;
-                    json!({ "ok": true, "folder": folder.to_string_lossy(), "doc": info["doc"], "name": info["name"], "chat": info["chat"], "warnung": info["fehler"], "open": open })
+                    json!({ "ok": true, "folder": folder.to_string_lossy(), "doc": info["doc"], "name": info["name"], "chat": info["chat"], "model": info["model"], "warnung": info["fehler"], "open": open })
                 }
                 Err(e) => fail(e),
+            },
+            // Modell, mit dem ASK in dieser Gruppe antwortet (E111); leer: das in der App gewählte
+            "groups:model" => match folder_of(&s(a, 0)) {
+                Some(folder) => {
+                    let mut info = read_info(&folder.to_string_lossy()).unwrap_or_else(|| json!({ "channel": s(a, 0) }));
+                    info["model"] = json!(s(a, 1));
+                    match write_info(&folder, &info) { Ok(()) => json!({ "ok": true }), Err(e) => fail(e.to_string()) }
+                }
+                None => fail("Öffne die Gruppe zuerst einmal."),
             },
             "groups:add" => {
                 let (id, users) = (s(a, 0), ids(a.get(1)));

@@ -99,6 +99,7 @@ export function install() {
   groupsSend: (id, text) => call('groups:send', id, text),
   groupsMembers: (id) => call('groups:members', id),
   groupsAdd: (id, userIds) => call('groups:add', id, userIds),
+  groupsSetModel: (id, model) => call('groups:model', id, model),
   groupsUsers: (query) => call('groups:users', query),
   onTeamsChanged: on('groups:changed'),
   scheduleList: () => call('schedule:list'),
