@@ -1396,3 +1396,62 @@ Tests:
 - `tests/chatmodel.test.js`: Mindmap mit Ästen, Zweigen, Kurven, Beschriftung im Knoten, eine und beide Seiten
 - `helpers.rs`: Bremse wartet und wird bei 429 gesetzt
 - `tests/ui/code.test.mjs`: Mindmap mit Rollen, laufendem Zweig, «Jetzt», «✓ 2 R.», Verlauf, Klick auf einen Knoten
+
+## E109 Gruppen mit gemeinsamem Dokument
+
+Wunsch: Gruppenchats, in denen man auch direkt zusammen an einem Dokument arbeitet. Entschieden mit der Person:
+- Die Gruppen sind die Channels von Open WebUI.
+- Bei «@ASK» antwortet der Agent der App.
+- Das Dokument ist eine Note in Open WebUI.
+
+**Gruppen** (`groups.rs`, `groupapp.rs`):
+- Eine Gruppe ist ein Channel von Open WebUI mit `type: "group"`. Damit ist sie in der App, im Browser bei ASK und auf dem Handy dieselbe.
+- Benutzt werden:
+  - `/api/v1/channels/`: Liste, `create`, Mitglieder, `update/members/add`
+  - `/messages`, `/messages/post` und angeheftete Nachrichten
+  - `/api/v1/users/search`: Personen suchen
+- Neue Nachrichten holt die App alle 3 Sekunden, solange die Gruppe offen ist, und die Liste alle 30 Sekunden. Eine eigene Verbindung für Ereignisse (Socket.IO) gibt es nicht; das hält die App einfach und robust.
+- Erwähnungen wie `<@U:id|Name>` zeigt sie als «@Name».
+
+**Ordner der Gruppe:**
+- Jede Gruppe hat auf dem Laptop einen Ordner `ASK-Projekte/Gruppen/<Name>` mit `.ask/gruppe.json`. Darin stehen Channel, Name, Note, Pfad des Dokuments und der Chat von ASK.
+- Er ist ein Projekt wie andere (Terminal, Dateien, Docs), steht aber links unter «Gruppen» und nicht bei den Projekten. Der Zustand liefert dafür `projects[].gruppe`.
+- Wer einer Gruppe auf einem neuen Laptop öffnet, bekommt den Ordner und das Dokument von selbst.
+
+**Gemeinsames Dokument:**
+- Es ist eine Note in Open WebUI. `access_grants` gibt sie allen Mitgliedern zum Schreiben frei; wer später eingeladen wird, bekommt die Freigabe mit.
+- Gefunden wird sie über eine angeheftete Nachricht im Channel mit `data.ask_note`.
+- In der App ist sie ein Doc unter `docs/`, abgeglichen wie ein geteiltes Doc (E82) mit einer weiteren Ablage `NoteStore`:
+  - Jede Person schreibt nur ihr Protokoll in `data.askdoc.logs.<kennung>`.
+  - Weil Open WebUI eine Note nur als Ganzes speichert, behält jede App von jedem Protokoll die längste gesehene Fassung (`merge_logs`). Fehlt in der Note etwas, das sie kennt, schreibt sie es beim nächsten Abgleich wieder hinein. Speichern zwei gleichzeitig, geht nichts verloren.
+- In `data.content.md` steht der zusammengesetzte Text, damit man die Note im Browser lesen kann.
+- **Grenzen:**
+  - Änderungen im Browser übernimmt die App nicht, die nächste Speicherung aus der App überschreibt sie. Hinweis in Hilfe und README.
+  - Keine Bilder.
+  - Höchstens 900 KB mit allen Protokollen.
+  - Echtzeit Buchstabe für Buchstabe (Yjs wie im Editor von Open WebUI) wäre ein eigener, deutlich grösserer Umbau.
+
+**@ASK:**
+- Enthält eine Nachricht aus der App `@ASK` als eigenes Wort, startet diese App den Agenten im Ordner der Gruppe. Er arbeitet im Chat «Gruppe: <Name>», der für die nächsten Male bleibt.
+- Der Auftrag enthält die letzten 15 Nachrichten, wer fragt, die Frage und den Pfad des Dokuments (`ask_prompt`).
+- Ist der Agent fertig, schickt die App seine Antwort als «🤖 ASK: …» mit `data.ask_antwort` in den Channel. Die App zeigt sie als ASK, im Browser steht sie unter dem Namen der Person, die gefragt hat.
+- Es gelten dieselben Rückfragen und Rechte wie in jedem Projekt. Läuft ASK in der Gruppe schon, kommt ein Hinweis statt eines zweiten Auftrags.
+- Wer im Browser @ASK schreibt, bekommt keine Antwort der App; dort antwortet höchstens Open WebUI selbst, wenn man ein Modell erwähnt.
+
+**Oberfläche:**
+- Seitenleiste: «Gruppen» mit «+», ungelesen als Zahl.
+- `GroupView` in der Mitte:
+  - Nachrichten als Blasen, eigene rechts, ASK mit Akzentstreifen, die Nachricht zum Dokument als Link
+  - «ASK arbeitet …», bis die Antwort da ist
+  - Knöpfe «Dokument», «Mitglieder» und «Arbeit von ASK»
+- Dialoge «Neue Gruppe» und «Mitglieder» mit Personensuche.
+
+**Fehler:** Hat die Schule Channels oder Notes für das Konto ausgeschaltet, meldet die App das verständlich. Die Gruppe geht dann ohne Dokument.
+
+Tests:
+- `groups.rs`:
+  - Erwähnung von @ASK, Umwandeln der Nachrichten, Auftrag mit den letzten 15
+  - Zusammenführen der Protokolle ohne Verlust
+  - zwei Personen am selben Dokument über einen Nachbau der Note: beide gleich, im Browser lesbar
+- `tests/ui/groups.test.mjs`: Liste, Ungelesen, Gruppenchat, Dokument rechts, @ASK mit Antwort; neue Gruppe mit Personensuche, Mitglieder einladen
+- `tests/e2e`: «Gruppen» mit Channels und Notes im Nachbau von ASK (anlegen, Dokument als Note angeheftet, @ASK antwortet im Channel)

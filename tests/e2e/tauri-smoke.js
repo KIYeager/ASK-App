@@ -218,6 +218,28 @@ async function main() {
       }
     });
 
+    await run('Gruppen', async () => {
+      const r = await api('groupsCreate("E2E Gruppe", [])');
+      if (!r?.ok) throw new Error(JSON.stringify(r));
+      const doc = path.join(r.folder, ...String(r.doc || '').split('/'));
+      const g = await mock('/__mock/groups');
+      const note = g.notes[0];
+      const pinned = g.channels[0]?.messages.find((m) => m.is_pinned);
+      check('Gruppen: Channel, Ordner, Dokument als Note mit Protokoll, angeheftet',
+        g.channels[0]?.type === 'group' && fs.existsSync(doc) && note && Object.keys(note.data?.askdoc?.logs || {}).length === 1 && pinned?.data?.ask_note === note.id,
+        JSON.stringify({ r, note, pinned }));
+      const sent = await api(`groupsSend(${JSON.stringify(r.group.id)}, "@ASK sag hallo")`);
+      if (!sent?.ok || !sent.ask) throw new Error(JSON.stringify(sent));
+      const answer = await until('Antwort von ASK in der Gruppe', async () => {
+        const m = await api(`groupsMessages(${JSON.stringify(r.group.id)})`);
+        return (m?.messages || []).find((x) => x.ask);
+      }, 90000);
+      check('Gruppen: @ASK antwortet allen im Channel', /Hallo Gruppe/.test(answer.text), JSON.stringify(answer));
+      // Zurück ins Projekt der übrigen Prüfungen
+      await api(`openFolder(${JSON.stringify(workdir)})`);
+      await newChat();
+    });
+
     await run('Lernmodus', async () => {
       await newChat();
       if (!(await api('chatLearn(true)'))) throw new Error('chatLearn abgelehnt');

@@ -156,6 +156,8 @@ function script(messages) {
     if (results === 0) return toolCallChunks([{ name: 'teilaufgabe', args: { titel: 'Datei', auftrag: 'e2e-bau eine Datei', typ: 'umsetzen', dateien: ['teil.txt'] } }]);
     return textChunks('Die Datei ist da.');
   }
+  // Gruppen (E109): ASK antwortet der Gruppe
+  if (text.includes('[gruppe «e2e gruppe»]')) return textChunks('Hallo Gruppe, ich bin da.');
   // Hooks (E103): eine Datei schreiben, «nach» und «ende» laufen von selbst
   if (text.includes('hooks test')) {
     if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'hook.txt', content: 'mit Hooks' } }]);
@@ -311,6 +313,37 @@ function script(messages) {
   return textChunks('<think>Alles erledigt.</think>Fertig. Die Datei liegt in `ausgabe/bericht.txt`.\n\n- Befehl getestet\n- **Bericht** geschrieben', 'Ich prüfe die Ergebnisse.');
 }
 
+// ---------- Channels und Notes (Gruppen, E109) ----------
+const channels = new Map();
+const notes = new Map();
+let owuiSeq = 0;
+const nowNs = () => Date.now() * 1e6;
+function groupRoute(method, url) {
+  let m;
+  if (url === '/api/v1/channels/' && method === 'GET') return () => [200, [...channels.values()].map((c) => ({ ...c, messages: undefined, last_message_at: c.messages.at(-1)?.created_at || c.created_at, unread_count: 0 }))];
+  if (url === '/api/v1/channels/create' && method === 'POST') return (b) => {
+    const id = `ch${++owuiSeq}`;
+    channels.set(id, { id, name: b.name, type: b.type, user_id: 'u-lea', user_ids: ['u-lea', ...(b.user_ids || [])], created_at: nowNs(), messages: [] });
+    return [200, { ...channels.get(id), messages: undefined }];
+  };
+  if ((m = /^\/api\/v1\/channels\/([^/]+)$/.exec(url)) && method === 'GET') return () => (channels.has(m[1]) ? [200, { ...channels.get(m[1]), messages: undefined }] : [404, { detail: 'not found' }]);
+  if ((m = /^\/api\/v1\/channels\/([^/]+)\/members$/.exec(url))) return () => [200, { users: (channels.get(m[1])?.user_ids || []).map((u) => ({ id: u, name: u === 'u-lea' ? 'Lea Test' : u, is_active: true })), total: 1 }];
+  if ((m = /^\/api\/v1\/channels\/([^/]+)\/messages\/pinned$/.exec(url))) return () => [200, (channels.get(m[1])?.messages || []).filter((x) => x.is_pinned)];
+  if ((m = /^\/api\/v1\/channels\/([^/]+)\/messages\/([^/]+)\/pin$/.exec(url))) return () => { const x = channels.get(m[1])?.messages.find((y) => y.id === m[2]); if (x) x.is_pinned = true; return [200, x || null]; };
+  if ((m = /^\/api\/v1\/channels\/([^/]+)\/messages$/.exec(url)) && method === 'GET') return () => [200, [...(channels.get(m[1])?.messages || [])].reverse()];
+  if ((m = /^\/api\/v1\/channels\/([^/]+)\/messages\/post$/.exec(url))) return (b) => {
+    const c = channels.get(m[1]);
+    if (!c) return [404, { detail: 'not found' }];
+    const msg = { id: `msg${++owuiSeq}`, channel_id: c.id, user_id: 'u-lea', user: { id: 'u-lea', name: 'Lea Test' }, content: b.content, data: b.data || {}, created_at: nowNs() };
+    c.messages.push(msg);
+    return [200, msg];
+  };
+  if (url === '/api/v1/notes/create') return (b) => { const id = `note${++owuiSeq}`; notes.set(id, { id, user_id: 'u-lea', title: b.title, data: b.data, meta: b.meta, access_grants: b.access_grants || [] }); return [200, notes.get(id)]; };
+  if ((m = /^\/api\/v1\/notes\/([^/]+)$/.exec(url)) && method === 'GET') return () => (notes.has(m[1]) ? [200, notes.get(m[1])] : [404, { detail: 'not found' }]);
+  if ((m = /^\/api\/v1\/notes\/([^/]+)\/update$/.exec(url))) return (b) => { const n = notes.get(m[1]); if (!n) return [404, { detail: 'not found' }]; n.title = b.title ?? n.title; n.data = b.data ?? n.data; return [200, n]; };
+  return null;
+}
+
 http.createServer((req, res) => {
   log.push(`${req.method} ${req.url}`);
   if (req.url.startsWith('/github-api/')) {
@@ -354,6 +387,7 @@ http.createServer((req, res) => {
   if (url === '/__mock/searches') return json(res, 200, searches);
   if (url === '/__mock/log') return json(res, 200, log);
   if (url === '/__mock/chatlog') return json(res, 200, chatLog);
+  if (url === '/__mock/groups') return json(res, 200, { channels: [...channels.values()], notes: [...notes.values()] });
   if (url === '/__mock/judge') return json(res, 200, judgeLog);
   if (url === '/__mock/flux') return json(res, 200, { log: fluxLog, open: [...tempChats.keys()], deleted: deletedChats });
   if (url.startsWith('/__mock/flux/')) {
@@ -378,7 +412,15 @@ http.createServer((req, res) => {
   }
   if (!authed) return json(res, 401, { detail: 'Not authenticated' });
   if (url === '/api/v1/auths/') {
-    return json(res, 200, { name: 'Lea Test', email: 'lea@example.ch', role: 'user', permissions: { features: { web_search: true } } });
+    return json(res, 200, { id: 'u-lea', name: 'Lea Test', email: 'lea@example.ch', role: 'user', permissions: { features: { web_search: true } } });
+  }
+  // Gruppen (E109): Channels und Notes von Open WebUI, so weit die App sie braucht
+  const owui = groupRoute(req.method, url);
+  if (owui) {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => { const [status, data] = owui(body ? JSON.parse(body) : {}); json(res, status, data); });
+    return undefined;
   }
   if (url === '/api/v1/retrieval/process/web/search' && req.method === 'POST') {
     let body = '';

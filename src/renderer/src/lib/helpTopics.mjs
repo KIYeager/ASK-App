@@ -108,6 +108,8 @@ export const HELP_TOPICS = [
   {
     id: 'chats', title: 'Chats, Projekte und Tabs', icon: 'chat',
     items: [
+      { q: 'Wie funktionieren Gruppen?',
+        a: 'Links unter «Gruppen» legst du mit + eine Gruppe an und lädst Leute per Namen ein. Es ist ein Gruppenchat in ASK, ihr seht ihn auch im Browser und am Handy. Jede Gruppe hat ein gemeinsames Dokument rechts im Reiter «Docs»; alle schreiben gleichzeitig daran. Schreib @ASK in den Chat, dann hilft ASK mit, auch im Dokument, und antwortet allen.' },
       { q: 'Welche Knöpfe hat ASK Code?',
         a: 'Im Reiter «Änderungen»: «Änderungen prüfen» (ein unabhängiger Prüfer schaut sich alles an) und «Commit …» (ASK schreibt die Nachricht und lädt hoch, du bestätigst). Im Reiter «Terminal»: «Behebe das» bei einem fehlgeschlagenen Befehl und «Hooks einrichten» (oder /hooks), damit ASK passende Lint- und Testbefehle für das Projekt vorschlägt.' },
       { q: 'Was sind Hooks in ASK Code?',

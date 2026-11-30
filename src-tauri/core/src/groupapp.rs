@@ -1,0 +1,233 @@
+//! Aufrufe der Oberfläche für Gruppen (ENTSCHEIDE E109): `groups:*`. Die Gruppen selbst liegen in ASK (groups.rs);
+//! hier entstehen der Ordner der Gruppe, das gemeinsame Dokument und die Antworten von ASK auf `@ASK`.
+
+use crate::app::{safe_folder_name, App};
+use crate::groups::{ask_prompt, mentions_ask, Groups, NoteStore};
+use crate::util::{js_string, str_of, take_chars};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn fail(reason: impl Into<String>) -> Value {
+    json!({ "ok": false, "reason": reason.into() })
+}
+
+fn s(a: &[Value], i: usize) -> String {
+    a.get(i).map(js_string).unwrap_or_default()
+}
+
+fn ids(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array).map(|a| a.iter().map(js_string).filter(|x| !x.is_empty()).take(100).collect()).unwrap_or_default()
+}
+
+/// Ordner aller Gruppen
+pub fn groups_dir() -> PathBuf {
+    App::project_base().join("Gruppen")
+}
+
+/// `.ask/gruppe.json` eines Ordners
+pub fn read_info(folder: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(Path::new(folder).join(crate::groups::FILE)).ok()?).ok()?;
+    (!str_of(&v, "channel").is_empty()).then_some(v)
+}
+
+fn write_info(folder: &Path, info: &Value) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder.join(".ask"))?;
+    std::fs::write(folder.join(crate::groups::FILE), serde_json::to_string_pretty(info).unwrap_or_default())
+}
+
+/// Ordner der Gruppe (schon da: aus gruppe.json gefunden)
+fn folder_of(channel: &str) -> Option<PathBuf> {
+    std::fs::read_dir(groups_dir()).ok()?.flatten().map(|e| e.path()).find(|p| read_info(&p.to_string_lossy()).is_some_and(|i| str_of(&i, "channel") == channel))
+}
+
+fn new_folder(name: &str) -> PathBuf {
+    let base = groups_dir();
+    let n = { let n = safe_folder_name(name); if n.is_empty() { "Gruppe".to_string() } else { n } };
+    let mut target = base.join(&n);
+    let mut i = 2;
+    while target.exists() {
+        target = base.join(format!("{n} ({i})"));
+        i += 1;
+    }
+    target
+}
+
+impl App {
+    pub(crate) fn group_api(&self) -> Groups {
+        Groups::new(self.ask.clone())
+    }
+
+    /// Ablage für Dokumente von Gruppen (docsync), einmal beim Start
+    pub(crate) fn init_groups(&self) {
+        let ask = self.ask.clone();
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        crate::docsync::set_note_factory(Arc::new(move |note: &str, me: &str, local: PathBuf| {
+            Box::new(NoteStore::new(rt.clone(), ask.clone(), note, me, local)) as Box<dyn crate::docsync::Store>
+        }));
+    }
+
+    async fn my_name(&self) -> String {
+        crate::docsync::display_name(self.group_api().me().await.ok().map(|m| m.1))
+    }
+
+    /// Ordner und Dokument der Gruppe bereitstellen (anlegen, wenn sie neu auf diesem Laptop ist)
+    async fn prepare_group(self: &Arc<Self>, id: &str) -> Result<(PathBuf, Value), String> {
+        let api = self.group_api();
+        let g = api.info(id).await.map_err(|e| e.to_string())?;
+        let name = str_of(&g, "name");
+        let folder = folder_of(id).unwrap_or_else(|| new_folder(&name));
+        std::fs::create_dir_all(&folder).map_err(|e| format!("Der Ordner der Gruppe lässt sich nicht anlegen: {e}"))?;
+        let mut info = read_info(&folder.to_string_lossy()).unwrap_or_else(|| json!({ "channel": id }));
+        info["name"] = json!(name);
+        let project = folder.to_string_lossy().to_string();
+        // Dokument: angeheftete Note suchen; fehlt sie (Gruppe im Browser angelegt), jetzt anlegen
+        let mut note = str_of(&info, "note");
+        if note.is_empty() {
+            note = api.find_note(id).await.ok().flatten().unwrap_or_default();
+        }
+        if note.is_empty() {
+            let members: Vec<String> = api.members(id).await.unwrap_or_default().iter().map(|m| str_of(m, "id")).collect();
+            let content = format!("# {name}\n\nGemeinsames Dokument der Gruppe.\n");
+            match api.create_note(id, &name, &members, &content).await {
+                Ok(n) => {
+                    let rel = crate::docs::create(&project, &name, &content).map_err(|e| e.to_string())?;
+                    let who = self.my_name().await;
+                    let (p, r, nn) = (project.clone(), rel.clone(), n.clone());
+                    tokio::task::spawn_blocking(move || crate::docsync::share_note(&p, &r, &who, &nn)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+                    note = n;
+                }
+                Err(e) => info["fehler"] = json!(e.to_string()),
+            }
+        } else if crate::docsync::note_path(&project, &note).is_none() {
+            let title = api.note_title(&note).await.unwrap_or_else(|_| name.clone());
+            let who = self.my_name().await;
+            let (p, nn) = (project.clone(), note.clone());
+            let r = tokio::task::spawn_blocking(move || crate::docsync::join_note(&p, &nn, &title, &who)).await.map_err(|e| e.to_string())?;
+            if let Err(e) = r {
+                info["fehler"] = json!(format!("Das Dokument der Gruppe lässt sich nicht öffnen: {e}"));
+            }
+        }
+        info["note"] = json!(note);
+        info["doc"] = json!(crate::docsync::note_path(&project, &note).unwrap_or_default());
+        write_info(&folder, &info).map_err(|e| e.to_string())?;
+        Ok((folder, info))
+    }
+
+    /// `@ASK`: der Agent dieser App arbeitet im Ordner der Gruppe und schickt seine Antwort an alle
+    async fn ask_in_group(self: &Arc<Self>, id: &str, who: &str, text: &str) -> Result<(), String> {
+        let (folder, info) = self.prepare_group(id).await?;
+        let project = folder.to_string_lossy().to_string();
+        let name = str_of(&info, "name");
+        let history = self.group_api().messages(id).await.unwrap_or_default();
+        let prompt = ask_prompt(&name, &history, who, text, &str_of(&info, "doc"));
+        let a = self.background_agent(&project, &format!("Gruppe: {name}"), Some(&str_of(&info, "chat"))).await.map_err(|e| e.to_string())?;
+        if a.running() {
+            return Err("ASK arbeitet in dieser Gruppe gerade schon. Schreib @ASK nochmals, wenn die Antwort da ist.".into());
+        }
+        let mut info2 = info.clone();
+        info2["chat"] = json!(a.chat_id());
+        let _ = write_info(&folder, &info2);
+        // Nach dem Auftrag die Antwort in die Gruppe schicken (einmal)
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (me, agent, gid) = (Arc::downgrade(self), Arc::downgrade(&a), id.to_string());
+        a.events.on("event", move |e| {
+            if e["type"] != "done" || done.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let (Some(app), Some(agent)) = (me.upgrade(), agent.upgrade()) else { return };
+            let answer = agent.messages().iter().rev().find(|m| m["role"] == "assistant" && !js_string(&m["content"]).trim().is_empty()).map(|m| js_string(&m["content"])).unwrap_or_default();
+            let text = if answer.trim().is_empty() { "ASK konnte gerade nicht antworten. Versucht es nochmals mit @ASK.".to_string() } else { answer };
+            let gid = gid.clone();
+            tokio::spawn(async move {
+                let _ = app.group_api().post(&gid, &format!("🤖 ASK: {}", take_chars(text.trim(), 7900)), json!({ "ask_antwort": true })).await;
+                app.send("groups:changed", json!({ "id": gid }));
+            });
+        });
+        a.send(&prompt, vec![], json!({}));
+        self.send("chat:groups-changed", Value::Null);
+        self.push_state();
+        Ok(())
+    }
+
+    /// `Some(Ergebnis)` für die Kanäle dieses Moduls, sonst `None`
+    pub(crate) async fn handle_groups(self: &Arc<Self>, channel: &str, a: &[Value]) -> Option<Result<Value, String>> {
+        let api = self.group_api();
+        let r = |res: anyhow::Result<Value>| res.unwrap_or_else(|e| fail(e.to_string()));
+        Some(Ok(match channel {
+            "groups:list" => r(async {
+                let list = api.list().await?;
+                let me = api.me().await.map(|m| m.0).unwrap_or_default();
+                Ok(json!({ "ok": true, "groups": list.iter().map(|g| {
+                    let mut g = g.clone();
+                    g["folder"] = json!(folder_of(&str_of(&g, "id")).map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
+                    g["mine"] = json!(str_of(&g, "owner") == me);
+                    g
+                }).collect::<Vec<_>>() }))
+            }.await),
+            "groups:users" => r(async { Ok(json!({ "ok": true, "users": api.search_users(&s(a, 0)).await? })) }.await),
+            "groups:members" => r(async { Ok(json!({ "ok": true, "members": api.members(&s(a, 0)).await? })) }.await),
+            "groups:messages" => r(async {
+                let me = api.me().await.map(|m| m.0).unwrap_or_default();
+                Ok(json!({ "ok": true, "me": me, "messages": api.messages(&s(a, 0)).await? }))
+            }.await),
+            "groups:create" => {
+                let name = s(a, 0);
+                let users = ids(a.get(1));
+                match api.create(&name, &users).await {
+                    Ok(g) => match self.prepare_group(&str_of(&g, "id")).await {
+                        Ok((folder, info)) => {
+                            let open = self.open_folder(&folder.to_string_lossy(), &format!("Gruppe: {}", str_of(&g, "name"))).await;
+                            self.send("groups:changed", json!({ "id": g["id"] }));
+                            json!({ "ok": true, "group": g, "folder": folder.to_string_lossy(), "doc": info["doc"], "warnung": info["fehler"], "open": open })
+                        }
+                        Err(e) => fail(e),
+                    },
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            "groups:open" => match self.prepare_group(&s(a, 0)).await {
+                Ok((folder, info)) => {
+                    let open = self.open_folder(&folder.to_string_lossy(), &format!("Gruppe: {}", str_of(&info, "name"))).await;
+                    json!({ "ok": true, "folder": folder.to_string_lossy(), "doc": info["doc"], "name": info["name"], "chat": info["chat"], "warnung": info["fehler"], "open": open })
+                }
+                Err(e) => fail(e),
+            },
+            "groups:add" => {
+                let (id, users) = (s(a, 0), ids(a.get(1)));
+                match api.add_members(&id, &users).await {
+                    Ok(()) => {
+                        // Das Dokument auch für die Neuen freigeben
+                        if let Some(info) = folder_of(&id).and_then(|f| read_info(&f.to_string_lossy())) {
+                            let all: Vec<String> = api.members(&id).await.unwrap_or_default().iter().map(|m| str_of(m, "id")).collect();
+                            if !str_of(&info, "note").is_empty() {
+                                let _ = api.share_note(&str_of(&info, "note"), &all).await;
+                            }
+                        }
+                        json!({ "ok": true })
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            "groups:send" => {
+                let (id, text) = (s(a, 0), s(a, 1));
+                match api.post(&id, &text, json!({})).await {
+                    Ok(m) => {
+                        let mut out = json!({ "ok": true, "message": m });
+                        if mentions_ask(&text) {
+                            let who = self.my_name().await;
+                            if let Err(e) = self.ask_in_group(&id, &who, &text).await {
+                                out["warnung"] = json!(e);
+                            } else {
+                                out["ask"] = json!(true);
+                            }
+                        }
+                        out
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            _ => return None,
+        }))
+    }
+}
