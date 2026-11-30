@@ -306,3 +306,19 @@ test('Rückgängig zurücknehmen: nur das letzte, Aufträge gelten wieder', asyn
   assert.strictEqual(redoable(fromTranscript([{ role: 'undo', text: 'alt' }])), null);
   assert.strictEqual(redoable(fromTranscript([{ role: 'undo', text: 'neu', redo: 'v3', redone: false }])), 'v3');
 });
+
+test('Mehrere Fragen in einer Karte und Vorschau einer Dateiänderung (aus der Fork)', async () => {
+  const m = await load();
+  const apply = (model, evs) => evs.reduce((acc, ev) => m.applyEvent(acc, ev), model);
+  let model = apply(m.emptyChat(), [
+    { type: 'user', text: 'Mach eine Website' },
+    { type: 'question', id: 'q1', frage: 'Einige Fragen', optionen: [], fragen: [{ frage: 'Farbe?', optionen: ['Blau', 'Grün'] }, { frage: 'Titel?' }] },
+    { type: 'approval', id: 'a1', title: 'Datei schreiben?', detail: 'index.html', diff: { path: 'index.html', diff: '+ <h1>', added: 1, removed: 0, new: true } },
+  ]);
+  const q = model.entries.find((e) => e.question);
+  assert.equal(q.question.fragen.length, 2);
+  assert.equal(model.entries.find((e) => e.k === 'approval').diff.added, 1);
+  assert.equal(m.joinAnswers(q.question.fragen, ['Blau', '']), '1. Farbe?\n→ Blau\n2. Titel?\n→ (übersprungen)');
+  model = apply(model, [{ type: 'approval-end', id: 'a1', answer: 'task' }]);
+  assert.equal(model.entries.find((e) => e.k === 'approval').answer, 'task');
+});

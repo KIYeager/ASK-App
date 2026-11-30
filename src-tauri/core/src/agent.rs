@@ -111,13 +111,22 @@ pub fn question_tool() -> Value {
         "type": "function",
         "function": {
             "name": "frage_stellen",
-            "description": "Stellt der Person eine Frage und wartet auf ihre Antwort. Nur, wenn für den Auftrag wirklich eine Entscheidung oder Angabe der Person fehlt. Gib wenn möglich 2 bis 4 kurze Antworten zum Anklicken an; die Person kann immer auch frei antworten.",
+            "description": "Stellt der Person eine Frage und wartet auf ihre Antwort. Nur, wenn für den Auftrag wirklich eine Entscheidung oder Angabe der Person fehlt. Gib wenn möglich 2 bis 4 kurze Antworten zum Anklicken an; die Person kann immer auch frei antworten. Brauchst du mehrere Entscheidungen, stell sie mit fragen in einem Aufruf statt nacheinander.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "frage": { "type": "string", "description": "Die Frage, kurz und klar, in der Du-Form" },
                     "optionen": { "type": "array", "items": { "type": "string" }, "description": "Antworten zum Anklicken, je höchstens ein paar Wörter (optional, höchstens 6)" },
                     "mehrfach": { "type": "boolean", "description": "true, wenn mehrere Antworten gewählt werden dürfen" },
+                    "fragen": {
+                        "type": "array",
+                        "description": "Statt einer einzelnen Frage mehrere zusammengehörende Fragen auf einmal (höchstens 6); die Person beantwortet sie nacheinander in einer Karte. Dann frage als kurzen Titel angeben.",
+                        "items": { "type": "object", "properties": {
+                            "frage": { "type": "string" },
+                            "optionen": { "type": "array", "items": { "type": "string" } },
+                            "mehrfach": { "type": "boolean" },
+                        }, "required": ["frage"] },
+                    },
                 },
                 "required": ["frage"],
             },
@@ -708,6 +717,8 @@ pub struct AgentOptions {
     pub get_sources: Arc<dyn Fn() -> (bool, bool) + Send + Sync>,
     /// Lernmodus (/lernen) erlaubt? In den Einstellungen abschaltbar
     pub get_learn_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Einstellung «Vor jeder Dateiänderung fragen»: write_file und edit_file immer mit Rückfrage und Vorschau
+    pub get_approve_files: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Ziel-Prüfer (/goal): ein eigener Aufruf prüft «Ziel erreicht», bevor es gilt
     pub goal_judge: bool,
 }
@@ -753,6 +764,7 @@ impl AgentOptions {
             get_compact_reserve: Arc::new(|| 0),
             get_sources: Arc::new(|| (false, false)),
             get_learn_allowed: Arc::new(|| true),
+            get_approve_files: Arc::new(|| false),
             goal_judge: false,
         }
     }
@@ -815,6 +827,8 @@ struct TurnSources {
 struct Inner {
     chat: Value,
     allowed: HashSet<String>,
+    /// «Alle in diesem Auftrag erlauben»: Arten von Schritten, die bis zum Ende des Auftrags nicht mehr fragen
+    allowed_turn: HashSet<String>,
     reviewed_safe: HashSet<String>,
     made_this_turn: HashSet<String>,
     /// Denkaufwand, den das Modell bei «Automatisch» für diesen Auftrag gewählt hat (leer: noch nichts)
@@ -891,6 +905,7 @@ impl Agent {
             inner: Mutex::new(Inner {
                 chat: blank(),
                 allowed: HashSet::new(),
+                allowed_turn: HashSet::new(),
                 reviewed_safe: HashSet::new(),
                 made_this_turn: HashSet::new(),
                 auto_effort: String::new(),
@@ -1716,6 +1731,7 @@ impl Agent {
             let mut g = self.inner.lock();
             g.turn_sources = Some(TurnSources::default()); // web_fetch und web_search in diesem Auftrag
             g.made_this_turn = HashSet::new();
+            g.allowed_turn = HashSet::new();
             g.auto_effort = String::new(); // «Automatisch»: jeder Auftrag beginnt bei «mittel»
         }
         let signal = Signal::new();
@@ -2122,6 +2138,8 @@ impl Agent {
                 ToolResult::new(false, "Im Planmodus änderst du nichts. Lege mit plan_vorlegen einen Plan vor.", "im Planmodus nicht erlaubt")
             } else if verdict == "frei" {
                 ToolResult::new(false, "Das geht in einem Chat ohne Projekt nicht: Hier kannst du keine Dateien ändern und keine Befehle ausführen. Sag der Person, dass sie dafür links bei «Projekte» ein Projekt anlegt oder öffnet.", "ohne Projekt nicht möglich")
+            } else if let Some(hint) = verdict.strip_prefix("hint:") {
+                ToolResult::new(false, format!("Die Person hat diesen Schritt abgelehnt und schreibt dazu: {hint}\nRichte dich danach."), "abgelehnt mit Hinweis")
             } else if verdict == "lesen" {
                 ToolResult::new(false, crate::modes::refused(read_only.unwrap_or("lernen")), "hier nur lesen")
             } else if name == "plan_vorlegen" {
@@ -2386,9 +2404,20 @@ impl Agent {
             return "no".into();
         }
         let asked = asked.or_else(|| mod_rule_risk(&name, &args, &(self.o.get_ask_before)()).map(|risk| Asked { risk, reviewed: false }));
+        let file_change = matches!(name.as_str(), "write_file" | "edit_file");
+        // «Vor jeder Dateiänderung fragen» (aus der Fork): auch dort, wo die Regeln nicht fragen würden
+        let asked = asked.or_else(|| {
+            (file_change && (self.o.get_approve_files)()).then(|| Asked {
+                risk: Risk { kind: "datei".into(), title: if name == "write_file" { "Datei schreiben?".into() } else { "Datei ändern?".into() }, detail: js_string(&args["path"]), reason: String::new() },
+                reviewed: false,
+            })
+        });
         let Some(asked) = asked else { return "yes".into() };
-        if self.inner.lock().allowed.contains(&asked.risk.kind) {
-            return "yes".into();
+        {
+            let g = self.inner.lock();
+            if g.allowed.contains(&asked.risk.kind) || g.allowed_turn.contains(&asked.risk.kind) {
+                return "yes".into();
+            }
         }
         let id = format!("frage_{}", hex::encode(rand::random::<[u8; 4]>()));
         // Anmelden vor dem Ereignis: Wer darin gleich antwortet, geht nicht ins Leere
@@ -2397,8 +2426,14 @@ impl Agent {
             self.approvals.lock().insert(id.clone(), tx);
             self.approval_text.lock().insert(id.clone(), (asked.risk.title.clone(), asked.risk.detail.clone()));
         }
-        let ev = json!({ "type": "approval", "id": id, "kind": asked.risk.kind, "title": asked.risk.title, "detail": asked.risk.detail,
+        let mut ev = json!({ "type": "approval", "id": id, "kind": asked.risk.kind, "title": asked.risk.title, "detail": asked.risk.detail,
             "reason": asked.risk.reason, "reviewed": asked.reviewed });
+        // Vorschau mit + und − vor einer Dateiänderung
+        if file_change {
+            if let Some(d) = crate::diff::for_call(&name, &args, &(self.o.get_folder)()) {
+                ev["diff"] = d;
+            }
+        }
         if self.o.auto_approve.is_none() {
             self.open_event(&id, &ev);
         }
@@ -2417,9 +2452,16 @@ impl Agent {
         if answer == "always" {
             self.inner.lock().allowed.insert(asked.risk.kind.clone());
         }
-        let verdict = if answer == "yes" || answer == "always" { "yes" } else { "no" };
-        self.event(json!({ "type": "approval-end", "id": id, "answer": if verdict == "yes" { answer.as_str() } else { "no" } }));
-        verdict.to_string()
+        if answer == "task" {
+            self.inner.lock().allowed_turn.insert(asked.risk.kind.clone());
+        }
+        let yes = matches!(answer.as_str(), "yes" | "always" | "task");
+        self.event(json!({ "type": "approval-end", "id": id, "answer": if yes { answer.as_str() } else { "no" } }));
+        // Abgelehnt mit Hinweis: «hint:<Text>», step gibt den Text an das Modell weiter
+        match answer.strip_prefix("no:").map(str::trim).filter(|h| !h.is_empty()) {
+            Some(hint) if !yes => format!("hint:{}", take_chars(hint, 2000)),
+            _ => if yes { "yes".into() } else { "no".into() },
+        }
     }
 
     /// Modus «Auto»: Befehle und heikle Schritte (Löschen, ausserhalb, Überschreiben) prüft ein Modell in
@@ -2491,18 +2533,30 @@ impl Agent {
         if frage.is_empty() {
             return ToolResult::new(false, "frage fehlt.", "ohne Frage");
         }
-        let list = if args["optionen"].is_array() { &args["optionen"] } else if args["options"].is_array() { &args["options"] } else { &Value::Null };
-        let optionen: Vec<String> = arr(list)
+        let options_of = |q: &Value| -> Vec<String> {
+            let list = if q["optionen"].is_array() { &q["optionen"] } else if q["options"].is_array() { &q["options"] } else { &Value::Null };
+            arr(list)
+                .iter()
+                .map(|o| {
+                    if o.is_object() {
+                        let t = ["text", "label"].iter().filter_map(|k| o.get(*k)).find(|v| truthy(v)).map(js_string).unwrap_or_default();
+                        t.trim().to_string()
+                    } else {
+                        js_string(o).trim().to_string()
+                    }
+                })
+                .filter(|o| !o.is_empty())
+                .take(6)
+                .collect()
+        };
+        let optionen = options_of(&args);
+        // Mehrere Fragen in einer Karte (aus der Fork): die Person beantwortet sie nacheinander, die Antworten kommen gesammelt
+        let fragen: Vec<Value> = arr(&args["fragen"])
             .iter()
-            .map(|o| {
-                if o.is_object() {
-                    let t = ["text", "label"].iter().filter_map(|k| o.get(*k)).find(|v| truthy(v)).map(js_string).unwrap_or_default();
-                    t.trim().to_string()
-                } else {
-                    js_string(o).trim().to_string()
-                }
+            .filter_map(|q| {
+                let t = ["frage", "question"].iter().filter_map(|k| q.get(*k)).find(|v| truthy(v)).map(js_string).unwrap_or_default();
+                (!t.trim().is_empty()).then(|| json!({ "frage": t.trim(), "optionen": options_of(q), "mehrfach": truthy(&q["mehrfach"]) }))
             })
-            .filter(|o| !o.is_empty())
             .take(6)
             .collect();
         let id = js_string(&call["id"]);
@@ -2511,7 +2565,10 @@ impl Agent {
         if self.o.auto_answer.is_none() {
             self.questions.lock().insert(id.clone(), tx);
         }
-        let ev = json!({ "type": "question", "id": id, "frage": frage, "optionen": optionen, "mehrfach": truthy(&args["mehrfach"]) });
+        let mut ev = json!({ "type": "question", "id": id, "frage": frage, "optionen": optionen, "mehrfach": truthy(&args["mehrfach"]) });
+        if fragen.len() > 1 {
+            ev["fragen"] = json!(fragen);
+        }
         if self.o.auto_answer.is_none() {
             self.open_event(&id, &ev);
         }
@@ -2552,7 +2609,7 @@ impl Agent {
     /// Antwort der Person auf eine Rückfrage: «yes» | «always» | «no»
     pub fn answer_approval(&self, id: &str, answer: &str) -> bool {
         let Some(tx) = self.approvals.lock().remove(id) else { return false };
-        let _ = tx.send(if ["yes", "always", "no"].contains(&answer) { answer.to_string() } else { "no".to_string() });
+        let _ = tx.send(if ["yes", "always", "task", "no"].contains(&answer) || answer.starts_with("no:") { answer.to_string() } else { "no".to_string() });
         true
     }
 
@@ -4546,5 +4603,34 @@ mod tests {
         let tool_msgs: Vec<Value> = t.agent.messages().into_iter().filter(|m| m["role"] == "tool").collect();
         assert!(js_string(&tool_msgs[0]["content"]).contains("Tests fehlen"), "Gründe gehen an das Modell");
         assert_eq!(t.ask.requests().len(), 6);
+    }
+
+    #[tokio::test]
+    async fn vor_jeder_dateiaenderung_fragen_mit_vorschau_alle_im_auftrag_und_ablehnen_mit_hinweis() {
+        let ask = Fake::new(vec![
+            calls(vec![call("a", "write_file", json!({ "path": "neu.txt", "content": "eins\nzwei" })), call("b", "write_file", json!({ "path": "zwei.txt", "content": "x" }))]),
+            calls(vec![call("c", "edit_file", json!({ "path": "da.txt", "old_text": "alt", "new_text": "neu" }))]),
+            text("fertig"),
+        ]);
+        let t = make(ask, |o| { o.get_approve_files = Arc::new(|| true); o.get_mode = Arc::new(|| "nachfragen".into()); });
+        std::fs::write(t.folder.path().join("da.txt"), "alt\n").unwrap();
+        answer_approvals(&t, &["task"]);
+        t.send("Schreib Dateien").await;
+        let approvals = t.events_of("approval");
+        assert_eq!(approvals.len(), 1, "nach «alle in diesem Auftrag» keine weitere Rückfrage zu Dateien: {approvals:?}");
+        assert_eq!(approvals[0]["kind"], "datei");
+        assert_eq!(approvals[0]["diff"]["new"], true);
+        assert_eq!(approvals[0]["diff"]["diff"], "+ eins\n+ zwei");
+        // Neuer Auftrag: wieder fragen; ablehnen mit Hinweis geht an das Modell
+        let t2 = make(Fake::new(vec![calls(vec![call("d", "edit_file", json!({ "path": "da.txt", "old_text": "alt", "new_text": "neu" }))]), text("ok")]),
+            |o| { o.get_approve_files = Arc::new(|| true); o.get_mode = Arc::new(|| "nachfragen".into()); });
+        std::fs::write(t2.folder.path().join("da.txt"), "alt\n").unwrap();
+        answer_approvals(&t2, &["no:Bitte in Grossbuchstaben"]);
+        t2.send("Ändere").await;
+        assert_eq!(t2.events_of("approval")[0]["diff"]["diff"], "- alt\n+ neu");
+        let end = &t2.events_of("tool-end")[0];
+        assert_eq!(end["summary"], "abgelehnt mit Hinweis");
+        let tool = t2.ask.requests()[1].messages.iter().find(|m| m["role"] == "tool").cloned().unwrap();
+        assert!(js_string(&tool["content"]).contains("Bitte in Grossbuchstaben"));
     }
 }

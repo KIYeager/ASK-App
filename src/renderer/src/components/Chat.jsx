@@ -2,7 +2,7 @@ import { memo, useState } from 'react';
 import Icon, { TOOL_ICONS } from './Icon.jsx';
 import Markdown from './Markdown.jsx';
 import AnswerText from './UiBlocks.jsx';
-import { groupTitle, statsText } from '../lib/chatModel.mjs';
+import { groupTitle, joinAnswers, statsText } from '../lib/chatModel.mjs';
 import { baseName, extOf, fileBadge, fileUrl } from '../lib/format.js';
 import { parseSourceLink } from '../lib/md.mjs';
 import { errorDetails, errorHelp } from '../lib/errorHelp.mjs';
@@ -322,17 +322,31 @@ function Stats({ entry }) {
   return <div className="msg stats" title={s.title}><Icon name="spark" size={12} /> {s.text}</div>;
 }
 
-const ANSWER_TEXT = { yes: 'Erlaubt', always: 'Erlaubt für diesen Chat', no: 'Abgelehnt' };
+const ANSWER_TEXT = { yes: 'Erlaubt', always: 'Erlaubt für diesen Chat', task: 'Erlaubt für diesen Auftrag', no: 'Abgelehnt' };
+
+// Vorschau einer Dateiänderung mit + und − (aus der Fork); auch für «Änderung ansehen» nach dem Auftrag
+export function DiffView({ diff }) {
+  return (
+    <pre className="diff-view" aria-label="Vorschau der Änderung">
+      {String(diff || '').split('\n').map((l, i) => (
+        <span key={i} className={l.startsWith('+ ') ? 'add' : l.startsWith('- ') ? 'del' : 'same'}>{l}{'\n'}</span>
+      ))}
+    </pre>
+  );
+}
 
 function Approval({ entry, ctx }) {
+  const [hinting, setHinting] = useState(false);
+  const [hint, setHint] = useState('');
   if (entry.answer) {
     return (
       <div className={`msg approval done ${entry.answer === 'no' ? 'no' : 'yes'}`}>
         <Icon name={entry.answer === 'no' ? 'close' : 'check'} size={14} />
-        <span>{ANSWER_TEXT[entry.answer]}:</span> <span className="arg">{entry.detail || entry.title}</span>
+        <span>{ANSWER_TEXT[entry.answer] || ANSWER_TEXT.yes}:</span> <span className="arg">{entry.detail || entry.title}</span>
       </div>
     );
   }
+  const d = entry.diff;
   return (
     <div className="msg approval open" role="group" aria-label={entry.title}>
       <span className="ic"><Icon name="alert" size={18} /></span>
@@ -341,10 +355,77 @@ function Approval({ entry, ctx }) {
         {entry.detail ? <code className="cmdline">{entry.detail}</code> : null}
         {entry.reason ? <div className="reason">{entry.reason}</div> : null}
         {entry.reviewed ? <div className="reviewed"><Icon name="shield" size={12} /> Von ASK geprüft</div> : null}
-        <div className="btns">
-          <button type="button" className="btn primary" onClick={() => ctx.approve(entry.id, 'yes')}>Erlauben</button>
-          <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'always')}>Immer in diesem Chat</button>
-          <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'no')}>Ablehnen</button>
+        {d ? (
+          <div className="approval-diff">
+            <div className="muted">{d.new ? 'Neue Datei' : 'Änderung'}: <span className="add-n">+{d.added}</span> <span className="del-n">−{d.removed}</span></div>
+            <DiffView diff={d.diff} />
+          </div>
+        ) : null}
+        {hinting ? (
+          <form className="free" onSubmit={(e) => { e.preventDefault(); ctx.approve(entry.id, hint.trim() ? `no:${hint.trim()}` : 'no'); }}>
+            <input autoFocus value={hint} onChange={(e) => setHint(e.target.value)} placeholder="Was soll ASK stattdessen tun?" aria-label="Hinweis an ASK" />
+            <button type="submit" className="btn primary">Ablehnen und Hinweis senden</button>
+            <button type="button" className="btn" onClick={() => setHinting(false)}>Abbrechen</button>
+          </form>
+        ) : (
+          <div className="btns">
+            <button type="button" className="btn primary" onClick={() => ctx.approve(entry.id, 'yes')}>Erlauben</button>
+            <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'task')}>Alle in diesem Auftrag</button>
+            <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'always')}>Immer in diesem Chat</button>
+            <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'no')}>Ablehnen</button>
+            <button type="button" className="btn" onClick={() => setHinting(true)}>Ablehnen mit Hinweis …</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Mehrere Fragen in einer Karte (aus der Fork): nacheinander, mit Zurück und Überspringen
+function MultiQuestion({ entry, ctx }) {
+  const q = entry.question;
+  const [step, setStep] = useState(0);
+  const [answers, setAnswers] = useState(() => q.fragen.map(() => ''));
+  const [picked, setPicked] = useState([]);
+  const [text, setText] = useState('');
+  const f = q.fragen[step];
+  const last = step === q.fragen.length - 1;
+  const go = (value) => {
+    const next = answers.slice();
+    next[step] = String(value || '').trim();
+    setAnswers(next);
+    setPicked([]);
+    setText('');
+    if (last) ctx.answer(entry.id, joinAnswers(q.fragen, next));
+    else setStep(step + 1);
+  };
+  const back = () => { if (step > 0) { setStep(step - 1); setText(answers[step - 1] || ''); setPicked([]); } };
+  const opts = f.optionen || [];
+  return (
+    <div className="msg question open multi" role="group" aria-label="Fragen von ASK">
+      <span className="ic"><Icon name="help" size={18} /></span>
+      <div className="content">
+        <div className="eyebrow">ASK fragt · Frage {step + 1} von {q.fragen.length}</div>
+        <div className="q">{f.frage}</div>
+        {opts.length ? (
+          <div className="options">
+            {opts.map((o) => (f.mehrfach ? (
+              <label key={o} className={`option check${picked.includes(o) ? ' on' : ''}`}>
+                <input type="checkbox" checked={picked.includes(o)} onChange={() => setPicked(picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o])} />
+                {o}
+              </label>
+            ) : (
+              <button key={o} type="button" className={`option${answers[step] === o ? ' on' : ''}`} onClick={() => go(o)}>{o}</button>
+            )))}
+          </div>
+        ) : null}
+        <form className="free" onSubmit={(e) => { e.preventDefault(); go(f.mehrfach && picked.length ? [...picked, text].filter(Boolean).join(', ') : text); }}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder={opts.length ? 'Andere Antwort …' : 'Deine Antwort …'} aria-label="Eigene Antwort" />
+          <button type="submit" className="btn primary" disabled={!text.trim() && !(f.mehrfach && picked.length)}>{last ? 'Antworten' : 'Weiter'}</button>
+        </form>
+        <div className="btns q-nav">
+          <button type="button" className="btn small" disabled={step === 0} onClick={back}>Zurück</button>
+          <button type="button" className="btn small" onClick={() => go('')}>Überspringen</button>
         </div>
       </div>
     </div>
@@ -352,6 +433,12 @@ function Approval({ entry, ctx }) {
 }
 
 function Question({ entry, ctx }) {
+  const q = entry.question;
+  if (q.open && q.fragen?.length > 1) return <MultiQuestion entry={entry} ctx={ctx} />;
+  return <SingleQuestion entry={entry} ctx={ctx} />;
+}
+
+function SingleQuestion({ entry, ctx }) {
   const q = entry.question;
   const [picked, setPicked] = useState([]);
   const [text, setText] = useState('');

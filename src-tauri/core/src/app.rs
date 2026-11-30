@@ -815,6 +815,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "interactiveUi": truthy(&s["interactiveUi"]),
             "learnMode": s["learnMode"] != json!(false),
             "goalJudge": s["goalJudge"] != json!(false),
+            "approveFiles": truthy(&s["approveFiles"]),
             "askTools": self.ask_tools.enabled(),
             "askToolList": self.ask_tools.ui_list(&self.current_model(), &self.agent().ask_tool_choice()),
             "memory": self.knowledge.memory_on(),
@@ -1020,6 +1021,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         o.get_web_search = Arc::new({ let (me, f) = (me.clone(), f.clone()); move || me.upgrade().is_some_and(|a| a.ask.web_search()) && truthy(&settings::get("webSearch")) && (free || !crate::sources::strict(Path::new(&f))) });
         // Lernmodus und Ziel-Prüfer (aus der Fork): in den Einstellungen abschaltbar, sonst an
         o.get_learn_allowed = Arc::new(|| settings::get("learnMode") != json!(false));
+        o.get_approve_files = Arc::new(|| truthy(&settings::get("approveFiles")));
         o.goal_judge = settings::get("goalJudge") != json!(false);
         o.get_sources = Arc::new({ let f = f.clone(); move || if free { (false, false) } else { let p = Path::new(&f); (crate::sources::count(p) > 0, crate::sources::strict(p)) } });
         o.get_thinking = Arc::new({ let me = me.clone(); move || me.upgrade().map(|a| a.thinking_level()).unwrap_or_default() });
@@ -1911,7 +1913,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         Some(match channel {
             "chat:approve" => {
                 let (id, ans) = (sarg(a, 0), sarg(a, 1));
-                if ans != "yes" && ans != "always" {
+                if ans != "yes" && ans != "always" && ans != "task" {
                     return None;
                 }
                 let (title, detail) = std::iter::once(self.agent()).chain(self.all_agents()).find_map(|x| x.approval_text(&id)).unwrap_or_default();
@@ -2019,7 +2021,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(m) = v.get("reviewModel").and_then(Value::as_str) { patch.insert("reviewModel".into(), json!(crate::util::take_chars(m, 200))); }
                 if let Some(m) = v.get("helperModel").and_then(Value::as_str) { patch.insert("helperModel".into(), json!(crate::util::take_chars(m, 200))); }
                 // Schalter aus der Fork: Lernmodus erlaubt, Ziel-Prüfer
-                for key in ["learnMode", "goalJudge"] {
+                for key in ["learnMode", "goalJudge", "approveFiles"] {
                     if let Some(b) = v.get(key).and_then(Value::as_bool) { patch.insert(key.into(), json!(b)); }
                 }
                 // Zahlen kommen aus einem Eingabefeld: auch als Text annehmen, immer in den erlaubten Bereich holen

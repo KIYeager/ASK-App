@@ -3,6 +3,8 @@
 //! Das Fenster, die Webansichten und Windows-Dialoge liefert die Tauri-Hülle (src-tauri/src)
 //! über die Schnittstelle in host.rs.
 
+#![recursion_limit = "256"] // grosser Zustand in app.rs (json!)
+
 pub mod util;
 pub mod host;
 pub mod build_dir;
@@ -46,6 +48,7 @@ pub mod tools;
 pub mod bild;
 pub mod helpers;
 pub mod modes;
+pub mod diff;
 pub mod knowledge;
 pub mod extensions;
 pub mod visual;

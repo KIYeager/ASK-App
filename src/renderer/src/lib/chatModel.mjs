@@ -218,7 +218,7 @@ export function applyEvent(model, ev) {
     }
     case 'question': {
       const i = findIndex(model, (e) => e.k === 'tool' && e.id === ev.id);
-      const question = { frage: ev.frage, optionen: ev.optionen || [], mehrfach: !!ev.mehrfach, open: true };
+      const question = { frage: ev.frage, optionen: ev.optionen || [], mehrfach: !!ev.mehrfach, open: true, ...(Array.isArray(ev.fragen) && ev.fragen.length > 1 ? { fragen: ev.fragen } : {}) };
       return i < 0 ? add(model, { ...toolEntry({ id: ev.id, name: QUESTION, label: 'Frage', detail: ev.frage }), question })
         : update(model, i, { question });
     }
@@ -230,7 +230,7 @@ export function applyEvent(model, ev) {
       // Dieselbe Rückfrage nur einmal (beim Wechsel in einen Chat kann sie mit dem Verlauf und als Ereignis kommen):
       // Eine zweite Karte bliebe für immer offen
       if (model.entries.some((e) => e.k === 'approval' && e.id === ev.id)) return model;
-      return add(model, { k: 'approval', id: ev.id, title: ev.title, detail: ev.detail || '', reason: ev.reason || '', reviewed: !!ev.reviewed, answer: null });
+      return add(model, { k: 'approval', id: ev.id, title: ev.title, detail: ev.detail || '', reason: ev.reason || '', reviewed: !!ev.reviewed, answer: null, ...(ev.diff ? { diff: ev.diff } : {}) });
     case 'approval-end': {
       const i = findIndex(model, (e) => e.k === 'approval' && e.id === ev.id);
       return i < 0 ? model : update(model, i, { answer: ev.answer || 'no' });
@@ -457,4 +457,9 @@ export function groupTitle(entries) {
   if (lists) parts.push(`${lists} Ordner angesehen`);
   if (searches) parts.push(`${searches} ${searches === 1 ? 'Suche' : 'Suchen'}`);
   return parts.join(', ');
+}
+
+// Antworten einer Karte mit mehreren Fragen (frage_stellen mit fragen) als ein Text für das Modell
+export function joinAnswers(fragen, answers) {
+  return fragen.map((f, i) => `${i + 1}. ${f.frage}\n→ ${answers[i] ? answers[i] : '(übersprungen)'}`).join('\n');
 }

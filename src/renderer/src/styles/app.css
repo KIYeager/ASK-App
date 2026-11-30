@@ -1454,3 +1454,14 @@ button.docs-quote:hover { filter: brightness(.97); }
 .asktools-item:disabled { opacity: .55; cursor: default; }
 .asktools-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; text-align: left; }
 .asktools-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 6px; }
+
+/* Aus der Fork: Vorschau von Dateiänderungen, mehrere Fragen, Lernmodus */
+.diff-view { margin: 6px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; font-size: 12px; line-height: 1.45; border-radius: 6px; background: var(--code-bg, rgba(127,127,127,.08)); white-space: pre; }
+.diff-view .add { color: #1a7f37; background: rgba(46,160,67,.12); }
+.diff-view .del { color: #cf222e; background: rgba(248,81,73,.12); }
+.diff-view span { display: block; }
+.approval-diff .add-n { color: #1a7f37; }
+.approval-diff .del-n { color: #cf222e; }
+.question.multi .q-nav { margin-top: 6px; }
+.option.on { outline: 2px solid var(--accent, #0082B4); }
+.learn-bar { border-color: var(--accent, #0082B4); }

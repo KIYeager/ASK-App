@@ -877,3 +877,11 @@ Die Fork `Lukas0923xcv/ASK-App` hat seit der Trennung einige Funktionen, die hie
 - **Ziel-Prüfer (/goal):** `goal_done` gilt erst, wenn ein unabhängiger Prüfer (Hilfsagent ohne Verlauf) «ERREICHT» schreibt. Sagt er «NOCH NICHT», gehen seine Gründe als Ergebnis von `goal_done` an das Modell, das weiterarbeitet. Höchstens zweimal pro Ziel (`goal.rejected`), danach gilt die Meldung des Modells, damit ein strenger oder kaputter Prüfer nichts endlos blockiert. Unklare Antworten des Prüfers gelten als erreicht. Abschaltbar («Ziel prüfen lassen», `goalJudge`).
 
 Tests: `modes.rs` (Urteil, Auftrag), `agent.rs` (Lernmodus, Abgabe nur für eine Eingabe, /review ohne Verlauf, zweimal «noch nicht»).
+
+## E92 Vorschau vor Dateiänderungen und mehrere Fragen in einer Karte
+
+- **Vorschau (+/−):** Fragt ASK vor `write_file` oder `edit_file`, zeigt die Rückfrage die Änderung als Zeilenvergleich (`core/src/diff.rs`, unveränderte Stellen bis auf drei Zeilen gekürzt, höchstens 200 Zeilen). Die Einstellung «Vor jeder Dateiänderung fragen» (`approveFiles`, aus) fragt bei jeder Dateiänderung, auch im Modus «Auto» und auch dort, wo die festen Regeln (E31) nicht fragen würden.
+- **Antworten:** Neu sind «Alle in diesem Auftrag» (`task`: diese Art Schritt fragt bis zum Ende des Auftrags nicht mehr, `allowed_turn`) und «Ablehnen mit Hinweis» (`no:<Text>`): Der Text geht als Ergebnis des abgelehnten Schritts an das Modell. «Immer in diesem Chat» bleibt.
+- **Mehrere Fragen:** `frage_stellen` nimmt mit `fragen` bis zu sechs Fragen auf einmal. Die Karte zeigt sie nacheinander (Weiter, Zurück, Überspringen); die Antworten gehen als ein nummerierter Text an das Modell, damit es nicht für jede Entscheidung einen eigenen Schritt braucht. Andere Chats lassen sich währenddessen weiter benutzen (E46).
+
+Tests: `diff.rs`, `agent.rs` (Vorschau, alle im Auftrag, Hinweis), `tests/chatmodel.test.js`.
