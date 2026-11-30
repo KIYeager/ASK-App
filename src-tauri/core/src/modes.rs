@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn urteil_des_zielpruefers() {
-        assert_eq!(judge_verdict("ERREICHT\nalles da").0, true);
+        assert!(judge_verdict("ERREICHT\nalles da").0);
         let (ok, why) = judge_verdict("**NOCH NICHT**\n- Test fehlt in `a.py`");
         assert!(!ok);
         assert!(why.contains("Test fehlt"));
