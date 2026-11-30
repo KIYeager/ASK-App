@@ -183,6 +183,29 @@ async function main() {
       check('ASK Code: Chat ist Code-Sitzung', (await state()).chat?.code === true, JSON.stringify((await state()).chat));
     });
 
+    await run('Hooks', async () => {
+      const file = path.join(workdir, '.ask', 'hooks.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ nach: [{ werkzeug: 'write_file', befehl: 'echo nach-hook {pfad}' }], ende: ['echo ende-hook'] }));
+      await api('setSettings({ codeMode: "dateien" })');
+      try {
+        await newChat();
+        await api('chatSend("Hooks test", [], [], { code: true })');
+        // Neue hooks.json: zuerst bestätigen
+        await until('Rückfrage zu den Hooks', () => ui('/Hooks dieses Projekts/.test(document.querySelector(".app-ask h1")?.textContent || "")'), 60000);
+        const shown = await ui('document.querySelector(".app-ask-text")?.textContent || ""');
+        await ui(`(() => { const b = [...document.querySelectorAll(".app-ask .actions button")].find((x) => x.textContent === "Ja"); b.click(); return true; })()`);
+        await idle();
+        const tool = ((await transcript()).items || []).find((i) => i.role === 'tool' && /\[Hook nach\]/.test(i.output || i.display || ''));
+        const chat = (await mock('/__mock/chatlog')).filter((c) => /hooks test/i.test(c.lastUser || '')).length;
+        check('Hooks: Bestätigung zeigt die Befehle, «nach» beim Schritt, Schlussantwort', /echo nach-hook/.test(shown) && !!tool && (await lastAssistant()) === 'Mit Hooks geschrieben.' && chat === 2,
+          JSON.stringify({ shown, tool, chat }));
+      } finally {
+        fs.rmSync(file, { force: true });
+        await api('setSettings({ codeMode: "nachfragen" })');
+      }
+    });
+
     await run('Lernmodus', async () => {
       await newChat();
       if (!(await api('chatLearn(true)'))) throw new Error('chatLearn abgelehnt');

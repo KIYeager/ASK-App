@@ -47,6 +47,7 @@ pub mod sources;
 pub mod tools;
 pub mod bild;
 pub mod helpers;
+pub mod hooks;
 pub mod modes;
 pub mod diff;
 pub mod trash;

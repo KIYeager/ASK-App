@@ -868,6 +868,10 @@ struct Inner {
     turn_sources: Option<TurnSources>,
     /// Subagents dieses Auftrags (E100): Kennung des Aufrufs → Stand für die Ansicht «Agents»
     subs: HashMap<String, Value>,
+    /// Bestätigte Hooks aus .ask/hooks.json für diesen Auftrag (ASK Code, E103)
+    hooks: Option<crate::hooks::Hooks>,
+    /// In diesem Auftrag hat ein Werkzeug etwas geändert oder ausgeführt: erst dann laufen die Hooks «ende»
+    changed_turn: bool,
     /// so viele Subagents hat dieser Auftrag gestartet (Nummer für «Agent 2»)
     sub_count: usize,
     /// Korrekturen pro Teilaufgabe (Titel klein) in diesem Auftrag, höchstens 2 (E101)
@@ -961,6 +965,8 @@ impl Agent {
                 looping: None,
                 turn_sources: None,
                 subs: HashMap::new(),
+                hooks: None,
+                changed_turn: false,
                 sub_count: 0,
                 corrections: HashMap::new(),
                 sized: None,
@@ -1967,6 +1973,7 @@ impl Agent {
             g.sub_count = 0;
             g.corrections.clear();
             g.made_this_turn = HashSet::new();
+            g.changed_turn = false;
             g.allowed_turn = HashSet::new();
             g.auto_effort = String::new(); // «Automatisch»: jeder Auftrag beginnt bei «mittel»
         }
@@ -1990,6 +1997,9 @@ impl Agent {
         if let Some(s) = &snapshots {
             self.backup(s, index).await;
         }
+        let hooks = self.load_hooks().await;
+        self.inner.lock().hooks = hooks;
+        let mut hooks_retried = false;
         // Kontext fast voll (bis auf die Reserve): ältere Aufträge zusammenfassen, bevor das Modell den Anfang verliert
         let reserve = (self.o.get_compact_reserve)();
         if reserve > 0 {
@@ -2025,6 +2035,20 @@ impl Agent {
             if done && steered {
                 idle = 0;
                 continue;
+            }
+            // Hooks «ende» (E103): schlägt einer fehl, bekommt das Modell die Ausgabe und einen Versuch, es zu beheben
+            if done && !signal.is_cancelled() {
+                if let Some(report) = self.run_end_hooks(&signal).await {
+                    if !hooks_retried && !signal.is_cancelled() {
+                        hooks_retried = true;
+                        let text = format!("{report}\nBehebe das und prüfe es, dann schliesse den Auftrag ab.");
+                        self.push(json!({ "role": "user", "content": text, "auto": true, "note": "hook", "time": now_ms() }));
+                        self.event(json!({ "type": "user", "text": text, "auto": true }));
+                        idle = 0;
+                        continue;
+                    }
+                    self.notice(format!("Ein Hook am Ende meldet weiter einen Fehler:\n{}", clip(&report, 600)));
+                }
             }
             if done {
                 // Ziel-Modus: aufgehört, ohne das Ziel als erreicht zu melden? Dann anstossen, höchstens
@@ -2062,6 +2086,7 @@ impl Agent {
         }
         // Zuerst das Signal dieses Auftrags weg, dann «arbeitet» aus: Sonst könnte ein Auftrag, der genau dazwischen
         // beginnt, sein eigenes Signal verlieren, und «Stoppen» täte nichts
+        self.inner.lock().hooks = None;
         *self.controller.lock() = None;
         self.running.store(false, Ordering::SeqCst);
         // Nicht mehr angekommene Nachrichten zum Steuern gehen zurück ins Eingabefeld
@@ -2426,9 +2451,16 @@ impl Agent {
                         };
                         t.run(&name, &args, &ctx).await
                     }
-                    None => self.run_plain_tool(&id, &name, &arguments, signal, flux, memory, can_see).await,
+                    None => match self.run_tool_hooks("vor", &id, &name, &arguments, signal).await {
+                        Some(failed) => ToolResult::new(false, format!("{failed}\nDer Schritt lief darum nicht. Behebe zuerst, was der Hook meldet."), "Hook vor dem Schritt fehlgeschlagen"),
+                        None => self.run_plain_tool(&id, &name, &arguments, signal, flux, memory, can_see).await,
+                    },
                 }
             };
+            let result = if result.ok { self.after_hooks(&id, &name, &arguments, signal, result).await } else { result };
+            if result.ok && (WRITE_TOOLS.contains(&name.as_str()) || is_sub(&name)) {
+                self.inner.lock().changed_turn = true;
+            }
             if result.ok && name == "write_file" {
                 if let Ok(a) = serde_json::from_str::<Value>(if arguments.is_empty() { "{}" } else { &arguments }) {
                     self.inner.lock().made_this_turn.insert(norm_rel(&js_string(&a["path"])));
@@ -2538,6 +2570,117 @@ impl Agent {
                 on_delta: Some(on_delta),
             })
             .await
+    }
+
+    /// Hooks für diesen Auftrag (E103): nur in Code-Sitzungen mit Projekt und nicht im Planmodus. Eine neue oder
+    /// geänderte .ask/hooks.json gilt erst nach der Bestätigung der Person (Fingerabdruck, hooks.rs).
+    async fn load_hooks(self: &Arc<Self>) -> Option<crate::hooks::Hooks> {
+        if self.o.free || !self.is_code() || self.mode() == "plan" {
+            return None;
+        }
+        let folder = (self.o.get_folder)();
+        if folder.is_empty() {
+            return None;
+        }
+        let hooks = match crate::hooks::load(std::path::Path::new(&folder)) {
+            Ok(h) => h?,
+            Err(e) => {
+                self.notice(format!("Hooks ausgelassen: {e}"));
+                return None;
+            }
+        };
+        if crate::hooks::trusted(&folder, &hooks.hash) {
+            return Some(hooks);
+        }
+        if crate::hooks::declined(&folder, &hooks.hash) {
+            return None;
+        }
+        let confirm = self.o.confirm.as_ref()?;
+        let detail = format!(
+            "In {} stehen Befehle, die ASK in diesem Projekt vor oder nach Schritten und am Ende eines Auftrags ausführt:\n\n{}\n\nSie laufen im Terminal mit denselben Rückfragen wie andere Befehle. Bestätige nur, wenn du die Befehle kennst. Ändert sich die Datei, fragt ASK neu.",
+            crate::hooks::FILE,
+            hooks.describe()
+        );
+        let answer = confirm("Hooks dieses Projekts ausführen?".into(), detail, ConfirmOptions::default()).await;
+        if answer.ok {
+            crate::hooks::trust(&folder, &hooks.hash);
+            Some(hooks)
+        } else {
+            crate::hooks::decline(&folder, &hooks.hash);
+            self.notice("Hooks ausgeschaltet, bis sich .ask/hooks.json ändert oder ASK neu startet.");
+            None
+        }
+    }
+
+    /// Ein Befehl eines Hooks, wie run_command mit derselben Rückfrage («Hook: …»). (ok, Text an das Modell)
+    async fn run_hook(self: &Arc<Self>, id: &str, kind: &str, command: &str, signal: &Signal) -> (bool, String) {
+        let args = json!({ "command": command, "wait": 300 }).to_string();
+        let call = json!({ "id": id, "type": "function", "function": { "name": "run_command", "arguments": args } });
+        if self.approve_as(&call, signal, Some("Hook")).await != "yes" {
+            return (false, format!("[Hook {kind}] `{command}` wurde abgelehnt."));
+        }
+        self.event(json!({ "type": "tool-progress", "id": id, "output": format!("Hook {kind}: {command} …") }));
+        let r = self.run_plain_tool(id, "run_command", &args, signal, false, false, false).await;
+        let ok = r.ok && r.summary != "läuft noch";
+        (ok, crate::hooks::report(kind, command, ok, &r.output))
+    }
+
+    fn hookable(name: &str) -> bool {
+        !is_sub(name) && !name.starts_with(crate::asktools::PREFIX) && !["goal_done", "frage_stellen", "plan_vorlegen", EFFORT_TOOL].contains(&name)
+    }
+
+    fn hooks_for(&self, kind: &str, name: &str, arguments: &str) -> Vec<String> {
+        let Some(h) = self.inner.lock().hooks.clone() else { return Vec::new() };
+        if kind != "ende" && !Self::hookable(name) {
+            return Vec::new();
+        }
+        let args = serde_json::from_str::<Value>(if arguments.trim().is_empty() { "{}" } else { arguments }).unwrap_or(json!({}));
+        let list = match kind { "vor" => &h.vor, "nach" => &h.nach, _ => &h.ende };
+        list.iter().filter(|x| kind == "ende" || crate::hooks::matches(x, name)).filter_map(|x| crate::hooks::expand(x, &args)).collect()
+    }
+
+    /// Hooks «vor»: der erste fehlgeschlagene stoppt das Werkzeug (Some mit dem Bericht)
+    async fn run_tool_hooks(self: &Arc<Self>, kind: &str, id: &str, name: &str, arguments: &str, signal: &Signal) -> Option<String> {
+        for command in self.hooks_for(kind, name, arguments) {
+            let (ok, report) = self.run_hook(id, kind, &command, signal).await;
+            if !ok {
+                return Some(report);
+            }
+        }
+        None
+    }
+
+    /// Hooks «nach» einem erfolgreichen Werkzeug: Ihre Ausgabe kommt zum Ergebnis dazu (das Werkzeug bleibt erfolgreich)
+    async fn after_hooks(self: &Arc<Self>, id: &str, name: &str, arguments: &str, signal: &Signal, mut result: ToolResult) -> ToolResult {
+        let commands = self.hooks_for("nach", name, arguments);
+        if commands.is_empty() {
+            return result;
+        }
+        let mut reports = Vec::new();
+        for command in commands {
+            reports.push(self.run_hook(id, "nach", &command, signal).await.1);
+        }
+        let text = reports.join("\n");
+        result.output = format!("{}\n\n{text}", result.output);
+        result.display = Some(format!("{}\n\n{text}", result.display.as_deref().unwrap_or("")).trim_start().to_string());
+        result
+    }
+
+    /// Hooks «ende», wenn das Modell fertig ist. Some: Bericht des ersten fehlgeschlagenen
+    async fn run_end_hooks(self: &Arc<Self>, signal: &Signal) -> Option<String> {
+        if !self.inner.lock().changed_turn {
+            return None;
+        }
+        let commands = self.hooks_for("ende", "", "");
+        for (k, command) in commands.into_iter().enumerate() {
+            let id = format!("hook_ende_{k}");
+            self.notice(format!("Hook am Ende: {command}"));
+            let (ok, report) = self.run_hook(&id, "ende", &command, signal).await;
+            if !ok {
+                return Some(report);
+            }
+        }
+        None
     }
 
     /// Ein Werkzeug aus tools.rs ausführen (alle außer den Werkzeugen der Arbeitsschleife und den Hilfsagenten)
@@ -4900,6 +5043,126 @@ mod tests {
             let names: Vec<&str> = kinds.iter().map(|k| if k == "loeschen" || k == "befehl" { "run_command" } else { "write_file" }).collect();
             assert_eq!(names, expect, "Modus {mode}: {kinds:?}");
         }
+    }
+
+    // ---------- Hooks (E103) ----------
+
+    /// Terminal für Hooks: schreibt Dateien, merkt sich Befehle; «fail» schlägt immer fehl, «npm test» beim ersten Mal
+    async fn hook_terminal(dir: PathBuf, cmds: Arc<Mutex<Vec<String>>>) -> (crate::askapi::test_http::TestServer, EndpointSnapshot) {
+        use crate::askapi::test_http::{serve, Resp};
+        let server = serve(move |req| {
+            if req.method == "POST" && req.path == "/files/write" {
+                let b = req.json();
+                std::fs::write(dir.join(js_string(&b["path"])), js_string(&b["content"])).unwrap();
+                return Resp::json(200, &json!({ "path": b["path"] }));
+            }
+            if req.method == "POST" && req.path.starts_with("/execute") {
+                let c = js_string(&req.json()["command"]);
+                let mut list = cmds.lock();
+                list.push(c.clone());
+                let first_test = c == "npm test" && list.iter().filter(|x| **x == c).count() == 1;
+                let code = if c.contains("fail") || first_test { 1 } else { 0 };
+                let out = if code == 1 { "1 Test fehlgeschlagen" } else { "alles ok" };
+                return Resp::json(200, &json!({ "id": "p", "status": "exited", "exit_code": code, "output": [{ "type": "stdout", "data": out }], "next_offset": 1 }));
+            }
+            Resp::json(404, &json!({ "detail": "nicht da" }))
+        }).await;
+        let port: u16 = server.url.rsplit(':').next().unwrap().parse().unwrap();
+        (server, EndpointSnapshot { state: "läuft".into(), port, key: "k".into() })
+    }
+
+    fn write_hooks(dir: &tempfile::TempDir, json: &str) {
+        std::fs::create_dir_all(dir.path().join(".ask")).unwrap();
+        std::fs::write(dir.path().join(crate::hooks::FILE), json).unwrap();
+    }
+
+    #[tokio::test]
+    async fn hooks_vor_nach_und_ende_nach_bestaetigung() {
+        let dir = tempfile::tempdir().unwrap();
+        write_hooks(&dir, r#"{ "vor": [{ "werkzeug": "write_file", "befehl": "npm run lint" }], "nach": ["fmt {pfad}"], "ende": ["npm test"] }"#);
+        let cmds = Arc::new(Mutex::new(Vec::new()));
+        let (_srv, term) = hook_terminal(dir.path().to_path_buf(), cmds.clone()).await;
+        let main = vec![completion("", vec![call("w", "write_file", json!({ "path": "a.txt", "content": "x" }))]), completion("Fertig.", vec![]), completion("Test behoben.", vec![])];
+        let (confirms, titles) = (Arc::new(Mutex::new(Vec::<String>::new())), Arc::new(Mutex::new(Vec::<String>::new())));
+        let (c2, t2) = (confirms.clone(), titles.clone());
+        let (agent, crew, events) = crew_agent(main, &dir, term, move |o| {
+            o.get_code_mode = Arc::new(|| "nachfragen".into());
+            o.get_approval_mode = Arc::new(|| "alle".into());
+            o.confirm = Some(Arc::new(move |m, d, _o| { c2.lock().push(format!("{m}\n{d}")); Box::pin(async { Confirmed { ok: true, checked: false } }) }));
+            o.auto_approve = Some(Arc::new(move |risk: Risk| { t2.lock().push(risk.title.clone()); Box::pin(async { "yes".to_string() }) }));
+        });
+        agent.run_turn("Schreib a.txt", vec![], json!({ "code": true })).await;
+        assert_eq!(*cmds.lock(), vec!["npm run lint", "fmt \"a.txt\"", "npm test", "npm test"], "vor, nach, ende (fehlgeschlagen und nochmals)");
+        assert!(dir.path().join("a.txt").exists());
+        let c = confirms.lock().clone();
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert!(c[0].contains("vor write_file: npm run lint") && c[0].contains("ende: npm test"));
+        assert!(titles.lock().iter().filter(|t| t.starts_with("Hook: ")).count() == 4, "{:?}", titles.lock());
+        // Das Modell sieht die Ausgabe von «nach» beim Werkzeug und den Fehler von «ende» als Nachricht
+        let last = crew.requests.lock().last().cloned().unwrap();
+        let tool = last.messages.iter().find(|m| m["tool_call_id"] == "w").unwrap();
+        assert!(js_string(&tool["content"]).contains("[Hook nach] `fmt \"a.txt\"` lief durch"), "{tool}");
+        assert!(last.messages.iter().any(|m| m["role"] == "user" && js_string(&m["content"]).contains("[Hook ende] `npm test` ist fehlgeschlagen:")));
+        assert!(!events.lock().iter().any(|e| e["type"] == "notice" && js_string(&e["text"]).contains("weiter einen Fehler")));
+
+        // Zweiter Auftrag mit derselben Datei: keine neue Rückfrage. Nur lesen: «ende» läuft nicht
+        cmds.lock().clear();
+        crew.main.lock().push_back(completion("Nur geschaut.", vec![]));
+        agent.run_turn("Was steht da?", vec![], json!({})).await;
+        assert_eq!(confirms.lock().len(), 1);
+        assert!(cmds.lock().is_empty(), "{:?}", cmds.lock());
+
+        // Geänderte Datei: neue Rückfrage. Ein fehlgeschlagener «vor»-Hook stoppt das Werkzeug
+        write_hooks(&dir, r#"{ "vor": [{ "werkzeug": "write_file", "befehl": "lint fail" }] }"#);
+        crew.main.lock().extend([completion("", vec![call("w2", "write_file", json!({ "path": "b.txt", "content": "y" }))]), completion("Lint meldet Fehler.", vec![])]);
+        agent.run_turn("Schreib b.txt", vec![], json!({})).await;
+        assert_eq!(confirms.lock().len(), 2);
+        assert!(!dir.path().join("b.txt").exists(), "vor-Hook fehlgeschlagen: nicht geschrieben");
+        let last = crew.requests.lock().last().cloned().unwrap();
+        let tool = last.messages.iter().find(|m| m["tool_call_id"] == "w2").unwrap();
+        assert!(js_string(&tool["content"]).contains("[Hook vor] `lint fail` ist fehlgeschlagen"), "{tool}");
+    }
+
+    #[tokio::test]
+    async fn hooks_abgelehnt_im_planmodus_und_in_normalen_chats_nicht() {
+        let dir = tempfile::tempdir().unwrap();
+        write_hooks(&dir, r#"{ "nach": [{ "werkzeug": "*", "befehl": "echo nach" }] }"#);
+        let cmds = Arc::new(Mutex::new(Vec::new()));
+        let (_srv, term) = hook_terminal(dir.path().to_path_buf(), cmds.clone()).await;
+        let w = |id: &str| completion("", vec![call(id, "write_file", json!({ "path": format!("{id}.txt"), "content": "x" }))]);
+        let main = vec![w("n1"), completion("Ok.", vec![]), w("n2"), completion("Ok.", vec![])];
+        let confirms = Arc::new(AtomicUsize::new(0));
+        let c2 = confirms.clone();
+        let (agent, crew, _events) = crew_agent(main, &dir, term, move |o| {
+            o.get_code_mode = Arc::new(|| "alles".into());
+            o.confirm = Some(Arc::new(move |_m, _d, _o| { c2.fetch_add(1, Ordering::SeqCst); Box::pin(async { Confirmed::default() }) }));
+        });
+        // Normaler Chat: keine Hooks, keine Rückfrage
+        agent.run_turn("Schreib", vec![], json!({})).await;
+        assert_eq!(confirms.load(Ordering::SeqCst), 0);
+        assert!(cmds.lock().is_empty());
+        // Code-Sitzung, Person sagt Nein: bis zum Neustart nicht mehr gefragt
+        let (agent2, _c, _e) = crew_agent(vec![w("c1"), completion("Ok.", vec![]), w("c2"), completion("Ok.", vec![])], &dir, hook_terminal(dir.path().to_path_buf(), cmds.clone()).await.1, {
+            let c3 = confirms.clone();
+            move |o| {
+                o.get_code_mode = Arc::new(|| "alles".into());
+                o.confirm = Some(Arc::new(move |_m, _d, _o| { c3.fetch_add(1, Ordering::SeqCst); Box::pin(async { Confirmed::default() }) }));
+            }
+        });
+        agent2.run_turn("Schreib", vec![], json!({ "code": true })).await;
+        agent2.run_turn("Nochmal", vec![], json!({})).await;
+        assert_eq!(confirms.load(Ordering::SeqCst), 1);
+        assert!(cmds.lock().is_empty());
+        drop(crew);
+        // Planmodus: Hooks laufen nicht und fragen nicht
+        let dir2 = tempfile::tempdir().unwrap();
+        write_hooks(&dir2, r#"{ "ende": ["npm test"] }"#);
+        let (agent3, _c, _e) = crew_agent(vec![completion("Plan folgt.", vec![])], &dir2, hook_terminal(dir2.path().to_path_buf(), cmds.clone()).await.1, |o| {
+            o.get_code_mode = Arc::new(|| "plan".into());
+            o.confirm = Some(fixed_confirm(Confirmed { ok: true, checked: false }));
+        });
+        agent3.run_turn("Plane", vec![], json!({ "code": true })).await;
+        assert!(agent3.inner.lock().hooks.is_none() && cmds.lock().is_empty());
     }
 
     // ---------- Subagents «umsetzen» (E101) ----------

@@ -145,6 +145,11 @@ function script(messages) {
     if (results === 0) return toolCallChunks([{ name: 'teilaufgabe', args: { titel: 'Datei', auftrag: 'e2e-bau eine Datei', typ: 'umsetzen', dateien: ['teil.txt'] } }]);
     return textChunks('Die Datei ist da.');
   }
+  // Hooks (E103): eine Datei schreiben, «nach» und «ende» laufen von selbst
+  if (text.includes('hooks test')) {
+    if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'hook.txt', content: 'mit Hooks' } }]);
+    return textChunks('Mit Hooks geschrieben.');
+  }
   // ASK Code (E102): Modus «Nachfragen» fragt vor dem Befehl
   if (text.includes('code-sitzung test')) {
     if (results === 0) return toolCallChunks([{ name: 'run_command', args: { command: 'echo aus ASK Code' } }]);

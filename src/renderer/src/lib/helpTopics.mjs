@@ -106,6 +106,8 @@ export const HELP_TOPICS = [
   {
     id: 'chats', title: 'Chats, Projekte und Tabs', icon: 'chat',
     items: [
+      { q: 'Was sind Hooks in ASK Code?',
+        a: 'Befehle, die ASK in Code-Sitzungen selbst ausführt, festgelegt in .ask/hooks.json des Projekts: «vor» einem Schritt (z. B. Lint vor dem Schreiben), «nach» einem Schritt (z. B. Formatieren der geänderten Datei) und am «ende» eines Auftrags (z. B. npm test). Eine neue oder geänderte Datei gilt erst, wenn du sie bestätigst. Die Befehle haben dieselben Rückfragen wie andere Befehle.' },
       { q: 'Was ist ASK Code?',
         a: 'Ein Modus fürs Programmieren, wie Claude Code. Umschalten oben in der Kopfzeile mit «ASK | ASK Code». Dort stehen links nur Code-Sitzungen deiner Projekte, jeder Schritt ist eine Zeile wie «● Befehl(npm test)», und rechts siehst du unter «Änderungen» alle geänderten Dateien mit Vergleich und «Zurücksetzen», unter «Terminal» die Befehle mit Ausgabe. Unten wählst du, wie viel ASK ohne Rückfrage darf: Nachfragen, Änderungen erlauben, Planmodus, Auto oder Alles erlauben.',
         keys: 'code programmieren claude code modus entwickler terminal änderungen diff' },

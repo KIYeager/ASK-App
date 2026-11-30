@@ -207,6 +207,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - ASK liest in Code-Sitzungen zusätzlich CLAUDE.md und AGENTS.md des Projekts.
 - Bei einem mit GitHub verbundenen Projekt fragt ASK zu Beginn, ob es einen eigenen Branch anlegen soll. Ein Projekt aus einem GitHub-Repository: Projekt anlegen, dann rechts «GitHub» → «Repository verbinden» und «Holen».
 - Docs, Bilder, Lernmodus (/lernen), Abgabe-Check (/abgabe) und Quellen gibt es nur im normalen ASK.
+- Hooks: `.ask/hooks.json` im Projekt, z. B. `{ "vor": [{ "werkzeug": "write_file|edit_file", "befehl": "npm run lint" }], "nach": [{ "werkzeug": "edit_file", "befehl": "npx prettier --write {pfad}" }], "ende": ["npm test"] }`. «vor»: schlägt fehl → Schritt läuft nicht. «nach»: Ausgabe geht an ASK. «ende»: nach einem Auftrag mit Änderungen; schlägt fehl → ASK bekommt einen Versuch, es zu beheben. Ein Eintrag als Text gilt für write_file und edit_file; `*` für jedes Werkzeug; `{pfad}` = Pfad des Schritts. Gilt erst nach Bestätigung durch die Person (neu bei jeder Änderung der Datei), mit denselben Rückfragen wie andere Befehle; nur in ASK Code, nicht im Planmodus.
 
 ## 9. Dateien, Vorschau, Browser, Server, GitHub
 
