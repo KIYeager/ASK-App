@@ -299,6 +299,58 @@ export const CODE_MODES = [
   { id: 'alles', name: 'Alles erlauben', icon: 'alert', text: 'Fragt nie. Ordnersperre und Schutz des Terminals gelten weiter. Nur bis zum Neustart.' },
 ];
 
+// Kontext (E110): wofür das Kontextfenster verwendet wird, wie in Claude. Schlicht: ein Balken, eine Liste, ein Knopf.
+const CTX_COLORS = { nachrichten: 'var(--acc)', werkzeuge: '#e8833a', system: '#8a8f98', skills: '#2aa889', gedaechtnis: '#9b7bd8', projekt: '#d4a72c', chats: '#5b9bd5' };
+const num = (n) => Number(n || 0).toLocaleString('de-CH');
+const pct = (n, limit) => (limit > 0 ? `${((n / limit) * 100).toLocaleString('de-CH', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} %` : '');
+
+function ContextPop({ onClose }) {
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { api().chatContext?.().then(setD).catch(() => setD({})); }, []);
+  const limit = d?.limit || 0;
+  const rows = d?.rows || [];
+  const compact = async () => {
+    setBusy(true); setMsg('');
+    const r = await api().chatCompact();
+    setBusy(false);
+    if (r?.ok === false) setMsg(r.reason || 'Zusammenfassen ging nicht.');
+    else { setMsg('Ältere Aufträge sind zusammengefasst.'); api().chatContext?.().then(setD); }
+  };
+  return (
+    <div id="ctx-pop" className="popover ctx-pop" role="dialog" aria-label="Kontext">
+      <div className="ctx-head"><strong>Kontext</strong><button type="button" className="icon-btn" aria-label="Schliessen" onClick={onClose}><Icon name="close" size={14} /></button></div>
+      {!d ? <p className="muted">Lädt …</p> : (
+        <>
+          <div className="ctx-sum">
+            <span>{limit ? `${Math.round((d.tokens / limit) * 100)} % genutzt` : 'Belegung'}{d.estimated ? ' (geschätzt)' : ''}</span>
+            <span className="muted">{num(d.tokens)}{limit ? ` / ${num(limit)}` : ''}</span>
+          </div>
+          {limit ? (
+            <div className="ctx-bar" aria-hidden="true">
+              {rows.map((r) => <span key={r.key} style={{ width: `${(r.tokens / limit) * 100}%`, background: CTX_COLORS[r.key] || 'var(--muted)' }} />)}
+              <span className="reserve" style={{ width: `${(d.reserve / limit) * 100}%` }} />
+            </div>
+          ) : null}
+          <ul className="ctx-rows">
+            {rows.map((r) => (
+              <li key={r.key} data-key={r.key}><span className="sw" style={{ background: CTX_COLORS[r.key] || 'var(--muted)' }} /><span className="lbl">{r.label}</span><span className="n">{num(r.tokens)}</span><span className="p">{pct(r.tokens, limit)}</span></li>
+            ))}
+            {limit ? <li data-key="reserve"><span className="sw reserve" /><span className="lbl">Reserve zum Zusammenfassen</span><span className="n">{num(d.reserve)}</span><span className="p">{pct(d.reserve, limit)}</span></li> : null}
+            {limit ? <li data-key="frei"><span className="sw free" /><span className="lbl">Frei</span><span className="n">{num(d.free)}</span><span className="p">{pct(d.free, limit)}</span></li> : null}
+          </ul>
+          <div className="ctx-foot">
+            <span className="muted">{limit && d.compactAt ? `${num(Math.max(0, d.compactAt - d.tokens))} bis zum Zusammenfassen` : ''}</span>
+            <button type="button" id="ctx-compact" className="btn small" disabled={busy} onClick={compact}>{busy ? 'Fasst zusammen …' : 'Jetzt zusammenfassen'}</button>
+          </div>
+          {msg ? <p className="muted ctx-msg">{msg}</p> : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ModePicker({ mode, onChange, modes = MODES }) {
   const MODES = modes;
   const [open, setOpen] = useState(false);
@@ -677,6 +729,16 @@ const Composer = forwardRef(function Composer(props, ref) {
     : (block || (free ? 'Frag ASK etwas …' : mode === 'plan' ? 'Was soll ASK planen? …' : 'Auftrag beschreiben · @ für Dateien'));
   const sendDisabled = answering ? !text.trim() : (!running && !!block);
   const ctxKnown = context?.limit > 0;
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const ctxRef = useRef(null);
+  useEffect(() => {
+    if (!ctxOpen) return undefined;
+    const close = (e) => { if (!ctxRef.current?.contains(e.target)) setCtxOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setCtxOpen(false); } };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc, true); };
+  }, [ctxOpen]);
   const ctxPct = ctxKnown ? Math.min(100, Math.round((context.tokens / context.limit) * 100)) : 0;
   const modelName = (state.models || []).find((m) => m.id === state.model)?.name || state.model || '';
   const short = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n)));
@@ -806,11 +868,14 @@ const Composer = forwardRef(function Composer(props, ref) {
                 erst dann rutscht die ganze Gruppe rechtsbündig in die nächste Zeile (nie der Senden-Knopf allein) */}
             <div className="input-tools-end">
             {context?.tokens > 0 ? (
-              <span id="ctx" className={`ctx${ctxKnown && ctxPct >= 80 ? ' warn' : ''}`}
+              <span className="ctx-wrap" ref={ctxRef}>
+              <button type="button" id="ctx" className={`ctx${ctxKnown && ctxPct >= 80 ? ' warn' : ''}`} onClick={() => setCtxOpen(!ctxOpen)} aria-expanded={ctxOpen}
                 title={ctxKnown && ctxPct >= 80 ? `Der Kontext ist fast voll (${short(context.tokens)} von ${short(context.limit)} Token). ASK fasst ältere Aufträge bald von selbst zusammen; /zusammenfassen tut es sofort, /neu beginnt einen neuen Chat.`
                   : `Belegung des Kontextfensters${context.estimated ? ' (geschätzt)' : ''}${ctxKnown ? `: ${short(context.tokens)} von ${short(context.limit)} Token` : ''}`}>
                 {ctxKnown ? <span className="ctx-ring" style={{ '--p': `${ctxPct}%` }} aria-hidden="true" /> : null}
                 <span id="ctx-text">{ctxKnown ? `${ctxPct} %` : `${context.estimated ? '≈ ' : ''}${short(context.tokens)}`}</span>
+              </button>
+              {ctxOpen ? <ContextPop onClose={() => setCtxOpen(false)} /> : null}
               </span>
             ) : null}
             {/* Sichtbar ist nur der Name des gewählten Modells; die Auswahl liegt unsichtbar darüber. Ein <select> ist sonst

@@ -403,9 +403,12 @@ async function demoOrchestrator(c, ev, pause, finish) {
     ev({ type: 'sub-status', id, status });
     for (const [i, [label, detail]] of steps.entries()) {
       if (c.stopped) return false;
-      ev({ type: 'sub-step', id, step: { i, name: 'read_file', label, detail } });
+      // Kontext des Subagents (E110): wächst mit jedem Schritt; beim Worker einmal gekürzt
+      const kontext = Math.min(78, 18 + i * 22);
+      const komprimiert = id === 'sb2' && i >= 2;
+      ev({ type: 'sub-step', id, step: { i, name: 'read_file', label, detail, kontext, komprimiert } });
       await pause(600);
-      ev({ type: 'sub-step', id, step: { i, name: 'read_file', label, detail, ok: true, summary: 'ok' } });
+      ev({ type: 'sub-step', id, step: { i, name: 'read_file', label, detail, ok: true, summary: 'ok', kontext, komprimiert } });
     }
     return true;
   };
@@ -989,6 +992,14 @@ export function install() {
       return { ok: true };
     },
     chatExport: async (_f, id) => ({ ok: true, path: `C:\\Users\\lernende\\Documents\\${titleOf(id) || 'Chat'}.md` }),
+    chatContext: async () => {
+      record('chatContext');
+      const limit = state.chat?.context?.limit || 131072;
+      const rows = [{ key: 'nachrichten', label: 'Nachrichten', tokens: 9400 }, { key: 'werkzeuge', label: 'Werkzeuge', tokens: 6200 }, { key: 'system', label: 'Systemprompt', tokens: 3100 },
+        { key: 'skills', label: 'Skills', tokens: 900 }, { key: 'gedaechtnis', label: 'Gedächtnis', tokens: 400 }, { key: 'projekt', label: 'Projekt und Anweisungen', tokens: 700 }];
+      const tokens = rows.reduce((s, r) => s + r.tokens, 0);
+      return { tokens, limit, estimated: false, rows, reserve: 30000, free: limit - tokens - 30000, compactAt: limit - 30000 };
+    },
     chatCompact: async () => {
       const c = chatOf(state.chat.id);
       if (c.items.filter((x) => x.role === 'user').length < 2) return { ok: false, reason: 'Der Chat ist noch kurz: Es gibt nichts zusammenzufassen.' };

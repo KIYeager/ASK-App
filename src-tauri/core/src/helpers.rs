@@ -400,6 +400,34 @@ pub struct HelperDeps {
     pub max_steps: usize,
     /// Gemeinsame Bremse bei Überlast (E108); None: jeder Subagent für sich
     pub throttle: Option<Arc<Throttle>>,
+    /// Kontextfenster des Modells in Token (E110); 0: unbekannt, dann kein Kürzen und keine Anzeige
+    pub context_limit: i64,
+}
+
+/// Ab diesem Anteil des Kontexts kürzt ein Subagent ältere Ergebnisse (E110)
+pub const COMPACT_AT: f64 = 0.7;
+/// So viele der letzten Werkzeugergebnisse bleiben beim Kürzen ganz
+const KEEP_RESULTS: usize = 4;
+const SHORT_RESULT: usize = 400;
+
+/// Geschätzte Token (Zeichen ÷ 3,6) von Systemprompt und Verlauf eines Subagents
+pub fn helper_tokens(system: &str, messages: &[Value]) -> i64 {
+    let chars: usize = system.chars().count() + messages.iter().map(|m| js_string(&m["content"]).chars().count() + m["tool_calls"].to_string().len()).sum::<usize>();
+    (chars as f64 / 3.6).round() as i64
+}
+
+/// Ältere Werkzeugergebnisse kürzen, bis auf die letzten KEEP_RESULTS. true, wenn etwas gekürzt wurde.
+pub fn compact_results(messages: &mut [Value]) -> bool {
+    let idx: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| m["role"] == "tool").map(|(i, _)| i).collect();
+    let mut changed = false;
+    for &i in idx.iter().take(idx.len().saturating_sub(KEEP_RESULTS)) {
+        let text = js_string(&messages[i]["content"]);
+        if text.chars().count() > SHORT_RESULT + 40 && !text.ends_with("[gekürzt, um Platz im Kontext zu sparen]") {
+            messages[i]["content"] = json!(format!("{} … [gekürzt, um Platz im Kontext zu sparen]", take_chars(&text, SHORT_RESULT)));
+            changed = true;
+        }
+    }
+    changed
 }
 
 impl HelperDeps {
@@ -462,6 +490,7 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
     progress(&steps);
     let max_steps = if deps.max_steps == 0 { MAX_STEPS } else { deps.max_steps };
     let mut nudged = false; // leere Antwort: einmal nachfragen (E107)
+    let (mut kontext, mut compacted) = (0i64, false); // Anteil des Kontexts, gekürzt? (E110)
     for n in 0..=max_steps {
         if cancelled() {
             return ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen");
@@ -474,6 +503,18 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
             if deps.report { REPORT_PROMPT } else { "" },
             if last { FINAL_PROMPT.to_string() } else if text_mode { (deps.text_mode_prompt)(&specs) } else { String::new() }
         );
+        // Kontext (E110): Anteil melden; wird es eng, ältere Ergebnisse kürzen statt am Fenster zu scheitern
+        if deps.context_limit > 0 {
+            let mut used = helper_tokens(&system, &messages);
+            if used as f64 > deps.context_limit as f64 * COMPACT_AT && compact_results(&mut messages) {
+                compacted = true;
+                used = helper_tokens(&system, &messages);
+                if let Some(f) = &deps.on_progress {
+                    f(&format!("{title}\nKontext fast voll: ältere Ergebnisse gekürzt"));
+                }
+            }
+            kontext = ((used as f64 / deps.context_limit as f64) * 100.0).round().clamp(0.0, 100.0) as i64;
+        }
         let request = ChatRequest {
             model: deps.model.clone(),
             messages: (deps.api_messages)(&system, &messages, text_mode),
@@ -600,7 +641,7 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
             let d0 = describe(&name, &parsed);
             let step_no = steps.len();
             if let Some(f) = &deps.on_step {
-                f(json!({ "i": step_no, "name": name, "label": d0.label, "detail": clip(&d0.detail, 120) }));
+                f(json!({ "i": step_no, "name": name, "label": d0.label, "detail": clip(&d0.detail, 120), "kontext": kontext, "komprimiert": compacted }));
             }
             let result = if deps.allowed(&name) && WRITE_TOOLS.contains(&name.as_str()) {
                 let exec = deps.exec.clone().expect("exec bei schreibenden Werkzeugen");
@@ -628,7 +669,7 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
                 if result.summary.is_empty() { String::new() } else { format!(" – {}", clip(&result.summary, 80)) }
             ));
             if let Some(f) = &deps.on_step {
-                f(json!({ "i": step_no, "name": name, "label": d.label, "detail": clip(&d.detail, 120), "ok": result.ok, "summary": clip(&result.summary, 120) }));
+                f(json!({ "i": step_no, "name": name, "label": d.label, "detail": clip(&d.detail, 120), "ok": result.ok, "summary": clip(&result.summary, 120), "kontext": kontext, "komprimiert": compacted }));
             }
             progress(&steps);
             if cancelled() {
@@ -888,6 +929,36 @@ mod tests {
         assert!(shared.until.lock().is_some(), "Bremse gesetzt");
     }
 
+    #[tokio::test]
+    async fn subagent_meldet_kontext_und_kuerzt_wenn_es_eng_wird() {
+        let mut msgs: Vec<Value> = (0..6).map(|i| json!({ "role": "tool", "content": format!("{i}{}", "x".repeat(2000)) })).collect();
+        assert!(compact_results(&mut msgs));
+        assert!(js_string(&msgs[0]["content"]).ends_with("[gekürzt, um Platz im Kontext zu sparen]") && js_string(&msgs[1]["content"]).contains("gekürzt"));
+        assert_eq!(js_string(&msgs[5]["content"]).len(), 2001, "die letzten vier bleiben");
+        assert!(!compact_results(&mut msgs), "schon gekürzt");
+        // Ein Subagent mit kleinem Fenster: grosse Ergebnisse, Anzeige in Prozent, gekürzt
+        struct Big { n: AtomicUsize }
+        #[async_trait]
+        impl ChatApi for Big {
+            async fn chat(&self, _req: ChatRequest) -> Result<Completion> {
+                let n = self.n.fetch_add(1, Ordering::SeqCst);
+                let mut c = Completion::new();
+                if n < 6 { c.calls = vec![call(&format!("x{n}"), "list_files", json!({}))]; } else { c.content = "Fertig.".into(); }
+                Ok(c)
+            }
+        }
+        let mut d = deps(Arc::new(Big { n: AtomicUsize::new(0) }));
+        d.context_limit = 400;
+        let steps: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let st = steps.clone();
+        d.on_step = Some(Arc::new(move |v| st.lock().push(v)));
+        let r = run_helper(&json!({ "titel": "T", "auftrag": "A".repeat(600) }).to_string(), &d).await;
+        assert!(r.ok, "{}", r.output);
+        let s = steps.lock().clone();
+        assert!(s.iter().all(|x| x["kontext"].as_i64().is_some_and(|k| k > 0)), "{s:?}");
+        assert_eq!(d.context_limit, 400);
+    }
+
     #[test]
     fn nur_aus_quellen_gilt_auch_fuer_hilfsagenten() {
         let mut d = deps(Arc::new(Script { answers: Mutex::new(vec![]), requests: Mutex::new(vec![]) }));
@@ -921,6 +992,7 @@ mod tests {
             busy_waits: Vec::new(),
             max_steps: 0,
             throttle: None,
+            context_limit: 0,
             exec: None,
         }
     }

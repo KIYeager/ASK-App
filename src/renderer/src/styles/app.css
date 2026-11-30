@@ -1682,3 +1682,22 @@ html[data-theme="dark"][data-accent="pink"] { --acc-soft: #3b2130; --acc-text: #
 .group-members { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .group-members .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); margin-right: 6px; }
 .group-members .dot.on { background: var(--ok); }
+
+/* Kontext (E110): schlicht, wie in Claude */
+.ctx-wrap { position: relative; display: inline-flex; }
+button.ctx { background: none; border: 0; font: inherit; cursor: pointer; border-radius: 6px; padding: 2px 4px; }
+button.ctx:hover { background: var(--hover); }
+.ctx-pop { position: absolute; bottom: calc(100% + 8px); right: 0; width: 350px; max-width: calc(100vw - 32px); padding: 12px; z-index: 40; font-size: 12.5px; }
+.ctx-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.ctx-sum { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ctx-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); margin-bottom: 10px; }
+.ctx-bar > span { display: block; height: 100%; }
+.ctx-bar .reserve, .ctx-rows .sw.reserve { background: repeating-linear-gradient(45deg, var(--line-2) 0 3px, transparent 3px 6px); }
+.ctx-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ctx-rows li { display: grid; grid-template-columns: 12px 1fr auto 52px; align-items: center; gap: 8px; }
+.ctx-rows .sw { width: 10px; height: 10px; border-radius: 3px; }
+.ctx-rows .sw.free { background: var(--line); }
+.ctx-rows .n, .ctx-rows .p { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.ctx-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
+.ctx-msg { margin: 6px 0 0; }
+.agent-ctx.tight { color: var(--warn, #c8841c); }

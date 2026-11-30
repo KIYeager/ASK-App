@@ -1245,6 +1245,19 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 format!("{}{}{}{}{}{}{}{}{}{}{}", read_instruction("systemprompt.md", &f, chat), custom_instructions(&f, free), notes, quellen, templates, a.knowledge.system_prompt(&f), a.app_facts(), history, a.thinking_switch(), crate::docs::system_prompt(&f), crate::agent::date_prompt(chrono::Local::now()))
             }
         });
+        // Teile des Systemprompts für die Ansicht «Kontext» (E110)
+        o.get_prompt_parts = Arc::new({
+            let (me, f) = (me.clone(), f.clone());
+            move |chat: &str| {
+                let Some(a) = me.upgrade() else { return Vec::new() };
+                let n = |s: String| s.chars().count();
+                let memory = if a.knowledge.memory_on() { n(a.knowledge.memory.prompt(&f)) } else { 0 };
+                let projekt = if free { n(custom_instructions(&f, free)) } else { n(custom_instructions(&f, free)) + n(project_notes(&f)) + n(crate::sources::prompt(Path::new(&f), crate::sources::strict(Path::new(&f)))) + n(crate::docs::system_prompt(&f)) };
+                let history = if truthy(&settings::get("chatMemory")) { n(crate::history::history_prompt(Path::new(&f), chat)) } else { 0 };
+                vec![("skills".into(), "Skills".into(), n(a.knowledge.skills.prompt())), ("gedaechtnis".into(), "Gedächtnis".into(), memory),
+                    ("projekt".into(), "Projekt und Anweisungen".into(), projekt), ("chats".into(), "Frühere Chats".into(), history)]
+            }
+        });
         o.get_command_hint = Arc::new({ let f = f.clone(); move |chat: &str| read_instruction("befehle.md", &f, chat) });
         // «Nur aus Quellen» (E84) schaltet die Websuche von ASK für dieses Projekt aus
         o.get_web_search = Arc::new({ let (me, f) = (me.clone(), f.clone()); move || me.upgrade().is_some_and(|a| a.ask.web_search()) && truthy(&settings::get("webSearch")) && (free || !crate::sources::strict(Path::new(&f))) });
@@ -2474,6 +2487,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:btw" => agent.btw(&sarg(a, 0)),
             // /zusammenfassen: ältere Aufträge jetzt zusammenfassen (E78)
             "chat:compact" => { let r = agent.compact_now().await; self.push_state(); r }
+            "chat:context" => agent.context_details(),
             "chat:goal" => { agent.set_goal(&sarg(a, 0)); Value::Null }
             "chat:learn" => json!(agent.set_learn(truthy(&arg(a, 0)))),
             "chat:steer" => json!(agent.steer(&sarg(a, 0))),
