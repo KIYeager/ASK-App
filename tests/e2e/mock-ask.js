@@ -145,6 +145,11 @@ function script(messages) {
     if (results === 0) return toolCallChunks([{ name: 'teilaufgabe', args: { titel: 'Datei', auftrag: 'e2e-bau eine Datei', typ: 'umsetzen', dateien: ['teil.txt'] } }]);
     return textChunks('Die Datei ist da.');
   }
+  // ASK Code (E102): Modus «Nachfragen» fragt vor dem Befehl
+  if (text.includes('code-sitzung test')) {
+    if (results === 0) return toolCallChunks([{ name: 'run_command', args: { command: 'echo aus ASK Code' } }]);
+    return textChunks('Code geprüft.');
+  }
   if (text.includes('teilaufgaben test')) {
     const calls = [1, 2].map((n) => ({ name: 'teilaufgabe', args: { titel: `Teil ${n}`, auftrag: `e2e-teil ${n}`, typ: 'erkunden' } }));
     if (results === 0) {

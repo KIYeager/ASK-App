@@ -173,7 +173,11 @@ async function main() {
     await run('ASK Code', async () => {
       await newChat();
       await api('chatSend("Code-Sitzung test", [], [], { code: true })');
+      // «Nachfragen» ist der Anfangsmodus: vor dem Befehl kommt eine Rückfrage
+      await until('Rückfrage in ASK Code', () => ui('!!document.querySelector(".msg.approval.open")'), 60000);
+      await ui(`(() => { const b = [...document.querySelectorAll(".msg.approval.open button")].find((x) => x.textContent === "Alle in diesem Auftrag"); b.click(); return true; })()`);
       await idle();
+      check('ASK Code: «Nachfragen» fragt vor dem Befehl, danach fertig', (await lastAssistant()) === 'Code geprüft.', await lastAssistant());
       const req = (await mock('/__mock/chatlog')).filter((c) => /code-sitzung test/i.test(c.lastUser || '')).pop();
       check('ASK Code: eigener Abschnitt im Systemprompt, keine Docs und Bilder', req && req.system.includes('# ASK Code') && !req.tools.some((t) => t.startsWith('doc_') || t === 'bild_erstellen'), JSON.stringify(req?.tools));
       check('ASK Code: Chat ist Code-Sitzung', (await state()).chat?.code === true, JSON.stringify((await state()).chat));
