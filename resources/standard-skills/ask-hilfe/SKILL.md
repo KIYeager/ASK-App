@@ -198,6 +198,12 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - **Tabs** oben: die zuletzt geöffneten Chats (höchstens sechs) mit Punkt in der Farbe des Projekts; er pulsiert, solange der Chat arbeitet. Ziehen sortiert um, Doppelklick benennt um, Mittelklick oder × schliesst, Rechtsklick öffnet ein Menü (Stoppen, Umbenennen, Schliessen, Andere Tabs schliessen, Tabs rechts davon schliessen, Neuer Chat). Schliessen entfernt nur den Tab, nicht den Chat.
 - Chats liegen nur im Projektordner unter `.ask/chats`, Chats ohne Projekt in den Daten der App (`%APPDATA%\ASK\chats`); keiner steht im Verlauf der ASK-Webseite.
 
+## 8c. Kontext
+
+- Ring mit Prozent unten im Eingabefeld anklicken: Aufteilung des Kontextfensters (Nachrichten, Werkzeuge, Systemprompt, Skills, Gedächtnis, Projekt und Anweisungen, frühere Chats), Reserve zum Zusammenfassen, frei. Knopf «Jetzt zusammenfassen» (wie /zusammenfassen).
+- Subagents: Karte im Reiter «Agents» zeigt «Kontext n %» und «komprimiert», wenn ältere Ergebnisse ab 70 % gekürzt wurden.
+- ASK Code: Teilaufgaben laufen im Hintergrund; der Orchestrator holt die Berichte mit teilaufgaben_abwarten, sonst wartet die App selbst.
+
 ## 8b. Gruppen
 
 - Links «Gruppen»: Gruppenchats = Gruppen-Channels von ASK (Open WebUI), auch im Browser und am Handy. «+» legt eine an (Name, Mitglieder per Namen suchen); «Mitglieder» lädt weitere ein (nur wer sie angelegt hat). Neue Nachrichten alle 3 s; Zahl = ungelesen.

@@ -1455,3 +1455,41 @@ Tests:
   - zwei Personen am selben Dokument über einen Nachbau der Note: beide gleich, im Browser lesbar
 - `tests/ui/groups.test.mjs`: Liste, Ungelesen, Gruppenchat, Dokument rechts, @ASK mit Antwort; neue Gruppe mit Personensuche, Mitglieder einladen
 - `tests/e2e`: «Gruppen» mit Channels und Notes im Nachbau von ASK (anlegen, Dokument als Note angeheftet, @ASK antwortet im Channel)
+
+## E110 Kontext sichtbar, Teilaufgaben im Hintergrund, Note in Seiten
+
+**Note der Gruppe in Seiten.** Neuere Open WebUI legen Notes in Seiten ab (`data.pages`, `pages_revision`) und lehnen ein Update mit 400 ab, das diese Schlüssel mitschickt. Die Rückmeldung aus der Beta war «Speichern des Dokuments der Gruppe fehlgeschlagen (HTTP 400)».
+- Die App schickt jetzt nur `content` (Markdown und HTML für den Editor im Browser) und `askdoc`, dazu `page_id` der ersten Seite (`update_body`).
+- Andere Schlüssel lässt Open WebUI stehen.
+- Bei Fehlern zeigt die Meldung den Grund von Open WebUI.
+- `md_html` macht aus Markdown einfaches HTML: Überschriften, Listen, Code, Zitate, Absätze.
+
+**Teilaufgaben im Hintergrund (ASK Code).**
+- Rückmeldung: Der Orchestrator plante «A bis D gleichzeitig», es lief aber nur Agent 1. Kleine Modelle rufen Werkzeuge einzeln nacheinander auf, und nur Aufrufe in derselben Antwort liefen gleichzeitig.
+- **Start:** In Code-Sitzungen startet `teilaufgabe` jetzt im Hintergrund und kehrt sofort mit «Gestartet: Agent n …» zurück. Gleichzeitig laufen höchstens «Subagents gleichzeitig» (eine Grenze pro Auftrag). Prüfer mit `prueft` warten auf ihren Worker, auch wenn er in einem früheren Schritt gestartet wurde.
+- **Berichte:** Das neue Werkzeug `teilaufgaben_abwarten` wartet auf alle oder bestimmte Titel und gibt die Berichte zurück. Ist das Modell fertig, bevor es sie abgeholt hat, wartet die App und gibt sie ihm als automatische Nachricht, damit es zusammenführt.
+- **Anzeige:** Ist eine Teilaufgabe fertig, trägt die App den Bericht an ihrem Werkzeugeintrag nach, für Karte, Verlauf und gespeicherten Chat.
+- **Ende:** Am Ende des Auftrags läuft nichts im Hintergrund weiter.
+- **Prompt:** `orchestrator.md` und `code.md` sagen: alle unabhängigen Teile zuerst starten, dann abwarten, nie nach jedem einzelnen.
+- Im normalen ASK bleibt es wie bisher (E100).
+
+**Kontext wie in Claude.** Ein Klick auf den Ring im Eingabefeld öffnet ein kleines Fenster. Bewusst schlicht: kein neuer Reiter, nur ein Balken, eine Liste und ein Knopf.
+- **Inhalt:**
+  - «n % genutzt», Token von Fenster
+  - Balken in Farben
+  - Zeilen für Nachrichten, Werkzeuge, Systemprompt, Skills, Gedächtnis, Projekt und Anweisungen, frühere Chats (nur, was es gibt), Reserve zum Zusammenfassen und Frei, je mit Token und Prozent
+  - «n bis zum Zusammenfassen» und «Jetzt zusammenfassen»
+- **Herkunft der Zahlen** (`Agent::context_details`, Kanal `chat:context`):
+  - Bei jeder Anfrage merkt sich die App die Zeichen von Systemprompt und Werkzeugen.
+  - Die Teile des Systemprompts kommen aus der App (`get_prompt_parts`).
+  - Token sind geschätzt (Zeichen ÷ 3,6). Die Summe ist die Zahl von ASK, sobald es eine Antwort gibt; die Nachrichten sind dann der Rest.
+- **Subagents:** Sie zeigen nur, wie viel Kontext sie belegen («Kontext n %» auf der Karte, aus jedem Schritt).
+  - Ab 70 % kürzen sie ältere Ergebnisse von Werkzeugen auf 400 Zeichen, die letzten vier bleiben ganz, und die Karte zeigt «komprimiert».
+  - Das Fenster ist das des Modells für Subagents.
+
+Tests:
+- `groups.rs`: Speichern ohne Seiten, mit `page_id` und HTML; HTML aus Markdown
+- `agent.rs`: zwei Teilaufgaben einzeln nacheinander laufen gleichzeitig; Berichte automatisch oder mit `teilaufgaben_abwarten`; Bericht am Werkzeugeintrag; normaler Chat wie bisher
+- `helpers.rs`: Kürzen ab 70 % und Anteil in den Schritten
+- `tests/ui/context.test.mjs`: Fenster am Ring mit allen Zeilen, Balken, Zusammenfassen; Kontext und «komprimiert» bei Subagents
+- `tests/chatmodel.test.js`: Eine Korrektur mit neuem Titel («A korrigieren: …») steht in der Bahn der Teilaufgabe, die sie korrigiert (`korrekturVon`).

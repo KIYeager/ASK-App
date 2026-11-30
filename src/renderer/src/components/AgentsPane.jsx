@@ -47,6 +47,8 @@ function AgentCard({ a, open, onToggle, now }) {
         <span className={`agent-status s-${a.status}`}><Icon name={st.icon} size={12} /> {st.text}{a.status === 'wartet' && a.wartetAuf ? ` auf ${a.wartetAuf}` : ''}</span>
         {ms > 0 ? <span>{dauer(ms)}</span> : null}
         <span>{done} {done === 1 ? 'Schritt' : 'Schritte'}</span>
+        {a.kontext ? <span className={`agent-ctx${a.kontext >= 70 ? ' tight' : ''}`} title="So viel des Kontextfensters belegt dieser Subagent">Kontext {a.kontext} %</span> : null}
+        {a.komprimiert ? <span className="agent-ctx" title="Ältere Ergebnisse gekürzt, um Platz zu sparen">komprimiert</span> : null}
       </div>
       {a.current && a.status !== 'fertig' ? (
         <div className="agent-step" title={stepText(a.current)}>

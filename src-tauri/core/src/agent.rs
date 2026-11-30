@@ -152,7 +152,10 @@ pub fn plan_tool() -> Value {
 }
 
 /// Werkzeuge, die im Planmodus erlaubt sind: nichts, was den Ordner oder etwas ausserhalb verändert
-const PLAN_ALLOWED: &[&str] = &["read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER, SUBTASK,
+/// Berichte der Teilaufgaben im Hintergrund abholen (ASK Code, E110)
+pub const WAIT_TOOL: &str = "teilaufgaben_abwarten";
+
+const PLAN_ALLOWED: &[&str] = &[WAIT_TOOL, "read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER, SUBTASK,
     "chat_search", "chat_read", "github_status", "server_liste", "skill_lesen", "mod_liste", "mod_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
     "doc_liste", "doc_lesen"];
 /// Chat ohne Projekt (ENTSCHEIDE E78): Gespräch, Web, Bilder, Anhänge lesen und Gedächtnis. Nichts, was Dateien
@@ -661,6 +664,8 @@ pub struct AgentOptions {
     pub get_folder: Arc<dyn Fn() -> String + Send + Sync>,
     pub get_model: Arc<dyn Fn() -> String + Send + Sync>,
     pub get_system_prompt: Arc<dyn Fn(&str) -> String + Send + Sync>,
+    /// Teile des Systemprompts für die Ansicht «Kontext» (E110): (Schlüssel, Name, Zeichen), z. B. Gedächtnis, Skills
+    pub get_prompt_parts: PromptPartsFn,
     pub get_command_hint: Arc<dyn Fn(&str) -> String + Send + Sync>,
     pub get_web_search: Arc<dyn Fn() -> bool + Send + Sync>,
     pub get_thinking: Arc<dyn Fn() -> String + Send + Sync>,
@@ -741,6 +746,7 @@ impl AgentOptions {
             get_folder: Arc::new(get_folder),
             get_model: Arc::new(get_model),
             get_system_prompt: Arc::new(|_| String::new()),
+            get_prompt_parts: Arc::new(|_| Vec::new()),
             get_command_hint: Arc::new(|_| String::new()),
             get_web_search: Arc::new(|| false),
             get_thinking: Arc::new(|| "normal".to_string()),
@@ -878,6 +884,11 @@ struct Inner {
     corrections: HashMap<String, usize>,
     /// Fertige Teilaufgaben dieses Auftrags (Titel klein → Aufruf und Ergebnis), für Prüfer mit «prueft» (E105)
     sub_done: HashMap<String, (Value, ToolResult)>,
+    /// Teilaufgaben im Hintergrund dieses Auftrags (ASK Code, E110) und ihre gemeinsame Grenze gleichzeitiger
+    bg: Vec<BgRun>,
+    bg_sem: Option<Arc<tokio::sync::Semaphore>>,
+    /// Grösse der letzten Anfrage in Zeichen (E110): Systemprompt, Werkzeuge
+    sizes: (usize, usize),
     /// Grösse des Verlaufs: (Chat, Anzahl Nachrichten, Token), nur für die Schätzung in `context`
     /// Schätzung der Token: (Chat, Anzahl Nachrichten, Stelle der Zusammenfassung, Token)
     sized: Option<(String, usize, usize, i64)>,
@@ -889,6 +900,23 @@ struct Inner {
 type SubLock = (String, usize, String, Vec<String>);
 
 type SubResults = HashMap<String, ToolResult>;
+/// Teile des Systemprompts (Schlüssel, Name, Zeichen) für die Ansicht «Kontext» (E110)
+pub type PromptPartsFn = Arc<dyn Fn(&str) -> Vec<(String, String, usize)> + Send + Sync>;
+
+/// Teilaufgabe im Hintergrund (E110): Ergebnis kommt über den Kanal, sobald sie fertig ist
+#[derive(Clone)]
+struct BgRun {
+    id: String,
+    titel: String,
+    rx: tokio::sync::watch::Receiver<Option<ToolResult>>,
+    delivered: bool,
+}
+
+fn wait_tool() -> Value {
+    json!({ "type": "function", "function": { "name": WAIT_TOOL,
+        "description": "Wartet, bis die Teilaufgaben im Hintergrund fertig sind, und gibt ihre Berichte zurück. Ohne «titel»: alle, die noch nicht abgeholt sind.",
+        "parameters": { "type": "object", "properties": { "titel": { "type": "array", "items": { "type": "string" }, "description": "Nur diese Teilaufgaben (Titel); leer: alle" } } } } })
+}
 /// Teilaufgabe mit ihren Prüfern; Some: Prüfer einer früheren Arbeit (Titel klein)
 type SubGroup = (Value, Vec<Value>, Option<String>);
 
@@ -984,6 +1012,9 @@ impl Agent {
                 sub_count: 0,
                 corrections: HashMap::new(),
                 sub_done: HashMap::new(),
+                bg: Vec::new(),
+                bg_sem: None,
+                sizes: (0, 0),
                 sized: None,
                 summaries: HashMap::new(),
             }),
@@ -1178,6 +1209,34 @@ impl Agent {
         }
         let tokens = g.sized.as_ref().map(|s| s.3).unwrap_or(0);
         json!({ "tokens": tokens, "estimated": true, "limit": limit })
+    }
+
+    /// Wofür der Kontext verwendet wird (E110), wie in Claude: Nachrichten, Werkzeuge, Systemprompt und seine Teile,
+    /// Reserve zum Zusammenfassen und freier Platz. Token aus Zeichen geschätzt (÷ 3,6); die Summe ist die echte Zahl
+    /// von ASK, sobald es eine Antwort gibt, die Nachrichten sind dann der Rest.
+    pub fn context_details(&self) -> Value {
+        let c = self.context();
+        let (tokens, limit) = (c["tokens"].as_i64().unwrap_or(0), c["limit"].as_i64().unwrap_or(0));
+        let t = |chars: usize| (chars as f64 / 3.6).round() as i64;
+        let chat = self.chat_id();
+        let (mut system, tools) = self.inner.lock().sizes;
+        if system == 0 {
+            system = (self.o.get_system_prompt)(&chat).chars().count();
+        }
+        let parts: Vec<(String, String, i64)> = (self.o.get_prompt_parts)(&chat).into_iter().map(|(k, n, ch)| (k, n, t(ch))).filter(|p| p.2 > 0).collect();
+        let parts_sum: i64 = parts.iter().map(|p| p.2).sum();
+        let system_t = t(system).max(parts_sum);
+        let tools_t = t(tools);
+        let messages = (tokens - system_t - tools_t).max(0);
+        let mut rows = vec![json!({ "key": "nachrichten", "label": "Nachrichten", "tokens": messages }), json!({ "key": "werkzeuge", "label": "Werkzeuge", "tokens": tools_t }),
+            json!({ "key": "system", "label": "Systemprompt", "tokens": system_t - parts_sum })];
+        rows.extend(parts.iter().map(|(k, n, v)| json!({ "key": k, "label": n, "tokens": v })));
+        rows.retain(|r| r["tokens"].as_i64().unwrap_or(0) > 0);
+        let used: i64 = tokens.max(rows.iter().map(|r| r["tokens"].as_i64().unwrap_or(0)).sum());
+        let reserve = if limit > 0 { (self.o.get_compact_reserve)().min(limit / 2).max(0) } else { 0 };
+        let free = if limit > 0 { (limit - used - reserve).max(0) } else { 0 };
+        json!({ "tokens": used, "limit": limit, "estimated": c["estimated"], "rows": rows, "reserve": reserve, "free": free,
+            "compactAt": if limit > 0 { limit - reserve } else { 0 } })
     }
 
     /// Ältere Aufträge zusammenfassen (E78). `keep`: so viele der letzten Aufträge bleiben wörtlich. true, wenn
@@ -1989,6 +2048,8 @@ impl Agent {
             g.sub_count = 0;
             g.corrections.clear();
             g.sub_done.clear();
+            g.bg.clear();
+            g.bg_sem = None;
             g.made_this_turn = HashSet::new();
             g.changed_turn = false;
             g.allowed_turn = HashSet::new();
@@ -2053,6 +2114,18 @@ impl Agent {
                 idle = 0;
                 continue;
             }
+            // Teilaufgaben im Hintergrund (E110): Ist das Modell fertig, bevor es die Berichte abgeholt hat, wartet die App und
+            // gibt sie ihm, damit es zusammenführt
+            if done && !signal.is_cancelled() && self.bg_open() {
+                let text = self.wait_bg(&[], &signal).await;
+                if !text.is_empty() && !signal.is_cancelled() {
+                    let msg = format!("[Berichte der Teilaufgaben im Hintergrund]\n{text}\n\nFühre die Teile zusammen, prüfe das Ganze und antworte dann.");
+                    self.push(json!({ "role": "user", "content": msg, "auto": true, "note": "berichte", "time": now_ms() }));
+                    self.event(json!({ "type": "user", "text": "Berichte der Teilaufgaben sind da.", "auto": true }));
+                    idle = 0;
+                    continue;
+                }
+            }
             // Hooks «ende» (E103): schlägt einer fehl, bekommt das Modell die Ausgabe und einen Versuch, es zu beheben
             if done && !signal.is_cancelled() {
                 if let Some(report) = self.run_end_hooks(&signal).await {
@@ -2103,6 +2176,10 @@ impl Agent {
         }
         // Zuerst das Signal dieses Auftrags weg, dann «arbeitet» aus: Sonst könnte ein Auftrag, der genau dazwischen
         // beginnt, sein eigenes Signal verlieren, und «Stoppen» täte nichts
+        // Nichts läuft nach dem Auftrag weiter im Hintergrund (E110)
+        if self.bg_open() {
+            let _ = self.wait_bg(&[], &signal).await;
+        }
         self.inner.lock().hooks = None;
         *self.controller.lock() = None;
         self.running.store(false, Ordering::SeqCst);
@@ -2212,6 +2289,9 @@ impl Agent {
         let mut specs: Vec<Value> = tool_specs(&(self.o.get_command_hint)(&chat_id)).into_iter().filter(|s| offered(&name_of(s))).collect();
         specs.push(question_tool());
         specs.push(subtask_tool(&all_types(&(self.o.get_folder)())));
+        if self.bg_mode() {
+            specs.push(wait_tool());
+        }
         if goal.is_some() {
             specs.push(goal_tool());
         }
@@ -2374,6 +2454,7 @@ impl Agent {
         let mut planned = false;
         let mut helper_runs: HashMap<String, Arc<HelperBatch>> = HashMap::new(); // Hilfsagenten dieses Schritts: Kennung → Ergebnis
         let mut decided: HashMap<String, String> = HashMap::new(); // schon vor dem Start entschieden (Hilfsagenten)
+        let mut bg_started: HashSet<String> = HashSet::new(); // im Hintergrund gestartet (E110)
         for (ci, call) in tool_calls.iter().enumerate() {
             let name = js_string(&call["function"]["name"]);
             let id = js_string(&call["id"]);
@@ -2402,7 +2483,13 @@ impl Agent {
                     }
                     decided.insert(js_string(&b["id"]), v);
                 }
-                if !approved.is_empty() {
+                if !approved.is_empty() && self.bg_mode() {
+                    // ASK Code (E110): im Hintergrund starten, das Modell bekommt sofort «gestartet» und kann weitere starten
+                    for b in &approved {
+                        bg_started.insert(js_string(&b["id"]));
+                    }
+                    self.start_bg(&approved, signal);
+                } else if !approved.is_empty() {
                     // Prüfer mit «prueft» (E105) laufen nach ihrem Worker in derselben Aufgabe und sprechen sich mit ihm ab
                     let groups = self.sub_groups(&approved);
                     let futures: Vec<_> = groups.into_iter().map(|(head, checkers, earlier)| {
@@ -2459,6 +2546,22 @@ impl Agent {
                 self.set_effort(&arguments)
             } else if name == "frage_stellen" {
                 self.ask_question(call, signal).await
+            } else if bg_started.contains(&id) {
+                let rec = self.inner.lock().subs.get(&id).cloned().unwrap_or(Value::Null);
+                let mut r = ToolResult::new(true, format!("Gestartet: Agent {} «{}» ({}) arbeitet im Hintergrund. Starte jetzt die übrigen unabhängigen Teilaufgaben; ihre Berichte holst du mit {WAIT_TOOL}.",
+                    rec["nr"], js_string(&rec["titel"]), js_string(&rec["typ"])), "läuft im Hintergrund");
+                // Schon fertig (sehr schnelle Teilaufgabe): die Karte zeigt gleich den Bericht
+                let done = self.inner.lock().bg.iter().find(|b| b.id == id).and_then(|b| b.rx.borrow().clone());
+                if let Some(d) = done {
+                    r.display = Some(d.display.clone().unwrap_or(d.output.clone()));
+                    r.summary = d.summary.clone();
+                }
+                r
+            } else if name == WAIT_TOOL {
+                let titles: Vec<String> = serde_json::from_str::<Value>(if arguments.trim().is_empty() { "{}" } else { &arguments }).ok()
+                    .and_then(|a| a["titel"].as_array().map(|t| t.iter().map(|x| js_string(x).to_lowercase()).collect())).unwrap_or_default();
+                let text = self.wait_bg(&titles, signal).await;
+                if text.is_empty() { ToolResult::new(true, "Es laufen keine Teilaufgaben, und alle Berichte sind abgeholt.", "nichts offen") } else { ToolResult::new(true, text, "Berichte da") }
             } else if let Some(batch) = helper_runs.get(&id) {
                 batch.get(&id).await
             } else {
@@ -2581,6 +2684,9 @@ impl Agent {
             + &self.ask_tools_hint(model, specs)
             + &if text_mode { text_mode_prompt(specs) } else { String::new() };
         let image_url = if self.can_see() { self.o.get_image_url.clone() } else { None };
+        // Für die Ansicht «Kontext» (E110): wie gross Systemprompt und Werkzeuge waren
+        let tools_chars = if text_mode { 0 } else { serde_json::to_string(specs).map(|s| s.chars().count()).unwrap_or(0) };
+        self.inner.lock().sizes = (system.chars().count(), tools_chars);
         let budget = if self.inner.lock().tight_for.contains(&chat_id) { TIGHT } else { NORMAL };
         let history = self.messages();
         let messages = api_messages(&system, &history, text_mode, image_url.as_deref().map(|f| f as &dyn Fn(&Value) -> Option<String>), &budget);
@@ -3402,10 +3508,119 @@ impl Agent {
             exec: None,
             max_steps: 0,
             throttle: Some(self.throttle.clone()),
+            context_limit: (self.o.get_context_limit)(&{ let h = (self.o.get_helper_model)(); if h.is_empty() { (self.o.get_model)() } else { h } }),
         }
     }
 
     /// Einen Hilfsagenten ausführen (helpers.rs), mit eigenem Modell aus den Einstellungen
+    /// Teilaufgaben im Hintergrund (E110): in Code-Sitzungen. Kleine Modelle rufen Werkzeuge oft einzeln nacheinander auf;
+    /// so laufen die Teile trotzdem gleichzeitig.
+    fn bg_mode(&self) -> bool {
+        self.is_code() && !self.o.free
+    }
+
+    /// Gibt es Teilaufgaben, deren Berichte noch nicht abgeholt sind?
+    fn bg_open(&self) -> bool {
+        self.inner.lock().bg.iter().any(|b| !b.delivered)
+    }
+
+    fn start_bg(self: &Arc<Self>, approved: &[&Value], signal: &Signal) {
+        let parallel = (self.o.get_parallel)().clamp(1, PARALLEL);
+        let sem = { let mut g = self.inner.lock(); g.bg_sem.get_or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(parallel))).clone() };
+        for (head, checkers, earlier) in self.sub_groups(approved) {
+            let members: Vec<Value> = std::iter::once(head.clone()).chain(checkers.iter().cloned()).collect();
+            let mut senders = HashMap::new();
+            for m in &members {
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                senders.insert(js_string(&m["id"]), tx);
+                let titel = js_string(&call_args(m)["titel"]);
+                self.inner.lock().bg.push(BgRun { id: js_string(&m["id"]), titel, rx, delivered: false });
+            }
+            let (me, sig, sem) = (self.clone(), signal.clone(), sem.clone());
+            tokio::spawn(async move {
+                // Prüfer einer Arbeit, die selbst noch im Hintergrund läuft: zuerst auf sie warten
+                if let Some(of) = &earlier {
+                    let rx = me.inner.lock().bg.iter().find(|b| b.titel.to_lowercase() == *of).map(|b| b.rx.clone());
+                    if let Some(mut rx) = rx {
+                        while rx.borrow().is_none() && !sig.is_cancelled() {
+                            if rx.changed().await.is_err() { break; }
+                        }
+                    }
+                }
+                let _permit = sem.acquire_owned().await;
+                let results = me.run_sub_group(head, checkers, earlier, &sig).await;
+                for (id, r) in results {
+                    me.bg_finished(&id, &r);
+                    if let Some(tx) = senders.get(&id) {
+                        let _ = tx.send(Some(r));
+                    }
+                }
+                // Was nicht geliefert hat (z. B. abgebrochen), trotzdem abschliessen
+                for (id, tx) in senders {
+                    if tx.borrow().is_none() {
+                        let _ = tx.send(Some(ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen")));
+                        let _ = id;
+                    }
+                }
+            });
+        }
+    }
+
+    /// Eine Teilaufgabe im Hintergrund ist fertig: ihren Werkzeugeintrag nachtragen (Bericht in Karte und Verlauf)
+    fn bg_finished(&self, id: &str, r: &ToolResult) {
+        let sub = self.inner.lock().subs.get(id).cloned();
+        let pre = format!("{id}~");
+        let more: Vec<Value> = self.inner.lock().subs.iter().filter(|(k, _)| k.starts_with(&pre)).map(|(k, v)| { let mut v = v.clone(); v["id"] = json!(k); v }).collect();
+        let display = clip(r.display.as_deref().unwrap_or(&r.output), 6000);
+        {
+            let mut g = self.inner.lock();
+            if let Some(list) = g.chat["messages"].as_array_mut() {
+                if let Some(m) = list.iter_mut().find(|m| m["role"] == "tool" && m["tool_call_id"] == id) {
+                    m["display"] = json!(display);
+                    m["summary"] = json!(r.summary);
+                    m["ok"] = json!(r.ok);
+                    if let Some(mut s) = sub {
+                        if !more.is_empty() {
+                            s["weitere"] = json!(more);
+                        }
+                        m["sub"] = s;
+                    }
+                }
+            }
+        }
+        self.event(json!({ "type": "tool-end", "id": id, "ok": r.ok, "summary": r.summary, "output": display }));
+        self.save();
+    }
+
+    /// Auf Teilaufgaben im Hintergrund warten (alle oder diese Titel, klein) und ihre Berichte zurückgeben
+    async fn wait_bg(self: &Arc<Self>, titles: &[String], signal: &Signal) -> String {
+        let runs: Vec<BgRun> = self.inner.lock().bg.iter().filter(|b| !b.delivered && (titles.is_empty() || titles.contains(&b.titel.to_lowercase()))).cloned().collect();
+        if runs.is_empty() {
+            return String::new();
+        }
+        let mut parts = Vec::new();
+        for mut b in runs {
+            while b.rx.borrow().is_none() {
+                tokio::select! {
+                    r = b.rx.changed() => if r.is_err() { break },
+                    _ = signal.cancelled() => break,
+                }
+            }
+            let r = b.rx.borrow().clone();
+            if let Some(r) = r {
+                let nr = self.inner.lock().subs.get(&b.id).map(|s| s["nr"].clone()).unwrap_or(Value::Null);
+                parts.push(format!("## Agent {nr} «{}» ({})\n{}", b.titel, if r.ok { "fertig" } else { "abgebrochen" }, crate::util::take_chars(&r.output, 6000)));
+                if let Some(x) = self.inner.lock().bg.iter_mut().find(|x| x.id == b.id) {
+                    x.delivered = true;
+                }
+            }
+        }
+        if !parts.is_empty() && !self.bg_open() {
+            self.event(json!({ "type": "phase", "phase": "zusammenführen" }));
+        }
+        parts.join("\n\n")
+    }
+
     /// Teilaufgaben eines Schritts in Gruppen (E105): jeder Worker mit den Prüfern, die ihn mit «prueft» nennen. Ein Prüfer,
     /// dessen Worker nicht in diesem Schritt ist, bildet eine eigene Gruppe (er prüft eine frühere Arbeit des Auftrags).
     fn sub_groups(&self, approved: &[&Value]) -> Vec<SubGroup> {
@@ -5461,6 +5676,74 @@ mod tests {
 
     fn sub_call(id: &str, titel: &str, auftrag: &str, dateien: &[&str]) -> ToolCall {
         call(id, "teilaufgabe", json!({ "titel": titel, "auftrag": auftrag, "typ": "umsetzen", "dateien": dateien }))
+    }
+
+    /// Haupt-Agent nach Drehbuch, Subagents langsam (zählt, wie viele gleichzeitig laufen)
+    struct Slow {
+        main: Mutex<VecDeque<Completion>>,
+        requests: Mutex<Vec<ChatRequest>>,
+        running: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl ChatApi for Slow {
+        async fn chat(&self, req: ChatRequest) -> Result<Completion> {
+            self.requests.lock().push(req.clone());
+            if !is_helper(&req) {
+                return Ok(self.main.lock().pop_front().unwrap_or_else(|| completion("Fertig.", vec![])));
+            }
+            let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            self.running.fetch_sub(1, Ordering::SeqCst);
+            let task = js_string(&req.messages.iter().find(|m| m["role"] == "user").unwrap()["content"]);
+            Ok(completion(&format!("## Gemacht\n{task} erledigt"), vec![]))
+        }
+    }
+
+    fn slow_agent(main: Vec<Completion>) -> (Arc<Agent>, Arc<Slow>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let slow = Arc::new(Slow { main: Mutex::new(main.into()), requests: Mutex::new(Vec::new()), running: AtomicUsize::new(0), most: AtomicUsize::new(0) });
+        let path = dir.path().to_string_lossy().to_string();
+        let mut o = AgentOptions::new(slow.clone(), move || path.clone(), || "m".to_string());
+        o.terminal = Some(Arc::new(EndpointSnapshot { state: "gestoppt".into(), port: 0, key: String::new() }));
+        o.get_system_prompt = Arc::new(|_| "sys".into());
+        o.get_code_mode = Arc::new(|| "alles".into());
+        (Agent::new(o), slow, dir)
+    }
+
+    #[tokio::test]
+    async fn ask_code_startet_teilaufgaben_im_hintergrund_auch_einzeln_nacheinander() {
+        let sub = |id: &str, t: &str| call(id, "teilaufgabe", json!({ "titel": t, "auftrag": t, "typ": "erkunden" }));
+        // Einzeln nacheinander aufgerufen, ohne abzuwarten: laufen trotzdem gleichzeitig, die App holt die Berichte
+        let main = vec![completion("", vec![sub("a", "Teil A")]), completion("", vec![sub("b", "Teil B")]), completion("Fertig gestartet.", vec![]), completion("Zusammengeführt.", vec![])];
+        let (agent, slow, _dir) = slow_agent(main);
+        agent.run_turn("Bau alles", vec![], json!({ "code": true })).await;
+        assert_eq!(slow.most.load(Ordering::SeqCst), 2, "beide gleichzeitig");
+        let reqs: Vec<ChatRequest> = slow.requests.lock().iter().filter(|r| !is_helper(r)).cloned().collect();
+        assert_eq!(reqs.len(), 4);
+        let started = js_string(&reqs[1].messages.iter().find(|m| m["tool_call_id"] == "a").unwrap()["content"]);
+        assert!(started.starts_with("Gestartet: Agent 1 «Teil A» (erkunden) arbeitet im Hintergrund"), "{started}");
+        assert!(reqs[0].tools.as_ref().unwrap().iter().any(|t| t["function"]["name"] == WAIT_TOOL), "Werkzeug zum Abwarten angeboten");
+        let auto = js_string(&reqs[3].messages.last().unwrap()["content"]);
+        assert!(auto.starts_with("[Berichte der Teilaufgaben im Hintergrund]") && auto.contains("## Agent 1 «Teil A» (fertig)") && auto.contains("Teil B erledigt"), "{auto}");
+        // Verlauf: Bericht steht am Werkzeugeintrag (Karte), Stand fertig
+        let shown = agent.transcript().as_array().unwrap().iter().find(|m| m["id"] == "a").cloned().unwrap();
+        assert!(js_string(&shown["output"]).contains("Teil A erledigt") && shown["sub"]["status"] == "fertig", "{shown}");
+        // Mit Abwarten: Berichte als Ergebnis des Werkzeugs, keine automatische Nachricht
+        let main = vec![completion("", vec![sub("a", "Teil A"), sub("b", "Teil B")]), completion("", vec![call("w", WAIT_TOOL, json!({}))]), completion("Fertig.", vec![])];
+        let (agent, slow, _dir) = slow_agent(main);
+        agent.run_turn("Bau alles", vec![], json!({ "code": true })).await;
+        let reqs: Vec<ChatRequest> = slow.requests.lock().iter().filter(|r| !is_helper(r)).cloned().collect();
+        assert_eq!(reqs.len(), 3, "keine zusätzliche Runde");
+        let waited = js_string(&reqs[2].messages.iter().find(|m| m["tool_call_id"] == "w").unwrap()["content"]);
+        assert!(waited.contains("Teil A erledigt") && waited.contains("Teil B erledigt"), "{waited}");
+        // Normaler Chat: wie bisher in derselben Antwort, ohne Hintergrund
+        let (agent, slow, _dir) = slow_agent(vec![completion("", vec![sub("a", "Teil A")]), completion("Ok.", vec![])]);
+        agent.run_turn("Untersuche", vec![], json!({})).await;
+        let last = slow.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        assert!(js_string(&last.messages.iter().find(|m| m["tool_call_id"] == "a").unwrap()["content"]).contains("Teil A erledigt"));
     }
 
     #[tokio::test]

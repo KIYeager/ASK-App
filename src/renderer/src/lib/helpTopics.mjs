@@ -108,6 +108,8 @@ export const HELP_TOPICS = [
   {
     id: 'chats', title: 'Chats, Projekte und Tabs', icon: 'chat',
     items: [
+      { q: 'Wofür wird der Kontext verwendet?',
+        a: 'Klick unten im Eingabefeld auf den Ring mit der Prozentzahl. Du siehst, wie viel Platz Nachrichten, Werkzeuge, Systemprompt, Skills, Gedächtnis und Projekt brauchen, wie viel als Reserve zum Zusammenfassen bleibt und was frei ist. «Jetzt zusammenfassen» macht Platz. Subagents zeigen auf ihrer Karte, wie voll ihr Kontext ist.' },
       { q: 'Wie funktionieren Gruppen?',
         a: 'Links unter «Gruppen» legst du mit + eine Gruppe an und lädst Leute per Namen ein. Es ist ein Gruppenchat in ASK, ihr seht ihn auch im Browser und am Handy. Jede Gruppe hat ein gemeinsames Dokument rechts im Reiter «Docs»; alle schreiben gleichzeitig daran. Schreib @ASK in den Chat, dann hilft ASK mit, auch im Dokument, und antwortet allen.' },
       { q: 'Welche Knöpfe hat ASK Code?',

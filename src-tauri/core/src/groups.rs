@@ -193,7 +193,7 @@ impl Groups {
     /// Note für die Gruppe anlegen, für alle Mitglieder zum Schreiben freigeben und im Channel anheften
     pub async fn create_note(&self, id: &str, title: &str, member_ids: &[String], content: &str) -> Result<String> {
         let grants: Vec<Value> = member_ids.iter().map(|u| json!({ "principal_type": "user", "principal_id": u, "permission": "write" })).collect();
-        let note = self.call("/api/v1/notes/create", Some(json!({ "title": title, "data": { "content": { "md": content }, "askdoc": { "titel": title, "logs": {} } },
+        let note = self.call("/api/v1/notes/create", Some(json!({ "title": title, "data": { "content": { "md": content, "html": md_html(content) }, "askdoc": { "titel": title, "logs": {} } },
             "meta": { "ask_gruppe": id }, "access_grants": grants }))).await?;
         let note_id = str_of(&note, "id");
         if note_id.is_empty() {
@@ -214,6 +214,61 @@ impl Groups {
     pub async fn note_title(&self, note: &str) -> Result<String> {
         Ok(str_of(&self.call(&format!("/api/v1/notes/{}", enc(note)), None).await?, "title"))
     }
+}
+
+/// Inhalt zum Speichern einer Note (E109): nur Text und eigenes Protokoll. Neuere Open WebUI legen Notes in Seiten ab
+/// («pages», «pages_revision») und lehnen es mit 400 ab, wenn man die ganzen Daten zurückschickt. Der Text geht auf die
+/// erste Seite (`page_id`); andere Schlüssel in `data` lässt Open WebUI stehen.
+pub fn update_body(note: &Value, title: &str, md: &str, logs: serde_json::Map<String, Value>) -> Value {
+    let mut body = json!({ "title": title, "data": { "content": { "md": md, "html": md_html(md) }, "askdoc": { "titel": title, "logs": logs } } });
+    if let Some(page) = note["data"]["pages"].as_array().and_then(|p| p.first()).map(|p| str_of(p, "id")).filter(|p| !p.is_empty()) {
+        body["page_id"] = json!(page);
+    }
+    body
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Fett, kursiv und Code in einer Zeile (für die Ansicht im Browser)
+fn inline(s: &str) -> String {
+    let t = esc(s);
+    let t = regex::Regex::new(r"`([^`]+)`").expect("regex").replace_all(&t, "<code>$1</code>").to_string();
+    let t = regex::Regex::new(r"\*\*([^*]+)\*\*").expect("regex").replace_all(&t, "<strong>$1</strong>").to_string();
+    regex::Regex::new(r"(^|[^*])\*([^*]+)\*").expect("regex").replace_all(&t, "$1<em>$2</em>").to_string()
+}
+
+/// Einfaches Markdown zu HTML, damit der Editor von Open WebUI die Note zeigt: Überschriften, Listen, Code, Zitate,
+/// Absätze. Was die App selbst liest, ist immer das Markdown.
+pub fn md_html(md: &str) -> String {
+    let numbered = regex::Regex::new(r"^\s*\d+[.)] ").expect("regex");
+    let mut out = String::new();
+    for block in crate::docsync::split_blocks(md) {
+        let lines: Vec<&str> = block.lines().collect();
+        let first = lines.first().copied().unwrap_or("").trim_start();
+        if first.starts_with("```") {
+            let code: Vec<&str> = lines.iter().skip(1).copied().filter(|l| !l.trim_start().starts_with("```")).collect();
+            out.push_str(&format!("<pre><code>{}</code></pre>", esc(&code.join("\n"))));
+        } else if let Some(level) = (1..=6).find(|n| first.starts_with(&format!("{} ", "#".repeat(*n)))) {
+            out.push_str(&format!("<h{level}>{}</h{level}>", inline(first[level + 1..].trim())));
+        } else if lines.iter().all(|l| { let t = l.trim_start(); t.starts_with("- ") || t.starts_with("* ") }) {
+            out.push_str("<ul>");
+            for l in &lines { out.push_str(&format!("<li><p>{}</p></li>", inline(l.trim_start()[2..].trim()))); }
+            out.push_str("</ul>");
+        } else if lines.iter().all(|l| numbered.is_match(l)) {
+            out.push_str("<ol>");
+            for l in &lines { let t = l.trim_start(); let i = t.find(' ').unwrap_or(0); out.push_str(&format!("<li><p>{}</p></li>", inline(t[i..].trim()))); }
+            out.push_str("</ol>");
+        } else if lines.iter().all(|l| l.trim_start().starts_with('>')) {
+            let text: Vec<String> = lines.iter().map(|l| inline(l.trim_start().trim_start_matches('>').trim())).collect();
+            out.push_str(&format!("<blockquote><p>{}</p></blockquote>", text.join("<br>")));
+        } else {
+            let text: Vec<String> = lines.iter().map(|l| inline(l.trim())).collect();
+            out.push_str(&format!("<p>{}</p>", text.join("<br>")));
+        }
+    }
+    out
 }
 
 /// Längste Fassung jedes Protokolls behalten (Protokolle wachsen nur am Ende). true: `into` hat sich geändert.
@@ -321,17 +376,15 @@ impl Store for NoteStore {
             bail!("Das Dokument der Gruppe ist zu gross geworden (über 900 KB mit allen Änderungen).");
         }
         let title = if self.title.is_empty() { str_of(&note, "title") } else { self.title.clone() };
-        let mut data = note["data"].as_object().cloned().unwrap_or_default();
-        data.remove("pages");
-        data.insert("content".into(), json!({ "md": md }));
-        data.insert("askdoc".into(), json!({ "titel": title, "logs": logs }));
+        let body = update_body(&note, &title, &md, logs);
         let md_written = md.clone();
-        let (ask, path, body) = (self.ask.clone(), format!("/api/v1/notes/{}/update", enc(&self.note)), json!({ "title": title, "data": data }).to_string());
+        let (ask, path, body) = (self.ask.clone(), format!("/api/v1/notes/{}/update", enc(&self.note)), body.to_string());
         self.rt.block_on(async move {
             let res = ask.request(&path, RequestOptions::post(body)).await?;
             let status = res.status().as_u16();
             if !(200..300).contains(&status) {
-                bail!("Speichern des Dokuments der Gruppe fehlgeschlagen (HTTP {status}).");
+                let detail = res.json::<Value>().await.map(|v| str_of(&v, "detail")).unwrap_or_default();
+                bail!("Speichern des Dokuments der Gruppe fehlgeschlagen (HTTP {status}{}).", if detail.is_empty() { String::new() } else { format!(": {}", take_chars(&detail, 160)) });
             }
             Ok(())
         })?;
@@ -370,6 +423,21 @@ mod tests {
         let p = ask_prompt("Projekt", &hist, "Lea", "@ASK mach eine Gliederung", "docs/plan.md");
         assert!(p.contains("Lea schreibt dir: mach eine Gliederung") && p.contains("docs/plan.md") && p.contains("ASK: Nachricht 19"));
         assert!(!p.contains("P4: Nachricht 4") && p.contains("P5: Nachricht 5"), "nur die letzten {CONTEXT}");
+    }
+
+    #[test]
+    fn speichern_ohne_seiten_und_mit_html() {
+        // Neuere Open WebUI: Seiten in data.pages; nie die ganzen Daten zurückschicken (sonst HTTP 400)
+        let note = json!({ "title": "Plan", "data": { "pages": [{ "id": "main", "content": { "md": "alt" } }], "pages_revision": 3, "search_text": "x", "askdoc": { "logs": {} } } });
+        let mut logs = serde_json::Map::new();
+        logs.insert("lea0001".into(), json!("a\n"));
+        let b = update_body(&note, "Plan", "# Plan\n\n- **eins**\n- zwei\n", logs);
+        assert_eq!(b["page_id"], "main");
+        assert!(b["data"].get("pages").is_none() && b["data"].get("pages_revision").is_none() && b["data"].get("search_text").is_none(), "{b}");
+        assert_eq!(b["data"]["askdoc"]["logs"]["lea0001"], "a\n");
+        assert_eq!(b["data"]["content"]["html"], "<h1>Plan</h1><ul><li><p><strong>eins</strong></p></li><li><p>zwei</p></li></ul>");
+        assert!(update_body(&json!({ "data": { "content": { "md": "" } } }), "T", "x", serde_json::Map::new()).get("page_id").is_none(), "ältere ohne Seiten");
+        assert_eq!(md_html("Text <b>\nzweite\n\n> Zitat\n\n1. a\n2. b\n\n```\nx < y\n```"), "<p>Text &lt;b&gt;<br>zweite</p><blockquote><p>Zitat</p></blockquote><ol><li><p>a</p></li><li><p>b</p></li></ol><pre><code>x &lt; y</code></pre>");
     }
 
     #[test]

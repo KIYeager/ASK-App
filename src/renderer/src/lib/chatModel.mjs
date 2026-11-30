@@ -364,7 +364,9 @@ export function agentsOf(model, running = false) {
     const current = live || steps[steps.length - 1] || null;
     return { id, nr: sub.nr, titel: sub.titel || e.detail, typ: sub.typ, status: sub.status, current, steps, ms: sub.ms || 0, start: sub.start || 0,
       bericht, dateien: sub.dateien || [], korrektur: sub.korrektur || 0, korrekturVon: sub.korrekturVon || '', wartetAuf: sub.wartetAuf || '',
-      prueft: sub.prueft || '', von: sub.von || '', runde: sub.runde || 0, ergebnis: sub.ergebnis || '' };
+      prueft: sub.prueft || '', von: sub.von || '', runde: sub.runde || 0, ergebnis: sub.ergebnis || '',
+      // Kontext des Subagents (E110): Anteil aus dem letzten Schritt, ob er ältere Ergebnisse gekürzt hat
+      kontext: [...steps].reverse().find((x) => typeof x.kontext === 'number')?.kontext || 0, komprimiert: steps.some((x) => x.komprimiert) };
   };
   const agents = turn.filter((e) => e.k === 'tool' && e.sub).flatMap((e) => [card(e.id, e.sub, e, e.output || ''),
     ...Object.entries(e.sub.weitere || {}).map(([id, s]) => card(id, s, e, s.bericht || ''))]).sort((a, b) => a.nr - b.nr);
@@ -604,7 +606,8 @@ export function workflowOf(data) {
     if (!l) { l = { key: k, runs: [], checks: [] }; byKey.set(k, l); lanes.push(l); }
     return l;
   };
-  for (const a of agents.filter((x) => !x.prueft)) laneOf(key(a.titel)).runs.push(a);
+  // Eine Korrektur mit neuem Titel («A korrigieren: …») gehört in die Bahn der Teilaufgabe, die sie korrigiert
+  for (const a of agents.filter((x) => !x.prueft)) laneOf(key(a.korrekturVon || a.titel)).runs.push(a);
   for (const c of agents.filter((x) => x.prueft)) {
     const l = laneOf(norm(c.prueft));
     let g = l.checks.find((x) => x.key === key(c.titel));

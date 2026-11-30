@@ -499,3 +499,15 @@ test('Mindmap der Agents: Orchestrator in der Mitte, Äste, Zweige, Seiten (E108
   assert.equal(edgeLabel({ state: 'befunde', text: 'Befunde offen' }), 'Befunde');
   assert.equal(edgeLabel({ state: 'wartet', text: 'wartet auf «x»' }), 'wartet');
 });
+
+test('Korrektur mit neuem Titel in der Bahn der korrigierten Teilaufgabe (E110)', async () => {
+  const m = await load();
+  const agents = [
+    { id: 'a', nr: 1, titel: 'A: Gelaende und Welt', typ: 'umsetzen', status: 'zurückgewiesen', steps: [] },
+    { id: 'k', nr: 2, titel: 'A korrigieren: Rauschen fertigstellen', typ: 'umsetzen', status: 'arbeitet', korrektur: 1, korrekturVon: 'A: Gelaende und Welt', steps: [] },
+    { id: 'b', nr: 3, titel: 'B: Renderer', typ: 'umsetzen', status: 'arbeitet', steps: [] },
+  ];
+  const wf = m.workflowOf({ phase: 'abarbeiten', agents });
+  assert.equal(wf.lanes.length, 2);
+  assert.deepEqual([wf.lanes[0].worker.titel, wf.lanes[0].worker.status, wf.lanes[0].worker.korrekturen], ['A: Gelaende und Welt', 'arbeitet', 1]);
+});
