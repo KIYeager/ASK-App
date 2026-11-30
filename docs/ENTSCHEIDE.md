@@ -1218,3 +1218,32 @@ Tests:
   - geänderte Datei fragt neu, ein fehlgeschlagener `vor`-Hook stoppt das Schreiben
   - «Nein»; keine Hooks in normalen Chats und im Planmodus
 - `tests/e2e`: «Hooks».
+
+## E104 Startseite von ASK Code
+
+Eine leere Code-Sitzung sagt in einem Satz, wofür ASK Code da ist: «ASK Code ist für deine Programmier-Projekte da: ASK liest deinen Code, ändert ihn gezielt, führt Befehle und Tests im Terminal aus und zeigt dir jede Änderung zum Vergleichen und Zurücksetzen.» Die Überschrift lautet «Woran programmieren wir in …?».
+
+**Vorschläge.** Unter dem Eingabefeld stehen eigene Vorschläge statt jener des normalen ASK (`CODE_EXAMPLES` in `App.jsx`):
+- Projekt erklären
+- Fehler finden
+- Tests schreiben
+- Funktion bauen
+
+Ein Klick schreibt den Auftrag ins Eingabefeld. «Fehler finden» und «Funktion bauen» enden offen, damit die Person den Fehler oder die Funktion ergänzt.
+
+**Ohne Projekt.** Eine Code-Sitzung ohne Projekt zeigt «Wähle links ein Projekt oder lege eines an» und keine Vorschläge.
+
+Der Umschalter «ASK Code» hat den Tooltip «für deine Programmier-Projekte. Code lesen, ändern, testen, Änderungen vergleichen».
+
+**Gedanken des Modells.** Bisher waren sie nur mit Ctrl+O zu sehen (E42). Jetzt steht in ASK und ASK Code immer eine Zeile «Gedanken» zum Aufklappen.
+- Solange das Modell denkt, ist sie offen und läuft live mit, mit «Denkt nach …».
+- Danach klappt sie zu; Ctrl+O öffnet alle.
+- Ein Klick der Person gilt, bis sie wieder klickt.
+- Gedanken ohne Text, etwa vor Werkzeugschritten, erscheinen ebenfalls als solche Zeile.
+
+**Tabs.** Code-Sitzungen tragen in den Tabs oben das Zeichen «>_». Ein neuer Chat in ASK Code trägt es schon vor der ersten Eingabe.
+
+Tests in `tests/ui/code.test.mjs`:
+- Startseite: Text und Vorschläge, ein Klick füllt das Eingabefeld
+- Zeichen im Tab
+- Gedanken: live offen, danach zu, Klick klappt auf

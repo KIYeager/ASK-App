@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Icon, { TOOL_ICONS } from './Icon.jsx';
 import Markdown from './Markdown.jsx';
 import AnswerText from './UiBlocks.jsx';
@@ -175,17 +175,25 @@ function GroupRow({ step, ctx }) {
 function Thought({ entry, ctx }) {
   return (
     <div className="msg thought">
-      {entry.reasoning ? <Reasoning text={entry.reasoning} verbose={ctx.verbose} /> : null}
+      {entry.reasoning ? <Reasoning text={entry.reasoning} verbose={ctx.verbose} live={!entry.done} /> : null}
       {String(entry.text || '').trim() ? <AnswerText text={entry.text} ctx={ctx} /> : null}
     </div>
   );
 }
 
-function Reasoning({ text, verbose }) {
+// Gedanken des Modells (E104): immer als Zeile «Gedanken» zum Aufklappen; solange das Modell noch denkt, offen und
+// live mit «Denkt nach …», danach zu (mit Ctrl+O offen). Ein Klick der Person gilt, bis sie wieder klickt.
+function Reasoning({ text, verbose, live }) {
+  const [userOpen, setUserOpen] = useState(null);
+  const open = userOpen ?? (verbose || !!live);
+  const pre = useRef(null);
+  useEffect(() => { if (live && open && pre.current) pre.current.scrollTop = pre.current.scrollHeight; }, [text, live, open]);
   return (
-    <details className="thinking" open={verbose || undefined}>
-      <summary><Icon name="spark" size={13} /> Gedanken</summary>
-      <pre>{text}</pre>
+    <details className={`thinking${live ? ' live' : ''}`} open={open}>
+      <summary onClick={(e) => { e.preventDefault(); setUserOpen(!open); }}>
+        <Icon name="spark" size={13} /> {live ? 'Denkt nach …' : 'Gedanken'}
+      </summary>
+      <pre ref={pre}>{text}</pre>
     </details>
   );
 }
@@ -239,7 +247,7 @@ function Answer({ entry, streaming, ctx }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className={`msg assistant${streaming ? ' streaming' : ''}`}>
-      {entry.reasoning ? <Reasoning text={entry.reasoning} verbose={ctx.verbose} /> : null}
+      {entry.reasoning ? <Reasoning text={entry.reasoning} verbose={ctx.verbose} live={streaming && !String(entry.text || '').trim()} /> : null}
       <AnswerText text={entry.text} streaming={streaming} ctx={ctx} />
       {!streaming ? (
         <div className="msg-actions">

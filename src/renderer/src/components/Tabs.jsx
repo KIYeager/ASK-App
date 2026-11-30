@@ -36,12 +36,14 @@ export default function Tabs({ tabs, chatId, colorOf, placeOf = (t) => t.folder,
             {renaming === t.id ? (
               <span className="tab-open">
                 <span className="swatch" style={{ background: colorOf(t) }} />
+                {t.code ? <span className="tab-code" aria-label="Code-Sitzung"><Icon name="term" size={12} strokeWidth={2.2} /></span> : null}
                 <RenameField name={t.title} className="tab-rename" onDone={(title) => { setRenaming(null); if (title.trim() && title.trim() !== t.title) onRename(t, title.trim()); }} />
               </span>
             ) : (
               <button type="button" className="tab-open" title={`${t.title}\n${placeOf(t)}${t.placeholder ? '' : '\nDoppelklick: umbenennen · Rechtsklick: Menü'}`} aria-current={on ? 'page' : undefined}
                 onClick={() => { if (!on) onOpen(t); }} onDoubleClick={() => { if (!t.placeholder) setRenaming(t.id); }}>
                 <span className={`swatch${isBusy(t) ? ' busy' : ''}`} style={{ background: colorOf(t) }} />
+                {t.code ? <span className="tab-code" aria-label="Code-Sitzung" title="Code-Sitzung (ASK Code)"><Icon name="term" size={12} strokeWidth={2.2} /></span> : null}
                 <span className="ell">{t.title}</span>
               </button>
             )}
