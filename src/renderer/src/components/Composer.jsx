@@ -639,6 +639,7 @@ const Composer = forwardRef(function Composer(props, ref) {
   const sendDisabled = answering ? !text.trim() : (!running && !!block);
   const ctxKnown = context?.limit > 0;
   const ctxPct = ctxKnown ? Math.min(100, Math.round((context.tokens / context.limit) * 100)) : 0;
+  const modelName = (state.models || []).find((m) => m.id === state.model)?.name || state.model || '';
   const short = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n)));
   const elapsed = runStarted ? formatDuration(Date.now() - runStarted) : '0 s';
 
@@ -748,7 +749,9 @@ const Composer = forwardRef(function Composer(props, ref) {
             <ThinkPicker level={state.thinking || 'standard'} autoLevel={autoEffort} onChange={setThinking} />
             {/* Ohne Projekt ändert ASK nichts: kein Modus zu wählen */}
             {free ? null : <ModePicker mode={mode} onChange={setMode} />}
-            <span className="spacer" />
+            {/* Kontext, Modell und Senden bleiben zusammen: Reicht der Platz nicht, wird zuerst der Modellname gekürzt,
+                erst dann rutscht die ganze Gruppe rechtsbündig in die nächste Zeile (nie der Senden-Knopf allein) */}
+            <div className="input-tools-end">
             {context?.tokens > 0 ? (
               <span id="ctx" className={`ctx${ctxKnown && ctxPct >= 80 ? ' warn' : ''}`}
                 title={ctxKnown && ctxPct >= 80 ? `Der Kontext ist fast voll (${short(context.tokens)} von ${short(context.limit)} Token). ASK fasst ältere Aufträge bald von selbst zusammen; /zusammenfassen tut es sofort, /neu beginnt einen neuen Chat.`
@@ -757,17 +760,21 @@ const Composer = forwardRef(function Composer(props, ref) {
                 <span id="ctx-text">{ctxKnown ? `${ctxPct} %` : `${context.estimated ? '≈ ' : ''}${short(context.tokens)}`}</span>
               </span>
             ) : null}
-            <label className="model-pick" title="Modell in ASK">
-              <select id="model-select" value={state.model || ''} disabled={!state.models?.length} onChange={(e) => setModel(e.target.value)}>
+            {/* Sichtbar ist nur der Name des gewählten Modells; die Auswahl liegt unsichtbar darüber. Ein <select> ist sonst
+                so breit wie der längste Modellname, mit einer Lücke vor dem Pfeil. */}
+            <label className="model-pick" title={modelName ? `Modell in ASK: ${modelName}` : 'Modell in ASK'}>
+              <span id="model-name" className="model-name">{modelName || 'Kein Modell'}</span>
+              <Icon name="chevDown" size={13} />
+              <select id="model-select" value={state.model || ''} disabled={!state.models?.length} onChange={(e) => setModel(e.target.value)} aria-label="Modell in ASK">
                 {(state.models || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
-              <Icon name="chevDown" size={13} />
             </label>
             <button type="button" id="send-btn" className={`send${running && !answering ? ' stop' : ''}`} disabled={sendDisabled}
               onClick={() => (running && !answering ? stopRun() : submit())} title={answering ? 'Antwort senden (Enter)' : running ? 'Stoppen (Esc)' : 'Senden (Enter)'}
               aria-label={answering ? 'Antwort senden' : running ? 'Stoppen' : 'Senden'}>
               <Icon name={running && !answering ? 'stop' : 'send'} size={16} strokeWidth={2.2} />
             </button>
+            </div>
           </div>
         </div>
       </div>
