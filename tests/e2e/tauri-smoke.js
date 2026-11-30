@@ -34,7 +34,7 @@ async function until(label, fn, timeout = 60000) {
   const end = Date.now() + timeout;
   let last;
   while (Date.now() < end) {
-    try { last = await fn(); if (last) return last; } catch (e) { last = e.message; }
+    try { last = await fn(); if (last) return last; } catch (e) { if (e.fatal) throw e; last = e.message; }
     await wait(400);
   }
   throw new Error(`Zeitüberschreitung: ${label} (${JSON.stringify(last)?.slice(0, 300)})`);
@@ -104,10 +104,18 @@ async function main() {
   fs.rmSync(scheduleFile, { force: true });
   const server = spawn(process.execPath, [path.join(__dirname, 'mock-ask.js'), String(mockPort), 'angemeldet'], { stdio: 'ignore' });
   await wait(500);
-  const app = spawn(exe, [], { stdio: 'ignore', env: { ...process.env, ASK_NO_UPDATES: '1', ASK_TEST_SCRIPT: '1',
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` } });
+  // Ausgabe der App mitschreiben: Scheitert der Start, steht hier, warum
+  const appLog = path.join(base, 'app.log');
+  const out = fs.openSync(appLog, 'a');
+  const app = spawn(exe, [], { stdio: ['ignore', out, out], env: { ...process.env, ASK_NO_UPDATES: '1', ASK_TEST_SCRIPT: '1', ASK_DEVTOOLS_PORT: String(debugPort), RUST_BACKTRACE: '1' } });
+  let exited = null;
+  app.on('exit', (code) => { exited = code ?? 'Signal'; });
   try {
-    await until('DevTools der Oberfläche', async () => { await connect(); return true; }, 90000);
+    await until('DevTools der Oberfläche', async () => {
+      if (exited !== null) throw Object.assign(new Error(`ASK hat sich beendet (Code ${exited})`), { fatal: true });
+      await connect();
+      return true;
+    }, 120000).catch((e) => { throw new Error(`${e.message}\nAusgabe der App:\n${fs.existsSync(appLog) ? fs.readFileSync(appLog, 'utf8').slice(-4000) : '(leer)'}`); });
     await until('window.ask', () => ui('typeof window.ask?.getState === "function"'), 60000);
     check('App startet, Oberfläche lädt', true);
     await until('bei ASK angemeldet', async () => (await state()).ask?.state === 'angemeldet', 90000);
@@ -232,6 +240,9 @@ async function main() {
   } finally {
     const failed = checks.filter((c) => !c.ok);
     console.log(`\n${checks.length - failed.length} von ${checks.length} Prüfungen bestanden.`);
+    if (failed.length || !checks.length) {
+      try { console.log(`\nAusgabe der App (Ende):\n${fs.readFileSync(appLog, 'utf8').slice(-6000)}`); } catch { /* keine */ }
+    }
     try { socket?.close(); } catch { /* egal */ }
     try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { app.kill(); }
     server.kill();
