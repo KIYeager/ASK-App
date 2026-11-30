@@ -123,3 +123,30 @@ jobs:
         run: npm run build:ui
       - if: github.event_name == 'push'
         run: cargo build --manifest-path src-tauri/Cargo.toml --release
+
+  # End-to-End-Test der gebauten App unter Windows (aus der Fork, ENTSCHEIDE E98): Debug-Build mit eingebauter
+  # Oberfläche, gegen den Nachbau von ASK, gesteuert über das DevTools-Protokoll von WebView2
+  windows-e2e:
+    name: End-to-End (Windows, gebaute App)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: windows-e2e
+      - name: App bauen (Debug, ohne Installer)
+        run: npx tauri build --debug --no-bundle
+      - name: End-to-End-Test
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem src-tauri/target/debug -Filter *.exe | Where-Object { $_.Name -match '^ask\.exe$' } | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem src-tauri/target/debug -Filter *.exe; throw 'ask.exe nicht gefunden' }
+          node tests/e2e/tauri-smoke.js $exe.FullName "$env:RUNNER_TEMP\ask-smoke"
