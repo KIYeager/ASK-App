@@ -1,0 +1,62 @@
+// Klicktests für den Modus ASK Code (ENTSCHEIDE E102) in der Attrappe. Aufruf: npm run test:ui
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { start, type } from './harness.mjs';
+
+let h;
+before(async () => { h = await start(); });
+after(async () => { await h?.stop(); });
+
+test('Umschalter «ASK | ASK Code»: gemerkt, Liste nur mit Code-Sitzungen, eigene Reiter', async () => {
+  const page = await h.page();
+  assert.equal(await page.locator('#view-ask').getAttribute('aria-selected'), 'true');
+  await page.click('#view-code');
+  await page.waitForSelector('.app.code-view');
+  assert.deepEqual((await page.calls('setPrefs')).pop(), [{ view: 'code' }]);
+  assert.ok(!/Ausgaben auswerten/.test(await page.locator('.chat-group').allInnerTexts().then((t) => t.join('\n'))), 'normale Chats nicht in ASK Code');
+  assert.match(await page.locator('.chat-group').allInnerTexts().then((t) => t.join('\n')), /Login-Seite mit Validierung/);
+  assert.equal(await page.locator('.chat-group.free').count(), 0, 'ohne Projekt gibt es in ASK Code nichts');
+  for (const id of ['#tab-changes', '#tab-terminal', '#tab-agents', '#tab-github']) assert.equal(await page.locator(id).count(), 1, id);
+  assert.equal(await page.locator('#tab-docs').count(), 0, 'Docs nur im normalen ASK');
+  await page.click('#view-ask');
+  await page.waitForSelector('.app:not(.code-view)');
+  assert.match(await page.locator('.chat-group').allInnerTexts().then((t) => t.join('\n')), /Ausgaben auswerten/);
+  assert.deepEqual(page.errors, []);
+});
+
+test('Code-Sitzung: Schritte als Zeilen, Änderungen mit Diff und Zurücksetzen, Terminal, neue Eingabe als Code-Sitzung', async () => {
+  const page = await h.page('ansicht=code');
+  await page.click('text=Login-Seite mit Validierung');
+  await page.waitForSelector('.msg.tool .name:text("Bearbeiten")');
+  assert.equal(await page.locator('.work-head:visible').count(), 0, 'keine zugeklappte Karte');
+  await page.click('#tab-changes');
+  await page.waitForSelector('.change-list li');
+  assert.deepEqual(await page.locator('.change-file .path').allInnerTexts(), ['login.html', 'src/app.js']);
+  await page.click('.change-file:has-text("src/app.js")');
+  await page.waitForSelector('.change-diff');
+  assert.deepEqual((await page.calls('chatFileDiff'))[0], ['k0', 'src/app.js'], 'Vergleich mit der Sicherung vor der Sitzung');
+  await page.click('.change:has-text("login.html") .change-revert');
+  await page.waitForSelector('.change.st-zurückgesetzt');
+  assert.deepEqual((await page.calls('chatRevertFile'))[0], ['k0', 'login.html']);
+  await page.click('#tab-terminal');
+  assert.match(await page.locator('.cmd-list').innerText(), /npm test/);
+  await type(page, 'Prüf auch die Domain');
+  const sent = await page.calls('chatSend');
+  assert.equal(sent.at(-1)[1].code, true, 'Eingaben aus ASK Code machen den Chat zur Code-Sitzung');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Modus-Wahl in ASK Code: fünf Stufen, gespeichert als codeMode', async () => {
+  const page = await h.page('ansicht=code');
+  await page.click('text=Login-Seite mit Validierung');
+  await page.click('#mode-btn');
+  const names = await page.locator('#mode-pop .mode-name').allInnerTexts();
+  assert.deepEqual(names, ['Nachfragen', 'Änderungen erlauben', 'Planmodus', 'Auto (ASK prüft)', 'Alles erlauben']);
+  await page.click('#mode-pop .mode-opt:has-text("Änderungen erlauben")');
+  assert.deepEqual((await page.calls('setSettings')).pop(), [{ codeMode: 'dateien' }]);
+  await page.waitForSelector('#mode-btn.mode-dateien');
+  // Befehle: kein Lernmodus und kein Abgabe-Check in ASK Code
+  await page.fill('#input', '/');
+  const cmds = await page.locator('#slash [role="option"]').allInnerTexts();
+  assert.ok(!cmds.some((c) => c.startsWith('/lernen') || c.startsWith('/abgabe')), cmds.join(' | '));
+});

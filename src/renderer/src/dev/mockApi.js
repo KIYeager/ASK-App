@@ -25,7 +25,8 @@ let state = {
   contextSize: 250000, contextReserve: 30000,
   webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: true, subagents: 3, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
   version: '0.2.3', update: { state: params.get('update') || 'verfügbar', current: '0.2.3', version: '0.2.4', percent: 42, countdown: 7, beta: false, enabled: true, portable: false, postponed: false },
-  prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour') }, // ?tour=1 zeigt die Einführung
+  prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour'), view: params.get('ansicht') === 'code' ? 'code' : 'ask' }, // ?tour=1 zeigt die Einführung, ?ansicht=code öffnet ASK Code
+  codeMode: 'nachfragen',
   chat: { id: 'c1', title: 'Ausgaben auswerten', running: false, goal: null, pinned: false, context: { tokens: 18400, estimated: false, limit: 131072 } },
   modsCode: params.get('mods') === 'an', catalogs: [{ repo: 'KIYeager/ASK-Erweiterungen', eigen: false }, { repo: 'anthropics/skills', eigen: false }],
 };
@@ -41,7 +42,8 @@ if (params.get('url')) state = { ...state, askUrl: '', folder: '', chat: { id: '
 
 const allProjects = [
   { folder: FOLDER, name: 'Haushaltsbudget', color: '#0082B4', chats: [{ id: 'c1', title: 'Ausgaben auswerten', updated: Date.now() - 5 * 60000, count: 2 }, { id: 'c2', title: 'Budgetplan 2027', updated: Date.now() - 26 * 3600000, count: 4 }] },
-  { folder: 'C:\\Users\\lernende\\ASK-Projekte\\Modul 293', name: 'Modul 293 · Webauftritt', color: '#F28855', chats: [{ id: 'c3', title: 'Startseite in HTML', updated: Date.now() - 3 * 86400000, count: 6 }, { id: 'c4', title: 'Bilder verkleinern', updated: Date.now() - 4 * 86400000, count: 1 }] },
+  { folder: 'C:\\Users\\lernende\\ASK-Projekte\\Modul 293', name: 'Modul 293 · Webauftritt', color: '#F28855', chats: [{ id: 'c3', title: 'Startseite in HTML', updated: Date.now() - 3 * 86400000, count: 6 }, { id: 'c4', title: 'Bilder verkleinern', updated: Date.now() - 4 * 86400000, count: 1 },
+    { id: 'k1', title: 'Login-Seite mit Validierung', updated: Date.now() - 20 * 60000, count: 1, code: true }] },
   { folder: 'C:\\Users\\lernende\\ASK-Projekte\\Lernjournal', name: 'Lernjournal', color: '#4EB68E', chats: [{ id: 'c5', title: 'Wochenbericht KW 47', updated: Date.now() - 6 * 86400000, count: 3 }] },
 ];
 const projects = params.get('erst') ? [] : allProjects;
@@ -165,7 +167,7 @@ if (params.get('interaktiv') === 'demo') savedFree.push({ role: 'user', content:
 // Chats der Attrappe: jeder mit eigenem Verlauf und eigenem Auftrag, damit parallele Chats und der Wechsel prüfbar sind
 const store = new Map(); // id → { id, folder, items, running, started, pending, waits, stopped }
 const chatOf = (id, folder = state.folder) => {
-  if (!store.has(id)) store.set(id, { id, folder, items: id === 'c1' && !params.get('leer') ? [...saved] : id === 'f1' ? [...savedFree] : [], running: false, started: 0, pending: [], waits: {}, stopped: false });
+  if (!store.has(id)) store.set(id, { id, folder, items: id === 'c1' && !params.get('leer') ? [...saved] : id === 'f1' ? [...savedFree] : id === 'k1' ? [...savedCode] : [], running: false, started: 0, pending: [], waits: {}, stopped: false, code: id === 'k1' });
   return store.get(id);
 };
 const listed = (folder) => (folder === FREE ? freeChats : projects.find((x) => x.folder === folder)?.chats || []);
@@ -173,7 +175,7 @@ const entryOf = (id) => [...freeChats, ...projects.flatMap((x) => x.chats)].find
 const titleOf = (id) => entryOf(id)?.title || '';
 const runningList = () => [...store.values()].filter((c) => c.running).map((c) => ({ folder: c.folder, id: c.id, title: titleOf(c.id) }));
 const chatState = (c) => ({ id: c.id, title: titleOf(c.id), running: c.running, started: c.running ? c.started : 0, goal: null, pinned: !!entryOf(c.id)?.pinned,
-  learn: !!c.learn, loop: c.loop || null,
+  learn: !!c.learn, loop: c.loop || null, code: !!c.code,
   context: c.items.length ? { tokens: 900 + c.items.length * 2400, estimated: false, limit: 131072 } : null });
 // Sichtbaren Chat wechseln (wie show_agent im Hauptprozess)
 function show(id, folder) {
@@ -222,7 +224,7 @@ async function demoRun(c, text) {
   // Frage oder Rückfrage: wartet auf die Person, bleibt offen (pending), auch wenn man den Chat wechselt
   const ask = (id, event) => new Promise((resolve) => { c.pending.push(event); c.waits[id] = (v) => { c.pending = c.pending.filter((x) => x.id !== id); delete c.waits[id]; resolve(v); }; ev(event); });
   const finish = (extra = {}) => { c.running = false; c.pending = []; c.waits = {}; ev({ type: 'done', ...extra }); sync(); };
-  if (!entryOf(c.id)) listed(c.folder).unshift({ id: c.id, title: text.slice(0, 60), updated: Date.now(), count: 0 });
+  if (!entryOf(c.id)) listed(c.folder).unshift({ id: c.id, title: text.slice(0, 60), updated: Date.now(), count: 0, code: !!c.code });
   entryOf(c.id).count += 1;
   entryOf(c.id).updated = Date.now();
   Object.assign(c, { running: true, started: Date.now(), stopped: false });
@@ -242,6 +244,7 @@ async function demoRun(c, text) {
   if (/datei schreiben/i.test(text)) return demoDiff(c, ev, ask, finish);
   if (/lange arbeit/i.test(text)) return demoLong(c, ev, pause, finish);
   if (/aufteil|subagent|webseite/i.test(text)) return demoAgents(c, ev, pause, finish, /\bbau|umsetz/i.test(text));
+  if (c.code) return demoCode(c, ev, pause, finish);
   if (state.mode === 'plan') return demoPlan(c, ev, pause, finish);
   ev({ type: 'assistant-start' });
   for (const w of 'Ich räume den Ordner auf. '.split(' ')) { ev({ type: 'reasoning', text: `${w} ` }); await pause(40); }
@@ -276,6 +279,34 @@ async function demoRun(c, text) {
   ev({ type: 'changes', snapshot: 's2', changes: { added: [], changed: [], removed: denied ? [] : ['entwurf_alt.xlsx'], counts: [0, 0, denied ? 0 : 1] } });
   return finish();
 }
+// ASK Code (E102): eine Code-Sitzung mit kompakten Schritten, Diff, Test und Änderungen
+const savedCode = [
+  { role: 'user', content: 'Bau eine Login-Seite mit Prüfung der E-Mail-Adresse', time: Date.now() - 20 * 60000, snapshot: 'k0',
+    changes: { added: ['login.html'], changed: ['src/app.js'], removed: [], counts: [1, 1, 0] } },
+  { role: 'assistant', content: '', stats: stats(80), calls: [{ id: 'k1a', name: 'search_text', label: 'Suchen', detail: 'login' }, { id: 'k1b', name: 'read_file', label: 'Lesen', detail: 'src/app.js' }, { id: 'k1c', name: 'edit_file', label: 'Bearbeiten', detail: 'src/app.js' }, { id: 'k1d', name: 'run_command', label: 'Befehl', detail: 'npm test' }] },
+  { role: 'tool', id: 'k1a', ok: true, summary: '3 Treffer', output: 'src/app.js:12 // TODO login' },
+  { role: 'tool', id: 'k1b', ok: true, summary: '84 Zeilen', output: '' },
+  { role: 'tool', id: 'k1c', ok: true, summary: '', output: '- // TODO login\n+ export function checkEmail(s) {\n+   return /^[^@\\s]+@[^@\\s]+$/.test(s);\n+ }' },
+  { role: 'tool', id: 'k1d', ok: true, summary: 'Exitcode 0', output: '3 Tests bestanden' },
+  { role: 'assistant', content: 'Login-Seite steht: `checkEmail` in `src/app.js` prüft die Adresse, `login.html` zeigt Fehler direkt am Feld. `npm test` läuft durch (3 Tests).', stats: stats(60), calls: [] },
+];
+async function demoCode(c, ev, pause, finish) {
+  const steps = [['s1', 'search_text', 'Suchen', 'checkEmail', '2 Treffer', ''], ['s2', 'read_file', 'Lesen', 'src/app.js', '84 Zeilen', ''],
+    ['s3', 'edit_file', 'Bearbeiten', 'src/app.js', '', '- return /^[^@]+@[^@]+$/.test(s);\n+ return /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(s);'],
+    ['s4', 'run_command', 'Befehl', 'npm test', 'Exitcode 0', '4 Tests bestanden']];
+  for (const [id, name, label, detail, summary, output] of steps) {
+    ev({ type: 'tool-start', id, name, label, detail });
+    await pause(450);
+    if (c.stopped) return finish({ stopped: true });
+    ev({ type: 'tool-end', id, ok: true, summary, output });
+  }
+  const reply = 'Die Prüfung verlangt jetzt auch eine Domain mit Punkt. Geändert: `src/app.js` (1 Zeile). Geprüft mit `npm test` (4 Tests).';
+  ev({ type: 'assistant-start' });
+  ev({ type: 'assistant-end', content: reply, stats: stats(60) });
+  ev({ type: 'changes', snapshot: `k${Date.now()}`, changes: { added: [], changed: ['src/app.js'], removed: [], counts: [0, 1, 0] } });
+  return finish();
+}
+
 // Subagents (E100): ein aufgeteilter Auftrag mit drei Subagents «erkunden», Aufgabenliste, Zusammenführen.
 // Auslösen mit einem Auftrag, der «aufteilen», «Subagent» oder «Webseite» enthält.
 // Mit «bau» oder «umsetzen» im Auftrag (E101): Typ «umsetzen» mit Dateien, eine Korrektur beim Kontaktformular.
@@ -716,7 +747,7 @@ export function install() {
       if (value === 'edit2') document.execCommand('insertText', false, 'EINGEFÜGT');
       if (value === 'edit1') console.log('kopiert:', String(window.getSelection()) || document.activeElement?.value?.slice(document.activeElement.selectionStart, document.activeElement.selectionEnd));
     }, updateLater: async () => {}, setBetaUpdates: async (on) => { state = { ...state, update: { ...state.update, beta: on } }; push(); },
-    setPrefs: async (v) => { state = { ...state, prefs: { ...state.prefs, ...v } }; push(); },
+    setPrefs: async (v) => { record('setPrefs', v); state = { ...state, prefs: { ...state.prefs, ...v } }; push(); },
     whatsNewSeen: async () => { state = { ...state, whatsNew: null }; push(); },
     usageGet: async (withAsk = true) => (withAsk ? (await wait(600), { ...mockUsage(), ask: params.get('ohneask') ? null : { webChats: 42, webChats30: 12 } }) : { ...mockUsage(), ask: null }),
     chatRewind: async (time = null) => { record('chatRewind', time); return { ok: true, text: 'Räum den Ordner auf', attachments: [] }; },
@@ -754,7 +785,7 @@ export function install() {
       })();
       return { ok: true, id };
     },
-    chatSend: async (text, files, kept, options = {}) => { record('chatSend', text, options); const c = chatOf(state.chat.id); if (c.running) return { ok: false, reason: 'Es läuft schon ein Auftrag.' }; demoRun(c, text); return { ok: true }; },
+    chatSend: async (text, files, kept, options = {}) => { record('chatSend', text, options); const c = chatOf(state.chat.id); if (c.running) return { ok: false, reason: 'Es läuft schon ein Auftrag.' }; if (options.code && !c.items.length) c.code = true; demoRun(c, text); return { ok: true }; },
     // Aus der Fork (E91–E97)
     chatLearn: async (on) => { record('chatLearn', on); const c = chatOf(state.chat.id); c.learn = !!on; state = { ...state, chat: chatState(c) }; push(); return true; },
     chatReview: async (focus) => {

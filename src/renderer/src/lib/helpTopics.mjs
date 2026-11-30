@@ -106,6 +106,9 @@ export const HELP_TOPICS = [
   {
     id: 'chats', title: 'Chats, Projekte und Tabs', icon: 'chat',
     items: [
+      { q: 'Was ist ASK Code?',
+        a: 'Ein Modus fürs Programmieren, wie Claude Code. Umschalten oben in der Kopfzeile mit «ASK | ASK Code». Dort stehen links nur Code-Sitzungen deiner Projekte, jeder Schritt ist eine Zeile wie «● Befehl(npm test)», und rechts siehst du unter «Änderungen» alle geänderten Dateien mit Vergleich und «Zurücksetzen», unter «Terminal» die Befehle mit Ausgabe. Unten wählst du, wie viel ASK ohne Rückfrage darf: Nachfragen, Änderungen erlauben, Planmodus, Auto oder Alles erlauben.',
+        keys: 'code programmieren claude code modus entwickler terminal änderungen diff' },
       { q: 'Neuer Chat, während ein anderer arbeitet',
         a: '«Neuer Chat» oben links oder Ctrl+N. Der andere Chat arbeitet im Hintergrund weiter; ein Kreisel in der Liste zeigt das.',
         keys: 'neu parallel gleichzeitig hintergrund' },

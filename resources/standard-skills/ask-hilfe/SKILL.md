@@ -197,6 +197,17 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - **Tabs** oben: die zuletzt geöffneten Chats (höchstens sechs) mit Punkt in der Farbe des Projekts; er pulsiert, solange der Chat arbeitet. Ziehen sortiert um, Doppelklick benennt um, Mittelklick oder × schliesst, Rechtsklick öffnet ein Menü (Stoppen, Umbenennen, Schliessen, Andere Tabs schliessen, Tabs rechts davon schliessen, Neuer Chat). Schliessen entfernt nur den Tab, nicht den Chat.
 - Chats liegen nur im Projektordner unter `.ask/chats`, Chats ohne Projekt in den Daten der App (`%APPDATA%\ASK\chats`); keiner steht im Verlauf der ASK-Webseite.
 
+## 8a. ASK Code (Modus fürs Programmieren)
+
+- Umschalten: oben in der Kopfzeile «ASK | ASK Code». Gilt für das Fenster und bleibt gespeichert.
+- Ein Chat gehört zu dem Modus, in dem er begonnen wurde. In ASK Code stehen links nur die Code-Sitzungen der Projekte; Chats ohne Projekt gibt es dort nicht. In ASK stehen die übrigen Chats.
+- Chat: jeder Schritt eine Zeile wie «● Befehl(npm test)», «● Bearbeiten(src/app.js)». Klick zeigt Ausgabe oder Diff.
+- Rechts: Dateien, Änderungen (alle Dateien der Sitzung mit Vergleich und «Zurücksetzen» pro Datei), Terminal (Befehle von ASK mit Ausgabe und die Server, ohne eigene Eingabe), GitHub, Agents.
+- Modus unten (Shift+Tab wechselt): Nachfragen; Änderungen erlauben (Dateien im Projekt ohne Rückfrage, heikle Befehle mit Rückfrage); Planmodus; Auto (ASK prüft); Alles erlauben (keine Rückfragen, Ordnersperre und Schutz des Terminals gelten weiter, nur bis zum Neustart der App).
+- ASK liest in Code-Sitzungen zusätzlich CLAUDE.md und AGENTS.md des Projekts.
+- Bei einem mit GitHub verbundenen Projekt fragt ASK zu Beginn, ob es einen eigenen Branch anlegen soll. Ein Projekt aus einem GitHub-Repository: Projekt anlegen, dann rechts «GitHub» → «Repository verbinden» und «Holen».
+- Docs, Bilder, Lernmodus (/lernen), Abgabe-Check (/abgabe) und Quellen gibt es nur im normalen ASK.
+
 ## 9. Dateien, Vorschau, Browser, Server, GitHub
 
 - **Dateien** (rechts): Inhalt des Projekts wie im Explorer, live. Spalten Name, Geändert, Grösse sortieren. Was der letzte Auftrag angelegt oder geändert hat, ist «neu» bzw. «geändert» markiert, Gelöschtes durchgestrichen. Suche oben findet Dateien im ganzen Projekt. Ein Klick auf eine Datei zeigt unten «Öffnen», «Vorschau», «Im Chat erwähnen»; Rechtsklick dazu «Im Explorer zeigen». Dateien aus dem Windows-Explorer in diesen Bereich ziehen kopiert sie ins Projekt; in den Chat gezogen werden sie Anhänge.

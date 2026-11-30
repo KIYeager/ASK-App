@@ -708,6 +708,10 @@ pub struct AgentOptions {
     pub get_helper_model: Arc<dyn Fn() -> String + Send + Sync>,
     /// So viele Subagents gleichzeitig (1 bis `PARALLEL`, Einstellung «Subagents gleichzeitig», E100)
     pub get_parallel: Arc<dyn Fn() -> usize + Send + Sync>,
+    /// Modus in Code-Sitzungen (ASK Code, E102): nachfragen, dateien, plan, auto, alles
+    pub get_code_mode: Arc<dyn Fn() -> String + Send + Sync>,
+    /// Zusatz im Systemprompt von Code-Sitzungen (code.md, CLAUDE.md und AGENTS.md des Projekts)
+    pub get_code_prompt: Arc<dyn Fn() -> String + Send + Sync>,
     /// Regeln eingeschalteter Mods: vor diesen Arten von Schritten immer fragen (mods.rs, E72)
     pub get_ask_before: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
     /// Nach der ersten Antwort einen Titel von ASK schreiben lassen (in Tests aus, sonst bekäme die Attrappe eine Anfrage mehr)
@@ -766,6 +770,8 @@ impl AgentOptions {
             get_siblings: Arc::new(Vec::new),
             get_helper_model: Arc::new(String::new),
             get_parallel: Arc::new(|| PARALLEL),
+            get_code_mode: Arc::new(|| "nachfragen".into()),
+            get_code_prompt: Arc::new(String::new),
             get_ask_before: Arc::new(Vec::new),
             auto_title: false,
             free: false,
@@ -1106,8 +1112,8 @@ impl Agent {
             "id": g.chat["id"], "title": g.chat["title"], "running": self.running(), "undoing": self.undoing(),
             "textMode": g.text_mode_for.contains(&model),
             "goal": if truthy(&g.chat["goal"]) { g.chat["goal"].clone() } else { Value::Null },
-            "pinned": truthy(&g.chat["pinned"]), "context": context,
-            "learn": truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)(),
+            "pinned": truthy(&g.chat["pinned"]), "context": context, "code": truthy(&g.chat["code"]),
+            "learn": truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)() && !truthy(&g.chat["code"]),
             "loop": g.looping.as_ref().filter(|l| l.chat == js_string(&g.chat["id"])).map(|l| json!({ "text": l.text, "every": l.every, "runs": l.runs, "max": crate::schedule::LOOP_MAX_RUNS })).unwrap_or(Value::Null),
             "askTools": g.chat.get("askTools").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({})),
             // Beginn des laufenden Auftrags: Wer in einen Chat wechselt, der schon arbeitet, sieht die richtige Dauer
@@ -1247,7 +1253,7 @@ impl Agent {
 
     /// Lernmodus dieses Chats ein- oder ausschalten (/lernen). false: in den Einstellungen abgeschaltet
     pub fn set_learn(&self, on: bool) -> bool {
-        if on && !(self.o.get_learn_allowed)() {
+        if on && (!(self.o.get_learn_allowed)() || self.is_code()) {
             return false;
         }
         {
@@ -1263,9 +1269,22 @@ impl Agent {
         true
     }
 
+    /// Code-Sitzung (ASK Code, E102)? Gesetzt bei der ersten Eingabe, bleibt für den Chat
+    pub fn is_code(&self) -> bool {
+        truthy(&self.inner.lock().chat["code"])
+    }
+
+    /// Modus dieses Chats: in Code-Sitzungen der Modus von ASK Code (nachfragen, dateien, plan, auto, alles), sonst der von ASK
+    fn mode(&self) -> String {
+        if self.is_code() { (self.o.get_code_mode)() } else { (self.o.get_mode)() }
+    }
+
     /// Lesemodus des laufenden Auftrags: «abgabe» (Abgabe-Check dieser Eingabe), «lernen» (Lernmodus des Chats)
     fn read_only_mode(&self) -> Option<&'static str> {
         let g = self.inner.lock();
+        if truthy(&g.chat["code"]) {
+            return None; // Lernmodus und Abgabe-Check gibt es nur im normalen ASK (E102)
+        }
         let check = arr(&g.chat["messages"]).iter().rev().find(|m| m["role"] == "user" && !truthy(&m["auto"])).map(|m| js_string(&m["check"])).unwrap_or_default();
         if check == "abgabe" {
             return Some("abgabe");
@@ -1351,7 +1370,7 @@ impl Agent {
             let summary = json!({
                 "id": c["id"],
                 "title": if truthy(&c["title"]) { c["title"].clone() } else { json!("(ohne Titel)") },
-                "updated": c["updated"], "pinned": truthy(&c["pinned"]), "archived": truthy(&c["archived"]),
+                "updated": c["updated"], "pinned": truthy(&c["pinned"]), "archived": truthy(&c["archived"]), "code": truthy(&c["code"]),
                 "count": messages.iter().filter(|m| m["role"] == "user" && !truthy(&m["auto"])).count(),
             });
             self.inner.lock().summaries.insert(file, (mtime, summary.clone()));
@@ -1930,6 +1949,10 @@ impl Agent {
         if extra["check"] == "abgabe" {
             message["check"] = json!("abgabe");
         }
+        // Code-Sitzung (E102): die erste Eingabe aus der Ansicht ASK Code macht den Chat dazu, für immer
+        if extra["code"] == true && arr(&self.inner.lock().chat["messages"]).is_empty() {
+            self.inner.lock().chat["code"] = json!(true);
+        }
         if truthy(&extra["skill"]["text"]) {
             message["skill"] = json!({ "name": js_string(&extra["skill"]["name"]), "text": js_string(&extra["skill"]["text"]) });
         }
@@ -2008,7 +2031,7 @@ impl Agent {
                 // zweimal ohne Arbeitsschritt dazwischen; danach wartet das Modell offenbar auf die Person.
                 let goal = self.inner.lock().chat["goal"].clone();
                 // Im Planmodus fehlt goal_done: dort wartet der Plan auf die Person, nicht auf einen Anstoss
-                if !truthy(&goal) || truthy(&goal["done"]) || signal.is_cancelled() || (!self.o.free && (self.o.get_mode)() == "plan") {
+                if !truthy(&goal) || truthy(&goal["done"]) || signal.is_cancelled() || (!self.o.free && self.mode() == "plan") {
                     break;
                 }
                 if idle >= GOAL_IDLE_LIMIT {
@@ -2130,15 +2153,18 @@ impl Agent {
         let remember = self.o.knowledge.as_ref().and_then(|k| k.memory_on.as_ref()).is_none_or(|f| f());
         // Quellen (E84): Werkzeuge nur mit Unterlagen; «Nur aus Quellen» ohne Internet
         let (has_sources, strict) = (self.o.get_sources)();
+        let code = self.is_code();
         let offered = |name: &str| {
-            (memory || !name.starts_with("chat_"))
+            // ASK Code (E102): nur, was fürs Programmieren nötig ist; Docs und Bilder bleiben im normalen ASK
+            !(code && (name.starts_with("doc_") || name == "bild_erstellen"))
+                && (memory || !name.starts_with("chat_"))
                 && (flux || name != "bild_erstellen")
                 && (remember || !MEMORY_TOOLS.contains(&name))
                 && (has_sources || !SOURCE_TOOLS.contains(&name))
                 && !(strict && matches!(name, "web_search" | "web_fetch"))
         };
         let free = self.o.free;
-        let plan = !free && (self.o.get_mode)() == "plan"; // ohne Projekt gibt es nichts zu planen
+        let plan = !free && self.mode() == "plan"; // ohne Projekt gibt es nichts zu planen
         let chat_id = self.chat_id();
         let name_of = |s: &Value| s["function"]["name"].as_str().unwrap_or("").to_string();
         let mut specs: Vec<Value> = tool_specs(&(self.o.get_command_hint)(&chat_id)).into_iter().filter(|s| offered(&name_of(s))).collect();
@@ -2488,6 +2514,7 @@ impl Agent {
             + &goal.map(goal_prompt).unwrap_or_default()
             + if plan { PLAN_PROMPT } else { "" }
             + if self.o.free { FREE_PROMPT } else { "" }
+            + &if self.is_code() && !self.o.free { (self.o.get_code_prompt)() } else { String::new() }
             + crate::modes::prompt(self.read_only_mode().unwrap_or(""))
             + &self.ask_tools_hint(model, specs)
             + &if text_mode { text_mode_prompt(specs) } else { String::new() };
@@ -2633,9 +2660,20 @@ impl Agent {
         let name = js_string(&call["function"]["name"]);
         let raw = js_string(&call["function"]["arguments"]);
         let Ok(args) = serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw }) else { return "yes".into() }; // run_tool meldet den Fehler
-        // Auto: der Prüfer entscheidet; Nachfragen: Stufe aus den Einstellungen (vor jedem Befehl)
-        let asked = if (self.o.get_mode)() == "auto" {
+        // Auto: der Prüfer entscheidet; Nachfragen: Stufe aus den Einstellungen (vor jedem Befehl).
+        // ASK Code (E102): «Alles erlauben» fragt nicht (Ordnersperre und Low Integrity gelten weiter),
+        // «Änderungen erlauben» ändert Dateien im Projekt ohne Rückfrage, Befehle nach den festen Regeln
+        let mode = self.mode();
+        let asked = if mode == "auto" {
             self.auto_risk(call, &args, signal).await
+        } else if mode == "alles" {
+            None
+        } else if mode == "dateien" {
+            let exists = |rel: &str| (self.o.file_exists)(rel);
+            let made = |rel: &str| self.inner.lock().made_this_turn.contains(&norm_rel(rel));
+            if matches!(name.as_str(), "write_file" | "edit_file") { None } else {
+                assess_risk(&name, &args, &RiskCtx { mode: "heikel", exists: &exists, made_this_turn: &made }).map(|risk| Asked { risk, reviewed: false })
+            }
         } else {
             let mode = (self.o.get_approval_mode)();
             let exists = |rel: &str| (self.o.file_exists)(rel);
@@ -3222,8 +3260,8 @@ impl Agent {
             }
             if writer {
                 // Umsetzen (E101): nur mit Dateien, nie im Plan- oder Lernmodus
-                let learn = truthy(&self.inner.lock().chat["learn"]) && (self.o.get_learn_allowed)();
-                if (self.o.get_mode)() == "plan" || learn {
+                let learn = self.read_only_mode() == Some("lernen");
+                if self.mode() == "plan" || learn {
                     self.sub_finish(&id, false, 0);
                     return ToolResult::new(false, format!("Im {} gibt es nur «erkunden»; umsetzen geht hier nicht.", if learn { "Lernmodus" } else { "Planmodus" }), "nur erkunden");
                 }
@@ -4820,6 +4858,48 @@ mod tests {
         agent.run_turn("Teil das auf", vec![], json!({})).await;
         assert_eq!(fake.requests.lock().iter().filter(|r| is_helper(r)).count(), 2, "beide Subagents liefen");
         assert_eq!(events.lock().iter().filter(|e| e["type"] == "sub-end" && e["ok"] == true).count(), 2);
+    }
+
+    // ---------- ASK Code (E102) ----------
+
+    #[tokio::test]
+    async fn code_sitzung_ab_der_ersten_eingabe_eigener_prompt_ohne_docs_und_bilder_kein_lernmodus() {
+        let t = make(Fake::new(vec![text("Ok."), text("Weiter.")]), |o| o.get_code_prompt = Arc::new(|| "\n\n# ASK Code\nLies zuerst.".into()));
+        t.agent.run_turn("Fix den Login", vec![], json!({ "code": true })).await;
+        assert!(t.agent.is_code());
+        assert_eq!(t.agent.state()["code"], true);
+        assert_eq!(t.agent.list(&t.folder())[0]["code"], true, "Liste links weiss, welche Chats Code-Sitzungen sind");
+        let req = &t.ask.requests()[0];
+        assert!(js_string(&req.messages[0]["content"]).contains("# ASK Code\nLies zuerst."));
+        let names = tool_names(req);
+        assert!(!names.iter().any(|n| n.starts_with("doc_") || n == "bild_erstellen"), "{names:?}");
+        assert!(names.contains(&"edit_file".to_string()) && names.contains(&"teilaufgabe".to_string()));
+        assert!(!t.agent.set_learn(true), "kein Lernmodus in ASK Code");
+        // Ein normaler Chat wird nicht nachträglich zur Code-Sitzung
+        let n = make(Fake::new(vec![text("Ok."), text("Ok.")]), |o| o.get_code_prompt = Arc::new(|| "# ASK Code".into()));
+        n.agent.run_turn("Hallo", vec![], json!({})).await;
+        n.agent.run_turn("Jetzt Code", vec![], json!({ "code": true })).await;
+        assert!(!n.agent.is_code());
+        assert!(!js_string(&n.ask.requests()[1].messages[0]["content"]).contains("# ASK Code"));
+    }
+
+    #[tokio::test]
+    async fn code_modi_aenderungen_erlauben_und_alles_erlauben() {
+        for (mode, expect) in [("nachfragen", vec!["write_file", "run_command"]), ("dateien", vec!["run_command"]), ("alles", vec![])] {
+            let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let a2 = asked.clone();
+            let calls_ = vec![call("w", "write_file", json!({ "path": "a.txt", "content": "x" })), call("d", "run_command", json!({ "command": "del alt.txt" }))];
+            let t = make(Fake::new(vec![calls(calls_), text("Ok.")]), move |o| {
+                o.get_code_mode = Arc::new(move || mode.to_string());
+                o.get_approval_mode = Arc::new(|| "alle".into());
+                o.file_exists = Arc::new(|_| true);
+                o.auto_approve = Some(Arc::new(move |risk: Risk| { a2.lock().push(risk.kind.clone()); Box::pin(async { "yes".to_string() }) }));
+            });
+            t.agent.run_turn("Räum auf", vec![], json!({ "code": true })).await;
+            let kinds = asked.lock().clone();
+            let names: Vec<&str> = kinds.iter().map(|k| if k == "loeschen" || k == "befehl" { "run_command" } else { "write_file" }).collect();
+            assert_eq!(names, expect, "Modus {mode}: {kinds:?}");
+        }
     }
 
     // ---------- Subagents «umsetzen» (E101) ----------

@@ -170,6 +170,15 @@ async function main() {
         fs.existsSync(path.join(workdir, 'teil.txt')) && !fs.existsSync(path.join(workdir, 'fremd.txt')) && /## Geänderte Dateien\n- teil\.txt/.test(sub?.output || ''), JSON.stringify(sub));
     });
 
+    await run('ASK Code', async () => {
+      await newChat();
+      await api('chatSend("Code-Sitzung test", [], [], { code: true })');
+      await idle();
+      const req = (await mock('/__mock/chatlog')).filter((c) => /code-sitzung test/i.test(c.lastUser || '')).pop();
+      check('ASK Code: eigener Abschnitt im Systemprompt, keine Docs und Bilder', req && req.system.includes('# ASK Code') && !req.tools.some((t) => t.startsWith('doc_') || t === 'bild_erstellen'), JSON.stringify(req?.tools));
+      check('ASK Code: Chat ist Code-Sitzung', (await state()).chat?.code === true, JSON.stringify((await state()).chat));
+    });
+
     await run('Lernmodus', async () => {
       await newChat();
       if (!(await api('chatLearn(true)'))) throw new Error('chatLearn abgelehnt');

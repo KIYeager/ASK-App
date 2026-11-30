@@ -393,3 +393,20 @@ test('Subagents umsetzen: Dateien, «wartet auf», Korrektur (E101)', async () =
   assert.equal(v.agents[1].wartetAuf, '', '«wartet auf» gilt nur, solange er wartet');
   assert.equal(v.agents[2].korrektur, 1);
 });
+
+test('ASK Code: Änderungen der Sitzung und Befehle (E102)', async () => {
+  const m = await load();
+  const apply = (model, evs) => evs.reduce((acc, ev) => m.applyEvent(acc, ev), model);
+  let model = m.fromTranscript([
+    { role: 'user', content: 'Login', snapshot: 's1', changes: { added: ['login.html'], changed: ['app.js'], removed: [] } },
+    { role: 'assistant', content: '', calls: [{ id: 'r', name: 'run_command', label: 'Befehl', detail: 'npm test' }] },
+    { role: 'tool', id: 'r', ok: true, summary: 'Exitcode 0', output: '3 ok' },
+    { role: 'user', content: 'Weiter', snapshot: 's2', changes: { added: ['neu.js'], changed: ['login.html'], removed: ['alt.css'] } },
+  ]);
+  model = apply(model, [{ type: 'tool-start', id: 'r2', name: 'run_command', label: 'Befehl', detail: 'npm run build' }]);
+  const c = m.changesOf(model);
+  assert.equal(c.snapshot, 's1', 'Vergleich mit der Sicherung vor der ersten Eingabe');
+  assert.deepEqual(c.files, [{ path: 'alt.css', status: 'gelöscht' }, { path: 'app.js', status: 'geändert' }, { path: 'login.html', status: 'neu' }, { path: 'neu.js', status: 'neu' }]);
+  const cmds = m.commandsOf(model);
+  assert.deepEqual(cmds.map((x) => [x.detail, x.ok]), [['npm run build', null], ['npm test', true]], 'neueste zuerst, laufende mit ok null');
+});

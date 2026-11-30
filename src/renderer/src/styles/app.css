@@ -1558,3 +1558,49 @@ html[data-theme="dark"][data-accent="pink"] { --acc-soft: #3b2130; --acc-text: #
 .agent-fix { margin-left: 8px; font-weight: 500; font-size: 12px; color: var(--warn); }
 .agent-files { font-size: 12px; margin: 0 0 6px; overflow-wrap: anywhere; }
 .agent-card.st-zurückgewiesen { opacity: .75; }
+
+/* ASK Code (E102): Umschalter in der Kopfzeile, kompakter Chat wie in Claude Code, Reiter Änderungen und Terminal */
+.view-switch { display: inline-flex; align-items: center; background: var(--hover); border-radius: 9px; padding: 2px; margin: 0 8px; -webkit-app-region: no-drag; flex: none; }
+.view-switch button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+.view-switch button.on { background: var(--pane); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.view-switch button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+/* Jeder Schritt eine Zeile «● Name(Argument)» */
+.code-view .msg.tool .call .ic { display: none; }
+.code-view .msg.tool .call .name::before { content: "● "; color: var(--ok); }
+.code-view .msg.tool.bad .call .name::before { color: var(--bad); }
+.code-view .msg.tool.running .call .name::before { color: var(--acc); }
+.code-view .msg.tool .call .arg::before { content: "("; }
+.code-view .msg.tool .call .arg::after { content: ")"; }
+.code-view .msg.tool .call .name, .code-view .msg.tool .call .arg { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+.code-view .msg.tool .call .name { font-weight: 600; color: var(--text); }
+.code-pane { padding: 12px; overflow-y: auto; height: 100%; font-size: 13px; }
+.code-pane.empty { display: flex; align-items: center; text-align: center; padding: 24px; }
+.code-pane-head { margin-bottom: 8px; font-size: 12px; }
+.change-list, .cmd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.change-row { display: flex; align-items: center; gap: 8px; }
+.change-file { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.change-file .path { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-file:focus-visible { outline: 2px solid var(--acc); border-radius: 4px; }
+.change-st { font-size: 11.5px; color: var(--muted); }
+.change-st.s-neu { color: var(--ok); }
+.change-st.s-gelöscht { color: var(--bad); }
+.change.st-zurückgesetzt .path { color: var(--muted); text-decoration: line-through; }
+.change-diff, .cmd-out { white-space: pre-wrap; font-size: 12px; background: var(--hover); border-radius: 8px; padding: 8px; margin: 6px 0 2px; max-height: 340px; overflow: auto; }
+.change-diff .add { color: var(--ok); }
+.change-diff .del { color: var(--bad); }
+.tab-count { margin-left: 6px; font-size: 11px; background: var(--hover); border-radius: 999px; padding: 0 6px; }
+.cmd-head { all: unset; cursor: pointer; display: flex; gap: 6px; align-items: baseline; width: 100%; }
+.cmd-head code { font-size: 12.5px; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.cmd .dot { color: var(--ok); }
+.cmd.bad .dot { color: var(--bad); }
+.cmd.live .dot { color: var(--acc); animation: agent-pulse 1.4s ease-in-out infinite; }
+.cmd-sum { font-size: 12px; white-space: nowrap; }
+.mode-chip.mode-alles { color: var(--bad); }
+.mode-chip.mode-dateien { color: var(--acc); }
+.code-view .work { border: 0; background: none; box-shadow: none; padding: 0; }
+.code-view .work-head { display: none; }
+.code-view .work-body { padding: 0; }
+.code-view .msg.tool .call { display: flex; align-items: baseline; gap: 0; padding-left: 0; }
+.code-view .msg.tool .call .name { flex: none; }
+.code-view .msg.tool .call .arg { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.code-view .msg.tool .call > :nth-child(n+4) { margin-left: auto; padding-left: 12px; flex: none; white-space: nowrap; }
