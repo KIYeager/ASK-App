@@ -1235,4 +1235,15 @@ Ein Klick schreibt den Auftrag ins Eingabefeld. «Fehler finden» und «Funktion
 
 Der Umschalter «ASK Code» hat den Tooltip «für deine Programmier-Projekte. Code lesen, ändern, testen, Änderungen vergleichen».
 
-Test: `tests/ui/code.test.mjs` (Text, Vorschläge, Klick füllt das Eingabefeld).
+**Gedanken des Modells.** Bisher waren sie nur mit Ctrl+O zu sehen (E42). Jetzt steht in ASK und ASK Code immer eine Zeile «Gedanken» zum Aufklappen.
+- Solange das Modell denkt, ist sie offen und läuft live mit, mit «Denkt nach …».
+- Danach klappt sie zu; Ctrl+O öffnet alle.
+- Ein Klick der Person gilt, bis sie wieder klickt.
+- Gedanken ohne Text, etwa vor Werkzeugschritten, erscheinen ebenfalls als solche Zeile.
+
+**Tabs.** Code-Sitzungen tragen in den Tabs oben das Zeichen «>_». Ein neuer Chat in ASK Code trägt es schon vor der ersten Eingabe.
+
+Tests in `tests/ui/code.test.mjs`:
+- Startseite: Text und Vorschläge, ein Klick füllt das Eingabefeld
+- Zeichen im Tab
+- Gedanken: live offen, danach zu, Klick klappt auf

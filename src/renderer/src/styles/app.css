@@ -738,11 +738,13 @@ button.work-head:hover { background: var(--hover); }
 .chat-area.empty .welcome { gap: 14px; padding-bottom: 22px; }
 .work-body .msg.approval.done { border-top: 1px solid var(--line); padding: 7px 4px 7px 9px; }
 
-/* Gedanken des Modells nur in der ausführlichen Ansicht (Ctrl+O) */
-.thinking { display: none; }
-.app.verbose .thinking { display: block; }
-.msg.thought:not(:has(.md)) { display: none; }
-.app.verbose .msg.thought { display: block; }
+/* Gedanken des Modells (E104): immer als Zeile zum Aufklappen, live offen, solange das Modell denkt */
+.msg.thought:not(:has(.md)):not(:has(.thinking)) { display: none; }
+.thinking.live summary { color: var(--acc-text); }
+.thinking.live summary svg { animation: think-pulse 1.4s ease-in-out infinite; }
+@keyframes think-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .thinking.live summary svg { animation: none; } }
+.tab-code { display: inline-flex; flex: none; color: var(--acc-text); margin-right: -2px; }
 
 /* Aus dem zusammengeführten Stand: Update-Balken, Chat-Menü, Treffer im Inhalt, Kontext, Bearbeiten */
 .app { grid-template-rows: 46px minmax(0, 1fr); }

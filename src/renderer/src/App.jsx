@@ -429,13 +429,13 @@ export default function App() {
   useEffect(() => {
     if (!state?.folder || !state.chat?.id || !state.chat.title) return;
     setTabs((t) => {
-      const item = { folder: state.folder, id: state.chat.id, title: state.chat.title };
+      const item = { folder: state.folder, id: state.chat.id, title: state.chat.title, code: !!state.chat.code };
       const rest = t.filter((x) => x.id !== item.id);
       const i = t.findIndex((x) => x.id === item.id);
       const next = i >= 0 ? t.map((x) => (x.id === item.id ? item : x)) : [item, ...rest];
       return next.slice(0, 6);
     });
-  }, [state?.folder, state?.chat?.id, state?.chat?.title]);
+  }, [state?.folder, state?.chat?.id, state?.chat?.title, state?.chat?.code]);
 
   // ---------- Abgeleitete Werte ----------
 
@@ -916,7 +916,7 @@ export default function App() {
   const project = groups.find((g) => g.current && !g.free);
   const groupOf = (t) => groups.find((g) => g.folder.toLowerCase() === (t.folder || '').toLowerCase());
   // Tabs oben: der aktuelle Chat steht immer drin, ein neuer noch ohne Titel als «Neuer Chat»
-  const shownTabs = tabs.some((t) => t.id === chatId) ? tabs : [{ id: chatId, folder: state.folder, title: 'Neuer Chat', placeholder: true }, ...tabs];
+  const shownTabs = tabs.some((t) => t.id === chatId) ? tabs : [{ id: chatId, folder: state.folder, title: 'Neuer Chat', placeholder: true, code: codeView }, ...tabs];
   const closeTabs = (list, keep) => {
     const ids = new Set(list.filter((t) => !t.placeholder).map((t) => t.id));
     closedTabs.current = [...list.filter((t) => !t.placeholder), ...closedTabs.current].slice(0, 10);

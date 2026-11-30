@@ -45,7 +45,17 @@ test('Code-Sitzung: Schritte als Zeilen, Änderungen mit Diff und Zurücksetzen,
   assert.deepEqual((await page.calls('chatRevertFile'))[0], ['k0', 'login.html']);
   await page.click('#tab-terminal');
   assert.match(await page.locator('.cmd-list').innerText(), /npm test/);
+  // Code-Chats tragen in den Tabs oben ein Zeichen (E104)
+  assert.equal(await page.locator('.tabs .tab.on .tab-code').count(), 1, 'Code-Sitzung im Tab markiert');
+  assert.equal(await page.locator('.tabs .tab:has-text("Ausgaben auswerten") .tab-code').count(), 0, 'normaler Chat ohne Zeichen');
   await type(page, 'Prüf auch die Domain');
+  // Gedanken live offen, danach zugeklappt als «Gedanken»
+  await page.waitForSelector('.thinking.live[open]');
+  assert.match(await page.locator('.thinking.live summary').innerText(), /Denkt nach/);
+  await page.waitForSelector('.thinking.live', { state: 'detached', timeout: 15000 });
+  assert.equal(await page.locator('.thinking:not([open])').count() >= 2, true, 'nach dem Denken zu');
+  await page.locator('.thinking summary').first().click();
+  assert.equal(await page.locator('.thinking[open]').count(), 1, 'Klick klappt auf');
   const sent = await page.calls('chatSend');
   assert.equal(sent.at(-1)[1].code, true, 'Eingaben aus ASK Code machen den Chat zur Code-Sitzung');
   assert.deepEqual(page.errors, []);

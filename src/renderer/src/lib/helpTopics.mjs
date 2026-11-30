@@ -36,7 +36,7 @@ export const HELP_TOPICS = [
         a: 'ASK kann Antworten interaktiv machen: Diagramme, Quiz, Karteikarten, Rechner mit Reglern, Knöpfe zum Auswählen oder kleine Programme ohne Internet. Bitte einfach darum («mach ein Quiz dazu»). Ausschalten: Einstellungen → Chat → Interaktive Antworten.',
         open: 'settings:chat', keys: 'interaktiv intelligent ui diagramm quiz rechner karteikarten widget' },
       { q: 'Wo sehe ich, was ASK gerade macht?',
-        a: 'Unter deiner Eingabe zeigt ASK jeden Arbeitsschritt. Ein Klick auf einen Schritt zeigt Befehl, Ausgabe oder Änderung. Ctrl+O zeigt alle Details.',
+        a: 'Unter deiner Eingabe zeigt ASK jeden Arbeitsschritt. Ein Klick auf einen Schritt zeigt Befehl, Ausgabe oder Änderung. Die Gedanken des Modells stehen als Zeile «Gedanken»; solange es denkt, laufen sie live mit. Ctrl+O zeigt alle Details.',
         keys: 'arbeitsschritte details' },
       { q: 'Was sind Subagents und der Reiter «Agents»?',
         a: 'Bei grossen Aufträgen gibt ASK Teile an Subagents ab, die gleichzeitig arbeiten (höchstens drei) und einen Bericht zurückgeben. Wer umsetzt, ändert nur die Dateien, die ihm zugeteilt sind; Rückgängig setzt trotzdem den ganzen Auftrag zurück. Passt ein Teil nicht, gibt ASK ihn zur Korrektur zurück («Korrektur 1» auf der Karte). Rechts öffnet sich dann der Reiter «Agents»: oben die Aufgaben mit dem zuständigen Agenten und die Phase, darunter pro Subagent eine Karte mit Status und aktuellem Schritt. Ein Klick auf eine Karte zeigt alle Schritte. Wie viele gleichzeitig arbeiten: Einstellungen → Modelle → Subagents gleichzeitig.',

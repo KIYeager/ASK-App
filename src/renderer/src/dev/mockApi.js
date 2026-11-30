@@ -283,7 +283,7 @@ async function demoRun(c, text) {
 const savedCode = [
   { role: 'user', content: 'Bau eine Login-Seite mit Prüfung der E-Mail-Adresse', time: Date.now() - 20 * 60000, snapshot: 'k0',
     changes: { added: ['login.html'], changed: ['src/app.js'], removed: [], counts: [1, 1, 0] } },
-  { role: 'assistant', content: '', stats: stats(80), calls: [{ id: 'k1a', name: 'search_text', label: 'Suchen', detail: 'login' }, { id: 'k1b', name: 'read_file', label: 'Lesen', detail: 'src/app.js' }, { id: 'k1c', name: 'edit_file', label: 'Bearbeiten', detail: 'src/app.js' }, { id: 'k1d', name: 'run_command', label: 'Befehl', detail: 'npm test' }] },
+  { role: 'assistant', content: '', reasoning: 'Zuerst suche ich, wo der Login vorbereitet ist. Dann eine Funktion checkEmail in src/app.js, eine eigene Seite login.html, und am Schluss npm test.', stats: stats(80), calls: [{ id: 'k1a', name: 'search_text', label: 'Suchen', detail: 'login' }, { id: 'k1b', name: 'read_file', label: 'Lesen', detail: 'src/app.js' }, { id: 'k1c', name: 'edit_file', label: 'Bearbeiten', detail: 'src/app.js' }, { id: 'k1d', name: 'run_command', label: 'Befehl', detail: 'npm test' }] },
   { role: 'tool', id: 'k1a', ok: true, summary: '3 Treffer', output: 'src/app.js:12 // TODO login' },
   { role: 'tool', id: 'k1b', ok: true, summary: '84 Zeilen', output: '' },
   { role: 'tool', id: 'k1c', ok: true, summary: '', output: '- // TODO login\n+ export function checkEmail(s) {\n+   return /^[^@\\s]+@[^@\\s]+$/.test(s);\n+ }' },
@@ -294,6 +294,10 @@ async function demoCode(c, ev, pause, finish) {
   const steps = [['s1', 'search_text', 'Suchen', 'checkEmail', '2 Treffer', ''], ['s2', 'read_file', 'Lesen', 'src/app.js', '84 Zeilen', ''],
     ['s3', 'edit_file', 'Bearbeiten', 'src/app.js', '', '- return /^[^@]+@[^@]+$/.test(s);\n+ return /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(s);'],
     ['s4', 'run_command', 'Befehl', 'npm test', 'Exitcode 0', '4 Tests bestanden']];
+  // Gedanken live (E104): erst denken, dann die Schritte
+  ev({ type: 'assistant-start' });
+  for (const w of 'Die Prüfung lässt Adressen ohne Punkt in der Domain durch. Ich suche checkEmail, passe den regulären Ausdruck an und teste danach.'.split(' ')) { ev({ type: 'reasoning', text: `${w} ` }); await pause(60); }
+  ev({ type: 'assistant-end', content: '', stats: stats(40), calls: [] });
   for (const [id, name, label, detail, summary, output] of steps) {
     ev({ type: 'tool-start', id, name, label, detail });
     await pause(450);
