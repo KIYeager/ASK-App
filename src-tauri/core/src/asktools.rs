@@ -147,7 +147,7 @@ fn parameters_of(data: &Value) -> HashMap<(String, String), Value> {
 }
 
 /// Welche Werkzeuge das Modell als Auftrag in Worten bekommt statt Funktion für Funktion: MCP-Server immer (ASK nennt
-/// ihre Parameter nicht), Werkzeuge mit sehr vielen Funktionen (z. B. ein OpenAPI-Server für Proxmox) ebenfalls, und
+/// ihre Parameter nicht), Werkzeuge mit sehr vielen Funktionen (z. B. ein grosser OpenAPI-Server) ebenfalls, und
 /// danach die grössten, bis alle zusammen in `MAX_FUNCTIONS` passen. So fällt kein gewähltes Werkzeug weg.
 fn task_form(tools: &[AskTool]) -> Vec<bool> {
     let mut task: Vec<bool> = tools.iter().map(|t| t.mcp || t.functions.len() > MAX_DIRECT_PER_TOOL).collect();

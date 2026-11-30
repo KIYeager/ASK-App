@@ -828,7 +828,7 @@ Gewählt ist Weg A + B. Die Schleife bleibt in der App, und jeder Aufruf eines S
 - **A, Funktion** (Python-Werkzeuge, OpenAPI-Server): Das Modell der App bekommt `ask__<funktion>` mit den echten Parametern aus der Liste. ASK erhält die Anweisung, genau diese Funktion mit genau diesen Argumenten aufzurufen. Sobald ihr Ergebnis im Chat steht, ist der Aufruf fertig; auf den Schlusstext des Modells in ASK wartet die App nicht. Ändert ASK die Argumente trotzdem, steht das im Ergebnis.
 - **B, Auftrag** (MCP-Server): `ask__<server>` mit `auftrag`. ASK erledigt ihn mit den Funktionen des Servers. Zurück kommen alle Aufrufe mit Ergebnis und die Zusammenfassung von ASK. Die Namen der Funktionen (`/api/v1/tools/id/{id}/specs`, höchstens 15 s) stehen in der Beschreibung.
 
-**Viele Funktionen (Nachtrag 0.4.3-beta.2):** In der ersten Beta bekam das Modell höchstens 40 Funktionen, und was darüber lag, fiel still weg. Im Test hatte das Konto 9 Werkzeuge an, darunter ProxmoxProduktiv mit sehr vielen Funktionen. NetBox wurde dabei abgeschnitten, und das Modell sagte, es habe kein NetBox-Werkzeug. Jetzt fällt kein gewähltes Werkzeug mehr weg:
+**Viele Funktionen (Nachtrag 0.4.3-beta.2):** In der ersten Beta bekam das Modell höchstens 40 Funktionen, und was darüber lag, fiel still weg. Im Test hatte das Konto 9 Werkzeuge an, darunter ein Werkzeugserver mit sehr vielen Funktionen. NetBox wurde dabei abgeschnitten, und das Modell sagte, es habe kein NetBox-Werkzeug. Jetzt fällt kein gewähltes Werkzeug mehr weg:
 - Ein Werkzeug mit mehr als 15 Funktionen bekommt das Modell wie einen MCP-Server als Auftrag in Worten (Form B).
 - Passen alle zusammen noch nicht in 40, werden die grössten zum Auftrag, bis es passt.
 - Heisst eine Funktion wie ein Auftrag, bekommt sie den Namen des Werkzeugs davor.
@@ -935,3 +935,61 @@ Tests: `skills.rs` (Zusatzdateien), `tests/mods.test.js` (Anleitung).
 
 - **Klicktests** (`tests/ui`, `npm run test:ui`, CI-Job «Klicktests der Oberfläche»): Vite mit der Attrappe (`src/renderer/src/dev/mockApi.js`) und Chromium über Playwright. Die Attrappe merkt sich jeden Aufruf (`window.__mockCalls`); die Tests klicken wie eine Person und prüfen, was die Oberfläche aufruft. 15 Tests für die Funktionen aus E91 bis E97. Gleich beim ersten Lauf fanden sie einen Absturz beim Start (die Befehlsliste las den Zustand, bevor er geladen war).
 - **End-to-End unter Windows** (`tests/e2e/tauri-smoke.js`, CI-Job «End-to-End (Windows, gebaute App)»): `npx tauri build --debug --no-bundle`, dann startet der Test die App gegen den Nachbau von ASK (`mock-ask.js`, mit Prüfern und Abläufen für die neuen Funktionen) und steuert sie über das DevTools-Protokoll von WebView2. Den Port öffnet nur ein Build ohne Installation mit `ASK_DEVTOOLS_PORT`, und nur für die Oberfläche: Mit `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` hätten auch die ASK-Seite und der Browser (eigene Datenordner) denselben Port verlangt, und der erste Lauf in der CI kam nie an die Oberfläche. Geprüft: Start, Anmeldung, Terminal, ein Auftrag mit Befehl und Datei, eine Datei ansehen und zurücksetzen, /review, Lernmodus, Abgabe-Check, mehrere Fragen, Steuern, Ziel-Prüfer mit einer Absage, Vorschau vor einer Dateiänderung, /loop und eine geplante Aufgabe. Damit gibt es wieder einen automatischen Test der echten App; `packaged-test.js` und `portable-test.js` aus der Electron-Zeit bleiben für Installer und einzelne EXE.
+
+## E99 Chats über ASK auf allen Geräten
+
+Die Chats sollen auf allen Geräten dieselben sein: am Laptop in der App, im Browser, am Handy und auf einem zweiten Laptop. Gespeichert werden sie dafür in ASK (Open WebUI), lokal bleibt eine Kopie. Entschieden hat die Person:
+- **Alle Chats**: Chats ohne Projekt kommen in ASK in die normale Chatliste, Chats eines Projekts in einen Ordner mit dem Namen des Projekts.
+- **Beide Richtungen**: Chats aus ASK erscheinen auch in der App.
+- **ASK plus lokale Kopie**: Ohne Verbindung bleiben die Chats in der App lesbar.
+
+Umgesetzt in `chatsync.rs` über die Schnittstellen der Webseite:
+- `/api/v1/chats/list` und `/api/v1/chats/folder/{id}/list` liefern die Listen, `/api/v1/chats/{id}` liest und speichert einen Chat.
+- `/api/v1/chats/new` legt einen Chat an, `/api/v1/folders/` legt Ordner an, `/api/v1/chats/{id}/folder` verschiebt.
+
+**Was in ASK steht:**
+- `history`: Eingaben und Antworten, so wie ASK sie zeigt. Die Arbeitsschritte der App stehen als zugeklappte Blöcke `<details type="tool_calls">` in der Antwort. Hinweise, Nebenfragen und Ansichten der App kommen nicht nach ASK.
+- `askDesktop`: der ganze Verlauf der App (`transcript`, Ergebnisse von Werkzeugen auf 4000 Zeichen gekürzt) und die Blöcke (Beginn im Verlauf ↔ Kennung in ASK). So bekommt ein anderer Laptop den Chat vollständig.
+- Nachrichten der App heissen `ad-<Nummer>`. Nachrichten aus dem Browser behalten ihre Kennung, auch wenn die App den Chat weiterschreibt, sonst zeigte der Browser sie doppelt.
+
+**Lokal:** Die Chat-Dateien bleiben, wie sie sind. Die Zuordnung zu ASK steht in `.ask/chats/.abgleich` und nicht in der Chat-Datei, weil die offene Arbeitsschleife diese laufend neu schreibt. Die Datei endet nicht auf `.json`, weil andere Teile alle `*.json` als Chats lesen.
+
+**Ablauf:** Der Abgleich läuft alle 60 s, 3 s nach jedem Speichern und gleich nach der Anmeldung. Ein Durchgang macht der Reihe nach:
+1. In der App gelöschte Chats in ASK löschen.
+2. Die Listen aller Orte holen.
+3. Chats holen, die in ASK neuer sind.
+4. Lokal geänderte Chats hochladen.
+
+Ein Chat, in dem gerade ein Auftrag läuft, bleibt unangetastet. Danach wird die offene Ansicht neu geladen, wenn der Chat dort offen ist.
+
+**Zusammenführen:**
+- Kam der Stand in ASK von dieser App, bleibt der eigene, ungekürzte Verlauf. Nur was im Browser dazukam, wird angehängt.
+- Kam er von einem anderen Gerät, gilt dessen Verlauf.
+- Haben zwei Geräte denselben Chat gleichzeitig geändert, bleibt der eigene Stand, und die andere Fassung kommt als eigener Chat «… (anderes Gerät)» dazu.
+- Hat der Browser einen Zweig gemacht (Eingabe neu gestellt), gilt der Zweig, den ASK anzeigt.
+
+**Löschen und Verschieben:**
+- In ASK gelöscht: Lokal löscht die App den Chat nur, wenn die Liste vollständig war und sie ihn seither nicht geändert hat.
+- Verschoben: Die Zuordnung wandert mit, und in ASK wechselt der Chat den Ordner.
+
+**Nicht übernommen:**
+- Die kurzen Chats der Werkzeuge und Bilder (Titel «ASK Desktop: …», Liste `askToolChats`).
+- Chats in Ordnern von ASK, zu denen es kein Projekt mit diesem Namen gibt.
+- Mehr als 10 Seiten der Liste (600 Chats ohne Projekt, 100 pro Projekt).
+
+**Ausschalten:** Einstellungen → Chat → «Chats in ASK speichern». Dort gibt es auch «Jetzt abgleichen» und den letzten Fehler.
+
+**Datenschutz:** Was in einem Projekt-Chat steht, also auch gelesene Dateiinhalte und Ausgaben von Befehlen, liegt danach auf dem Server von ASK. Die Anfragen an das Modell gingen schon bisher dorthin, jetzt bleibt der Verlauf gespeichert. Das steht so in der Einstellung.
+
+Tests: `chatsync/tests.rs` mit einem Nachbau des Chat-Speichers von Open WebUI 0.13.5 (Verlauf zusammenführen, Ordner, Seiten), zwei Geräten und Änderungen im Browser. Geprüft werden:
+- Verlauf hin und zurück.
+- Im Browser weitergeschrieben und verzweigt.
+- Projekt als Ordner.
+- Zweites Gerät holt alles.
+- Eigener Verlauf bleibt ungekürzt.
+- Laufender Chat bleibt unangetastet.
+- Kurze Chats der Werkzeuge werden nicht geholt.
+- Löschen auf beiden Seiten.
+- Gleichzeitig geändert.
+- Verschieben.
+- Chat aus dem Browser ohne doppelte Nachrichten.

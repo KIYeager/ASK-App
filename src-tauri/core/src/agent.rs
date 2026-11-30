@@ -671,6 +671,8 @@ pub struct AgentOptions {
     pub images: Option<Arc<Images>>,
     /// Werkzeuge aus ASK (asktools.rs, ENTSCHEIDE E90); nur angeboten, wenn die Einstellung an ist
     pub ask_tools: Option<Arc<crate::asktools::AskTools>>,
+    /// Nach jedem Speichern eines Chats (Abgleich mit ASK, chatsync.rs, ENTSCHEIDE E99)
+    pub on_saved: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Rückfrage vor Aktionen nach aussen und vor dem Zurücksetzen; ohne: immer Nein
     pub confirm: Option<ConfirmFn>,
     /// Anhang → data-URL für das Modell
@@ -742,6 +744,7 @@ impl AgentOptions {
             web: None,
             images: None,
             ask_tools: None,
+            on_saved: None,
             confirm: None,
             get_image_url: None,
             get_vision: Arc::new(|| None),
@@ -1285,6 +1288,9 @@ impl Agent {
         // sonst ist er nach dem Schliessen der App ohne Vorwarnung weg.
         if written {
             self.save_failed.store(false, Ordering::SeqCst);
+            if let Some(f) = &self.o.on_saved {
+                f();
+            }
         } else if !self.save_failed.swap(true, Ordering::SeqCst) {
             self.events.emit("event", &json!({ "type": "notice", "text": "Der Chat lässt sich gerade nicht speichern (Ordner gesperrt oder Datenträger voll?). Er bleibt offen, ist aber nach dem Schliessen von ASK weg, wenn das so bleibt." }));
         }
@@ -1343,6 +1349,8 @@ impl Agent {
             self.save();
         } else if !Self::patch_file(folder, id, change) {
             return false;
+        } else if let Some(f) = &self.o.on_saved {
+            f();
         }
         self.emit_changed();
         true
@@ -3859,24 +3867,24 @@ mod tests {
     async fn werkzeug_aus_ask_und_datei_in_einem_auftrag() {
         use crate::asktools::tests::{call as ask_call, exclusive, mock, output, started, tools_for};
         let _global = exclusive().await;
-        let owui = mock(vec![json!({ "done": false, "output": [ask_call("x1", "get_device", "{\"name\":\"llm-ps04\"}", "completed"),
-            output("x1", "{\"ip\":\"10.20.30.44/24\",\"vlan\":\"120 Server\"}")] })], started()).await;
+        let owui = mock(vec![json!({ "done": false, "output": [ask_call("x1", "get_device", "{\"name\":\"server-01\"}", "completed"),
+            output("x1", "{\"ip\":\"192.0.2.44/24\",\"vlan\":\"120\"}")] })], started()).await;
         let tools = Arc::new(tools_for(&owui).await);
         crate::settings::set(json!({ "askTools": true }));
         let ask = Fake::new(vec![
-            calls(vec![call("a", "ask__get_device", json!({ "name": "llm-ps04" }))]),
-            calls(vec![call("b", "write_file", json!({ "path": "llm-ps04.md", "content": "IP 10.20.30.44/24, VLAN 120" }))]),
+            calls(vec![call("a", "ask__get_device", json!({ "name": "server-01" }))]),
+            calls(vec![call("b", "write_file", json!({ "path": "server-01.md", "content": "IP 192.0.2.44/24, VLAN 120" }))]),
             text("Erledigt."),
         ]);
         let t = make(ask, |o| { auto(o); o.ask_tools = Some(tools.clone()); });
         *t.model.lock() = "ask-tfbern".into(); // Modell mit NetBox als Vorgabe
-        t.send("Welche IP und welches VLAN hat llm-ps04? Schreib es in eine Datei.").await;
+        t.send("Welche IP und welches VLAN hat server-01? Schreib es in eine Datei.").await;
         let requests = t.ask.requests();
         let names = tool_names(&requests[0]);
         assert!(names.contains(&"ask__get_device".to_string()) && names.contains(&"write_file".to_string()), "beide Arten in derselben Anfrage: {names:?}");
         assert!(js_string(&requests[0].messages[0]["content"]).contains("# Werkzeuge aus ASK"));
         let tool_msg = requests[1].messages.iter().find(|m| m["role"] == "tool").unwrap();
-        assert!(js_string(&tool_msg["content"]).contains("10.20.30.44/24"), "Ergebnis aus ASK geht an das Modell: {tool_msg}");
+        assert!(js_string(&tool_msg["content"]).contains("192.0.2.44/24"), "Ergebnis aus ASK geht an das Modell: {tool_msg}");
         let ends = t.events_of("tool-end");
         assert_eq!(ends[0]["ok"], true, "{}", ends[0]);
         assert!(js_string(&ends[0]["output"]).contains("Werkzeug: NetBox (get_device) (ASK)"));

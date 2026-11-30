@@ -79,6 +79,8 @@ export function install() {
   setAskTools: (on) => call('asktools:set', on),
   refreshAskTools: () => call('asktools:refresh'),
   setChatAskTool: (id, on) => call('asktools:chat', id, on),
+  setChatSync: (on) => call('chatsync:set', on),
+  syncChatsNow: () => call('chatsync:now'),
   uiPut: (html) => call('ui:put', html),
   setThinking: (level) => call('thinking:set', level),
   chatSend: (text, files = [], kept = [], options = {}) => call('chat:send', text, files, kept, options),

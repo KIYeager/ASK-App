@@ -23,7 +23,7 @@ let state = {
   terminal: { state: 'läuft', folder: FOLDER, lowIntegrity: true }, ask: { state: 'angemeldet', user: 'Lea Muster' },
   models: [{ id: 'qwen3-coder', name: 'Qwen3 Coder' }, { id: 'gpt-oss', name: 'GPT-OSS 120B' }], model: 'qwen3-coder',
   contextSize: 250000, contextReserve: 30000,
-  webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
+  webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: true, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
   version: '0.2.3', update: { state: params.get('update') || 'verfügbar', current: '0.2.3', version: '0.2.4', percent: 42, countdown: 7, beta: false, enabled: true, portable: false, postponed: false },
   prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour') }, // ?tour=1 zeigt die Einführung
   chat: { id: 'c1', title: 'Ausgaben auswerten', running: false, goal: null, pinned: false, context: { tokens: 18400, estimated: false, limit: 131072 } },
@@ -86,11 +86,11 @@ const saved = [
 // Werkzeug aus ASK (E90): ?werkzeug=1 zeigt einen Aufruf von NetBox mit Ergebnis
 if (params.get('werkzeug') === '1') {
   saved.push(
-    { role: 'user', content: 'Welche IP und welches VLAN hat llm-ps04?', time: now - 60000 },
-    { role: 'assistant', content: '', stats: stats(90), calls: [{ id: 'n1', name: 'ask__get_device', label: 'ASK: NetBox', detail: 'get_device: llm-ps04' }] },
-    { role: 'tool', id: 'n1', ok: true, summary: '{"name":"llm-ps04","ip":"10.20.30.44/24","vlan":"120 Server"}',
-      output: 'Werkzeug: NetBox (get_device) (ASK)\nParameter: {"name":"llm-ps04"}\nDauer: 3.2 s\n\nErgebnis:\n{"name":"llm-ps04","ip":"10.20.30.44/24","vlan":"120 Server","site":"Lorraine"}' },
-    { role: 'assistant', content: '**llm-ps04** hat die IP `10.20.30.44/24` im VLAN **120 (Server)**, Standort Lorraine. (Werkzeug: NetBox aus ASK)', stats: stats(200), calls: [] },
+    { role: 'user', content: 'Welche IP und welches VLAN hat server-01?', time: now - 60000 },
+    { role: 'assistant', content: '', stats: stats(90), calls: [{ id: 'n1', name: 'ask__get_device', label: 'ASK: NetBox', detail: 'get_device: server-01' }] },
+    { role: 'tool', id: 'n1', ok: true, summary: '{"name":"server-01","ip":"192.0.2.44/24","vlan":"120"}',
+      output: 'Werkzeug: NetBox (get_device) (ASK)\nParameter: {"name":"server-01"}\nDauer: 3.2 s\n\nErgebnis:\n{"name":"server-01","ip":"192.0.2.44/24","vlan":"120","site":"Standort A"}' },
+    { role: 'assistant', content: '**server-01** hat die IP `192.0.2.44/24` im VLAN **120**, Standort A. (Werkzeug: NetBox aus ASK)', stats: stats(200), calls: [] },
   );
 }
 if (params.get('quellen')) {
@@ -660,6 +660,7 @@ export function install() {
     setChatMemory: async (v) => { state = { ...state, chatMemory: v }; push(); },
     setInteractiveUi: async (v) => { state = { ...state, interactiveUi: v }; push(); },
     setAskTools: async (v) => { state = { ...state, askTools: v }; push(); }, refreshAskTools: async () => ({ ok: true, anzahl: 3 }),
+    setChatSync: async (v) => { state = { ...state, chatSync: v }; push(); }, syncChatsNow: async () => ({ ok: true, geholt: 0, hochgeladen: 0 }),
     setChatAskTool: async (id, on) => { state = { ...state, askToolList: state.askToolList.map((t) => (t.id === id ? { ...t, an: on === null ? t.standard : on } : t)) }; push(); },
     // Im Browser ohne App gibt es kein Protokoll askui: Vorspann und HTML als blob-Adresse (nur für die Entwicklung)
     uiPut: async (html) => URL.createObjectURL(new Blob([`${uiPrelude}\n${html}`], { type: 'text/html' })), setThinking: async (v) => { state = { ...state, thinking: v }; push(); },

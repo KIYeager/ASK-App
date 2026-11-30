@@ -17,9 +17,10 @@ Notiere bei jedem Punkt: Modell, Uhrzeit, Ergebnis (passt / passt nicht) und bei
 1. Im Eingabefeld auf «Werkzeuge» klicken.
    - Ist NetBox beim Modell in ASK voreingestellt, steht «Standard» dabei und der Schalter ist an. Sonst NetBox einschalten.
    - Auf dem Knopf steht danach «Werkzeuge · 1» (oder mehr).
-2. Fragen: «Welche IP und welches VLAN hat llm-ps04? An welchem Standort steht es?»
+2. Fragen: «Welche IP und welches VLAN hat server-01? An welchem Standort steht es?»
+   `server-01` steht hier für ein Gerät aus eurem NetBox. Nimm einen echten Gerätenamen, aber schreib ihn nicht in dieses Repository.
 3. Erwartet:
-   - Im Arbeitsschritt steht «ASK: NetBox» mit der Funktion und `llm-ps04`.
+   - Im Arbeitsschritt steht «ASK: NetBox» mit der Funktion und `server-01`.
    - Während der Abfrage zeigt die Zeile «Frage NetBox ab … N s» oder die Meldung des Werkzeugs.
    - Danach zeigt ein Klick auf den Schritt Werkzeug, Parameter, Dauer und Ergebnis.
    - Die Antwort nennt IP, VLAN und Standort aus dem Ergebnis, nicht geraten.
@@ -46,10 +47,10 @@ Notiere bei jedem Punkt: Modell, Uhrzeit, Ergebnis (passt / passt nicht) und bei
 
 ## 4. Gemischt: NetBox, dann Datei
 
-1. Im Projekt, NetBox an: «Hol aus NetBox IP, VLAN und Standort von llm-ps04 und speichere das als Tabelle in `geraete/llm-ps04.md`.»
+1. Im Projekt, NetBox an: «Hol aus NetBox IP, VLAN und Standort von server-01 und speichere das als Tabelle in `geraete/server-01.md`.»
 2. Erwartet:
    - Im selben Auftrag kommt zuerst der Schritt «ASK: NetBox», dann «Schreiben» bzw. «Datei anlegen».
-   - `geraete/llm-ps04.md` liegt im Projekt und enthält die Werte aus NetBox.
+   - `geraete/server-01.md` liegt im Projekt und enthält die Werte aus NetBox.
    - Unter der Antwort steht «Dateien: 1 neu». «Rückgängig» entfernt die Datei wieder.
 3. Im Modus «Nachfragen» kommt vor dem NetBox-Aufruf eine Rückfrage «Werkzeug aus ASK ausführen?».
 
