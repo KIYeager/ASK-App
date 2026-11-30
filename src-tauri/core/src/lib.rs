@@ -54,6 +54,7 @@ pub mod docs;
 pub mod docsync;
 pub mod msgraph;
 pub mod asktools;
+pub mod chatsync;
 
 // Welle 3
 pub mod agent;

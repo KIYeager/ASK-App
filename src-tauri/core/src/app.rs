@@ -235,6 +235,8 @@ pub struct App {
     images: Arc<Images>,
     /// Werkzeuge aus ASK (ENTSCHEIDE E90)
     pub(crate) ask_tools: Arc<crate::asktools::AskTools>,
+    /// Chats über ASK auf allen Geräten (ENTSCHEIDE E91)
+    pub(crate) chat_sync: Arc<crate::chatsync::ChatSync>,
     visual: Arc<Visual>,
     pub knowledge: Arc<Knowledge>,
     /// Kataloge für Skills und Mods auf GitHub (catalog.rs, E71)
@@ -319,6 +321,8 @@ impl App {
                 .with_allow_local(test_mode));
             let m5 = me.clone();
             let ask_tools = Arc::new(crate::asktools::AskTools::new(ask.clone(), Arc::new(move || m5.upgrade().map(|a| a.current_model()).unwrap_or_default())));
+            let m6 = me.clone();
+            let chat_sync = crate::chatsync::ChatSync::new(ask.clone(), Arc::new(move || m6.upgrade().map(|a| a.current_model()).unwrap_or_default()));
             let visual = Arc::new(Visual::new(o.pages.clone(), test_mode));
             let m2 = me.clone();
             let m3 = me.clone();
@@ -390,6 +394,7 @@ impl App {
                 web,
                 images,
                 ask_tools,
+                chat_sync,
                 visual,
                 knowledge,
                 catalog,
@@ -574,7 +579,43 @@ impl App {
         self.host.set_theme(theme);
     }
 
+    /// Abgleich der Chats mit ASK (E91): Orte mit Chats, laufende Aufträge, neu laden, Liste aktualisieren
+    fn wire_chat_sync(self: &Arc<Self>) {
+        let (m1, m2, m3, m4) = (self.me.clone(), self.me.clone(), self.me.clone(), self.me.clone());
+        self.chat_sync.set_hooks(crate::chatsync::Hooks {
+            scopes: Arc::new(move || {
+                let Some(_a) = m1.upgrade() else { return Vec::new() };
+                let mut out = vec![crate::chatsync::Scope { folder: Self::free_folder(), project: None }];
+                for p in settings::load()["projects"].as_array().cloned().unwrap_or_default() {
+                    let (folder, name) = (str_of(&p, "folder"), str_of(&p, "name"));
+                    if !folder.is_empty() && !paths::is_free_dir(&folder) && Path::new(&folder).exists() {
+                        out.push(crate::chatsync::Scope { project: Some(if name.is_empty() { win_basename(&folder) } else { name }), folder });
+                    }
+                }
+                out
+            }),
+            busy: Arc::new(move |folder, id| m2.upgrade().is_some_and(|a| a.all_agents().iter()
+                .any(|x| x.chat_id() == id && same_path(&x.get_folder(), folder) && (x.running() || x.undoing())))),
+            reload: Arc::new(move |folder, id| {
+                let Some(a) = m3.upgrade() else { return };
+                for x in a.all_agents() {
+                    if x.chat_id() == id && same_path(&x.get_folder(), folder) && !x.running() && !x.open(id) {
+                        x.new_chat(); // in ASK gelöscht
+                    }
+                }
+            }),
+            changed: Arc::new(move || {
+                if let Some(a) = m4.upgrade() {
+                    a.send("chat:groups-changed", Value::Null);
+                    a.push_state();
+                }
+            }),
+        });
+        spawn(self.chat_sync.clone().run());
+    }
+
     fn wire_events(self: &Arc<Self>) {
+        self.wire_chat_sync();
         let me = Arc::downgrade(self);
         self.updater.events.on("changed", move |_| {
             let Some(a) = me.upgrade() else { return };
@@ -594,6 +635,7 @@ impl App {
             let Some(a) = me.upgrade() else { return };
             match s.get("state").and_then(Value::as_str) {
                 Some("angemeldet") => {
+                    a.chat_sync.saved(); // gleich abgleichen
                     let (images, tools, me2) = (a.images.clone(), a.ask_tools.clone(), Arc::downgrade(&a));
                     spawn(async move {
                         images.discover().await;
@@ -814,6 +856,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chatMemory": truthy(&s["chatMemory"]),
             "interactiveUi": truthy(&s["interactiveUi"]),
             "askTools": self.ask_tools.enabled(),
+            "chatSync": crate::chatsync::ChatSync::enabled(),
+            "chatSyncError": self.chat_sync.last_error(),
             "askToolList": self.ask_tools.ui_list(&self.current_model(), &self.agent().ask_tool_choice()),
             "memory": self.knowledge.memory_on(),
             "thinking": self.thinking_level(),
@@ -1024,6 +1068,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         o.web = Some(self.web.clone());
         o.images = Some(self.images.clone());
         o.ask_tools = Some(self.ask_tools.clone());
+        o.on_saved = Some(Arc::new({ let cs = self.chat_sync.clone(); move || cs.saved() }));
         o.confirm = Some(self.confirm_fn());
         o.get_image_url = Some(Arc::new({ let f = f.clone(); move |att: &Value| image_url(Path::new(&f), &str_of(att, "path"), Some(&native_resize)) }));
         o.get_vision = Arc::new({ let me = me.clone(); move || me.upgrade().and_then(|a| { let m = a.current_model(); a.ask.models().into_iter().find(|x| x.id == m).and_then(|x| x.vision) }) });
@@ -2096,6 +2141,13 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "memory:set" => { settings::set(json!({ "chatMemory": truthy(&arg(a, 0)) })); self.push_state(); Value::Null }
             "ui:set" => { settings::set(json!({ "interactiveUi": truthy(&arg(a, 0)) })); self.push_state(); Value::Null }
             "asktools:set" => { settings::set(json!({ "askTools": truthy(&arg(a, 0)) })); self.push_state(); Value::Null }
+            // Chats über ASK (E91): Schalter und «jetzt abgleichen»
+            "chatsync:set" => { settings::set(json!({ "chatSync": truthy(&arg(a, 0)) })); self.chat_sync.saved(); self.push_state(); Value::Null }
+            "chatsync:now" => {
+                let r = self.chat_sync.sync_once().await;
+                self.push_state();
+                match r { Ok((geholt, hochgeladen)) => json!({ "ok": true, "geholt": geholt, "hochgeladen": hochgeladen }), Err(e) => json!({ "ok": false, "reason": e.to_string() }) }
+            }
             "asktools:refresh" => { let n = self.ask_tools.discover().await; self.push_state(); json!({ "ok": true, "anzahl": n }) }
             // Werkzeug aus ASK im aktuellen Chat an/aus (E90); null: wie die Vorgabe des Modells
             "asktools:chat" => {
@@ -2229,6 +2281,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                     json!(false)
                 } else {
                     let ok = agent.remove(&folder, &id);
+                    if ok { self.chat_sync.removed(&folder, &id); }
                     if let (Some(b), Some(rt)) = (&busy, &rt) {
                         if !Arc::ptr_eq(b, &agent) { rt.agents.lock().retain(|x| !Arc::ptr_eq(x, b)); }
                     }
@@ -2321,6 +2374,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         if let Err(err) = Agent::move_chat(from, &to, id) {
             return fail(err.to_string());
         }
+        self.chat_sync.moved(from, &to, id);
         // Verweise des Gedächtnisses («aus Chat …») zeigen auf den neuen Ort
         let _ = self.knowledge.memory.chat_moved(id, from, &to);
         // Kein Agent hält den Chat mehr am alten Ort (ein späteres Speichern legte ihn dort wieder an)

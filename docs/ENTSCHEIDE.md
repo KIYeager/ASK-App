@@ -866,3 +866,61 @@ Tests: `asktools/tests.rs` mit einem Nachbau von Open WebUI 0.13.5. Er deckt ab:
 - Älteres Format mit Quellen.
 
 Dazu kommt `agent.rs` mit NetBox und Datei in einem Auftrag sowie dem Ausschalten im Chat. Von Hand: `docs/WERKZEUGE_TEST.md`.
+
+## E91 Chats über ASK auf allen Geräten
+
+Die Chats sollen auf allen Geräten dieselben sein: am Laptop in der App, im Browser, am Handy und auf einem zweiten Laptop. Gespeichert werden sie dafür in ASK (Open WebUI), lokal bleibt eine Kopie. Entschieden hat die Person:
+- **Alle Chats**: Chats ohne Projekt kommen in ASK in die normale Chatliste, Chats eines Projekts in einen Ordner mit dem Namen des Projekts.
+- **Beide Richtungen**: Chats aus ASK erscheinen auch in der App.
+- **ASK plus lokale Kopie**: Ohne Verbindung bleiben die Chats in der App lesbar.
+
+Umgesetzt in `chatsync.rs` über die Schnittstellen der Webseite:
+- `/api/v1/chats/list` und `/api/v1/chats/folder/{id}/list` liefern die Listen, `/api/v1/chats/{id}` liest und speichert einen Chat.
+- `/api/v1/chats/new` legt einen Chat an, `/api/v1/folders/` legt Ordner an, `/api/v1/chats/{id}/folder` verschiebt.
+
+**Was in ASK steht:**
+- `history`: Eingaben und Antworten, so wie ASK sie zeigt. Die Arbeitsschritte der App stehen als zugeklappte Blöcke `<details type="tool_calls">` in der Antwort. Hinweise, Nebenfragen und Ansichten der App kommen nicht nach ASK.
+- `askDesktop`: der ganze Verlauf der App (`transcript`, Ergebnisse von Werkzeugen auf 4000 Zeichen gekürzt) und die Blöcke (Beginn im Verlauf ↔ Kennung in ASK). So bekommt ein anderer Laptop den Chat vollständig.
+- Nachrichten der App heissen `ad-<Nummer>`. Nachrichten aus dem Browser behalten ihre Kennung, auch wenn die App den Chat weiterschreibt, sonst zeigte der Browser sie doppelt.
+
+**Lokal:** Die Chat-Dateien bleiben, wie sie sind. Die Zuordnung zu ASK steht in `.ask/chats/.abgleich` und nicht in der Chat-Datei, weil die offene Arbeitsschleife diese laufend neu schreibt. Die Datei endet nicht auf `.json`, weil andere Teile alle `*.json` als Chats lesen.
+
+**Ablauf:** Der Abgleich läuft alle 60 s, 3 s nach jedem Speichern und gleich nach der Anmeldung. Ein Durchgang macht der Reihe nach:
+1. In der App gelöschte Chats in ASK löschen.
+2. Die Listen aller Orte holen.
+3. Chats holen, die in ASK neuer sind.
+4. Lokal geänderte Chats hochladen.
+
+Ein Chat, in dem gerade ein Auftrag läuft, bleibt unangetastet. Danach wird die offene Ansicht neu geladen, wenn der Chat dort offen ist.
+
+**Zusammenführen:**
+- Kam der Stand in ASK von dieser App, bleibt der eigene, ungekürzte Verlauf. Nur was im Browser dazukam, wird angehängt.
+- Kam er von einem anderen Gerät, gilt dessen Verlauf.
+- Haben zwei Geräte denselben Chat gleichzeitig geändert, bleibt der eigene Stand, und die andere Fassung kommt als eigener Chat «… (anderes Gerät)» dazu.
+- Hat der Browser einen Zweig gemacht (Eingabe neu gestellt), gilt der Zweig, den ASK anzeigt.
+
+**Löschen und Verschieben:**
+- In ASK gelöscht: Lokal löscht die App den Chat nur, wenn die Liste vollständig war und sie ihn seither nicht geändert hat.
+- Verschoben: Die Zuordnung wandert mit, und in ASK wechselt der Chat den Ordner.
+
+**Nicht übernommen:**
+- Die kurzen Chats der Werkzeuge und Bilder (Titel «ASK Desktop: …», Liste `askToolChats`).
+- Chats in Ordnern von ASK, zu denen es kein Projekt mit diesem Namen gibt.
+- Mehr als 10 Seiten der Liste (600 Chats ohne Projekt, 100 pro Projekt).
+
+**Ausschalten:** Einstellungen → Chat → «Chats in ASK speichern». Dort gibt es auch «Jetzt abgleichen» und den letzten Fehler.
+
+**Datenschutz:** Was in einem Projekt-Chat steht, also auch gelesene Dateiinhalte und Ausgaben von Befehlen, liegt danach auf dem Server von ASK. Die Anfragen an das Modell gingen schon bisher dorthin, jetzt bleibt der Verlauf gespeichert. Das steht so in der Einstellung.
+
+Tests: `chatsync/tests.rs` mit einem Nachbau des Chat-Speichers von Open WebUI 0.13.5 (Verlauf zusammenführen, Ordner, Seiten), zwei Geräten und Änderungen im Browser. Geprüft werden:
+- Verlauf hin und zurück.
+- Im Browser weitergeschrieben und verzweigt.
+- Projekt als Ordner.
+- Zweites Gerät holt alles.
+- Eigener Verlauf bleibt ungekürzt.
+- Laufender Chat bleibt unangetastet.
+- Kurze Chats der Werkzeuge werden nicht geholt.
+- Löschen auf beiden Seiten.
+- Gleichzeitig geändert.
+- Verschieben.
+- Chat aus dem Browser ohne doppelte Nachrichten.

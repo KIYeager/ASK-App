@@ -107,6 +107,11 @@ function rowsOf(state, go, onVerbose, close) {
     { pane: 'chat', title: 'Interaktive Antworten', text: 'ASK darf Antworten mit Diagrammen, Quiz, Rechnern, Auswahlknöpfen und kleinen Programmen ohne Internet zeigen. Aus: nur Text.',
       keywords: 'intelligent ui interaktiv diagramm quiz rechner widget bausteine html',
       control: <Toggle id="pref-interactive" label="Interaktive Antworten" checked={!!state.interactiveUi} onChange={(v) => api().setInteractiveUi(v)} /> },
+    { pane: 'chat', title: 'Chats in ASK speichern',
+      text: `Deine Chats liegen auch in ASK, damit du sie im Browser, am Handy und auf anderen Laptops weiterführen kannst. Chats eines Projekts kommen dort in einen Ordner mit dem Namen des Projekts; die Dateien des Projekts bleiben auf dem Laptop, aber was ASK daraus gelesen hat, steht im Chat.${state.chatSyncError ? ` Letzter Abgleich ging nicht: ${state.chatSyncError}` : ''}`,
+      keywords: 'sync abgleich synchronisieren handy browser geräte open webui verlauf',
+      control: <span className="row-ctrl"><Toggle id="pref-chatsync" label="Chats in ASK speichern" checked={state.chatSync !== false} onChange={(v) => api().setChatSync(v)} />
+        <button type="button" className="btn small" onClick={() => api().syncChatsNow()}>Jetzt abgleichen</button></span> },
     { pane: 'chat', title: 'Werkzeuge aus ASK',
       text: (state.askToolList || []).length
         ? `Dieselben Werkzeuge wie auf der Webseite von ASK: ${state.askToolList.map((t) => t.name).join(', ')}. Sie laufen auf dem Server von ASK und sehen keine Dateien des Projekts. Die Vorgaben des Modells sind von selbst an; weitere schaltest du im Eingabefeld unter «Werkzeuge» pro Chat ein.`
