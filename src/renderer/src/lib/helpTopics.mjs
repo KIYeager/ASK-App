@@ -39,7 +39,7 @@ export const HELP_TOPICS = [
         a: 'Unter deiner Eingabe zeigt ASK jeden Arbeitsschritt. Ein Klick auf einen Schritt zeigt Befehl, Ausgabe oder Änderung. Die Gedanken des Modells stehen als Zeile «Gedanken»; solange es denkt, laufen sie live mit. Ctrl+O zeigt alle Details.',
         keys: 'arbeitsschritte details' },
       { q: 'Was macht der Orchestrator in ASK Code?',
-        a: 'In ASK Code verteilt ASK die Arbeit an Subagents mit Rollen: Worker (setzt um), Explorer (erkundet), Security (sucht Sicherheitslücken), Reviewer (prüft den Code), Tester (schreibt Tests) und Doku. Security und Reviewer prüfen die Arbeit eines Workers und sprechen sich direkt mit ihm ab: Befunde gehen als Korrektur an den Worker, danach prüfen sie nochmals (höchstens zwei Runden). Im Reiter «Agents» siehst du das als Workflow mit dem Orchestrator, den Bahnen pro Worker und dem Verlauf. Wie oft ASK aufteilt: Einstellungen → Modelle → Aufteilen in ASK Code.' },
+        a: 'In ASK Code verteilt ASK die Arbeit an Subagents mit Rollen: Worker (setzt um), Explorer (erkundet), Security (sucht Sicherheitslücken), Reviewer (prüft den Code), Tester (schreibt Tests) und Doku. Security und Reviewer prüfen die Arbeit eines Workers und sprechen sich direkt mit ihm ab: Befunde gehen als Korrektur an den Worker, danach prüfen sie nochmals (höchstens zwei Runden). Im Reiter «Agents» siehst du das als Workflow mit dem Orchestrator, den Bahnen pro Worker und dem Verlauf. Bricht ein Agent ab, startet ASK selbst einen zweiten Versuch, und die Prüfer geben Fehler und rote Tests an den Worker zurück, statt aufzuhören. Wie oft ASK aufteilt: Einstellungen → Modelle → Aufteilen in ASK Code.' },
       { q: 'Was sind Subagents und der Reiter «Agents»?',
         a: 'Bei grossen Aufträgen gibt ASK Teile an Subagents ab, die gleichzeitig arbeiten (höchstens drei) und einen Bericht zurückgeben. Wer umsetzt, ändert nur die Dateien, die ihm zugeteilt sind; Rückgängig setzt trotzdem den ganzen Auftrag zurück. Passt ein Teil nicht, gibt ASK ihn zur Korrektur zurück («Korrektur 1» auf der Karte). Rechts öffnet sich dann der Reiter «Agents»: oben die Aufgaben mit dem zuständigen Agenten und die Phase, darunter pro Subagent eine Karte mit Status und aktuellem Schritt. Ein Klick auf eine Karte zeigt alle Schritte. Wie viele gleichzeitig arbeiten: Einstellungen → Modelle → Subagents gleichzeitig.',
         open: 'settings:modelle', keys: 'subagent agents hilfsagent teilaufgabe parallel aufteilen' },
@@ -108,6 +108,8 @@ export const HELP_TOPICS = [
   {
     id: 'chats', title: 'Chats, Projekte und Tabs', icon: 'chat',
     items: [
+      { q: 'Welche Knöpfe hat ASK Code?',
+        a: 'Im Reiter «Änderungen»: «Änderungen prüfen» (ein unabhängiger Prüfer schaut sich alles an) und «Commit …» (ASK schreibt die Nachricht und lädt hoch, du bestätigst). Im Reiter «Terminal»: «Behebe das» bei einem fehlgeschlagenen Befehl und «Hooks einrichten» (oder /hooks), damit ASK passende Lint- und Testbefehle für das Projekt vorschlägt.' },
       { q: 'Was sind Hooks in ASK Code?',
         a: 'Befehle, die ASK in Code-Sitzungen selbst ausführt, festgelegt in .ask/hooks.json des Projekts: «vor» einem Schritt (z. B. Lint vor dem Schreiben), «nach» einem Schritt (z. B. Formatieren der geänderten Datei) und am «ende» eines Auftrags (z. B. npm test). Eine neue oder geänderte Datei gilt erst, wenn du sie bestätigst. Die Befehle haben dieselben Rückfragen wie andere Befehle.' },
       { q: 'Was ist ASK Code?',

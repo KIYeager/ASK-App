@@ -13,7 +13,7 @@ import { useSkillCommands } from './components/Knowledge.jsx';
 import { Turn } from './components/Chat.jsx';
 import Guard from './components/Crash.jsx';
 import { QuickSwitcher } from './components/Extras.jsx';
-import { agentsOf, applyEvent, buildTurns, changesOf, commandsOf, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
+import { HOOKS_PROMPT, agentsOf, applyEvent, buildTurns, changesOf, commandsOf, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
 import { emitMod, fillTemplate, loadMods, modCommandFor, modsChanged, setModHost, takeDialogAfterReload, useMods } from './lib/mods.js';
@@ -737,7 +737,9 @@ export default function App() {
   ].filter((c) => !free || !PROJECT_COMMANDS.has(c.cmd));
   // ASK Code (E102): Lernmodus, Abgabe-Check und Quellen gibt es nur im normalen ASK
   const CODE_HIDDEN = new Set(['/lernen', '/abgabe', '/quellen']);
-  const shownCommands = codeView ? commands.filter((c) => !CODE_HIDDEN.has(c.cmd)) : commands;
+  // Nur in ASK Code (E106): Hooks einrichten lassen
+  const CODE_ONLY = free ? [] : [{ cmd: '/hooks', text: 'Hooks einrichten: ASK schlägt .ask/hooks.json vor (Lint, Formatieren, Tests)', run: () => composer.current?.setText(HOOKS_PROMPT) }];
+  const shownCommands = codeView ? [...commands.filter((c) => !CODE_HIDDEN.has(c.cmd)), ...CODE_ONLY] : commands;
 
   // Was Mods von der Oberfläche benutzen dürfen (immer die aktuelle Fassung)
   setModHost({
@@ -1126,7 +1128,9 @@ export default function App() {
             running={running} dialogOpen={!!dialogName} onGithub={() => setDialog({ name: 'github' })} modPanels={modState.panels}
             docs={{ path: docPath, setPath: setDocPath, live: docLive,
               onAsk: (t) => { if (runningRef.current || acts.current.blocker) composer.current?.setText(t); else acts.current.send(t, []); },
-              onCompose: (t) => composer.current?.setText(t) }} /></Guard>
+              onCompose: (t) => composer.current?.setText(t) }}
+            code={{ onAsk: (t) => { if (runningRef.current || acts.current.blocker) composer.current?.setText(t); else acts.current.send(t, []); },
+              onCompose: (t) => composer.current?.setText(t), onReview: () => argCommand('review', '') }} /></Guard>
         ) : <span />}
       </main>
 

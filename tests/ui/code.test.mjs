@@ -98,3 +98,31 @@ test('Orchestrator in ASK Code: Workflow mit Rollen, Absprache Security ↔ Work
   assert.match(await page.locator('.agent-card[data-id="sb3"]').innerText(), /prüft «Login» · Befunde/);
   assert.deepEqual(page.errors, []);
 });
+
+test('Knöpfe in ASK Code: Änderungen prüfen, Commit, Behebe das, Hooks einrichten, /hooks (E106)', async () => {
+  const page = await h.page('ansicht=code');
+  await page.click('text=Login-Seite mit Validierung');
+  await page.waitForSelector('.msg.tool');
+  await page.click('#tab-changes');
+  await page.click('#changes-review');
+  assert.equal((await page.calls('chatReview')).length, 1, '«Änderungen prüfen» startet /review');
+  await page.click('#changes-commit');
+  const sent = await page.calls('chatSend');
+  assert.match(sent.at(-1)[0], /Commit-Nachricht .* github_push/);
+  await page.waitForSelector('#changes-review:not([disabled])', { timeout: 15000 });
+  // Terminal: fehlgeschlagener Befehl mit «Behebe das»
+  await page.click('#tab-terminal');
+  assert.equal(await page.locator('.cmd.bad .cmd-fix').count(), 1, 'nur beim fehlgeschlagenen Befehl');
+  await page.click('.cmd.bad .cmd-fix');
+  await page.waitForTimeout(300); // während ASK arbeitet, landet der Auftrag im Eingabefeld, sonst geht er direkt los
+  const fix = (await page.calls('chatSend')).at(-1)[0];
+  const typed = await page.locator('#input').inputValue();
+  assert.match(fix.includes('npm run lint') ? fix : typed, /Der Befehl `npm run lint` ist fehlgeschlagen \(Exitcode 1[^)]*\)\. Finde die Ursache[\s\S]*no-unused-vars/);
+  // Hooks einrichten schreibt den Auftrag ins Eingabefeld, ebenso /hooks
+  await page.fill('#input', '');
+  await page.click('#hooks-setup');
+  assert.match(await page.locator('#input').inputValue(), /^Richte Hooks für dieses Projekt ein/);
+  await page.fill('#input', '/hoo');
+  assert.match((await page.locator('#slash [role="option"]').allInnerTexts()).join('\n'), /\/hooks/);
+  assert.deepEqual(page.errors, []);
+});

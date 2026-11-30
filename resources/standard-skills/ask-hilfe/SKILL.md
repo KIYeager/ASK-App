@@ -211,6 +211,9 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - ASK liest in Code-Sitzungen zusätzlich CLAUDE.md und AGENTS.md des Projekts.
 - Bei einem mit GitHub verbundenen Projekt fragt ASK zu Beginn, ob es einen eigenen Branch anlegen soll. Ein Projekt aus einem GitHub-Repository: Projekt anlegen, dann rechts «GitHub» → «Repository verbinden» und «Holen».
 - Docs, Bilder, Lernmodus (/lernen), Abgabe-Check (/abgabe) und Quellen gibt es nur im normalen ASK.
+- Knöpfe:
+  - Reiter «Änderungen»: «Änderungen prüfen» (wie /review) und «Commit …» (ASK schreibt die Nachricht, lädt mit github_push hoch, Dialog zum Bestätigen)
+  - Reiter «Terminal»: «Behebe das» bei fehlgeschlagenen Befehlen und «Hooks einrichten» (auch /hooks: ASK schlägt .ask/hooks.json mit den Befehlen des Projekts vor)
 - Hooks: `.ask/hooks.json` im Projekt, z. B. `{ "vor": [{ "werkzeug": "write_file|edit_file", "befehl": "npm run lint" }], "nach": [{ "werkzeug": "edit_file", "befehl": "npx prettier --write {pfad}" }], "ende": ["npm test"] }`. «vor»: schlägt fehl → Schritt läuft nicht. «nach»: Ausgabe geht an ASK. «ende»: nach einem Auftrag mit Änderungen; schlägt fehl → ASK bekommt einen Versuch, es zu beheben. Ein Eintrag als Text gilt für write_file und edit_file; `*` für jedes Werkzeug; `{pfad}` = Pfad des Schritts. Gilt erst nach Bestätigung durch die Person (neu bei jeder Änderung der Datei), mit denselben Rückfragen wie andere Befehle; nur in ASK Code, nicht im Planmodus.
 
 ## 9. Dateien, Vorschau, Browser, Server, GitHub
@@ -272,6 +275,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
   - Security und Reviewer mit `prueft` = Titel eines Workers sprechen sich direkt mit ihm ab: Befunde → Korrektur → nochmals prüfen, höchstens 2 Runden.
   - Reiter «Agents» zeigt das als Workflow: Orchestrator, Bahn pro Worker mit Prüfern und Stand der Absprache, Verlauf «wer → wem: was». Klick auf einen Knoten öffnet die Karte.
   - Wie oft ASK aufteilt: Einstellungen → Modelle → «Aufteilen in ASK Code».
+  - Robust: Bricht ein Agent ab, startet ASK selbst einen «2. Versuch». Tester mit `prueft` geben rote Tests als Befunde an den Worker zurück. Auch abgebrochene Arbeit wird geprüft. Pro Teilaufgabe gehen 4 Korrekturen.
 - **Vorlagen der TF Bern**: Gibt es `C:\Vorlagen` (Schullaptops), kennt ASK die Vorlagen darin und arbeitet in einer Kopie im Projekt; in `C:\Vorlagen` schreibt es nie.
 - **Sicherheit im Alltag**: ASK ändert und löscht Dateien im Projektordner direkt. Darum mit Kopien arbeiten und «Rückgängig» kennen. Windows verhindert Schreiben und Löschen ausserhalb des Projektordners. Inhalte gehen an den ASK-Server der Schule.
 

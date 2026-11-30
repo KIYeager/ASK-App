@@ -254,6 +254,14 @@ Anmelden macht die Person selbst im Browser-Bereich; das Modell gibt keine Passw
 
 **ASK Code** ist für Programmier-Projekte da: ASK liest den Code, ändert ihn gezielt, führt Befehle und Tests im Terminal aus und zeigt jede Änderung zum Vergleichen und Zurücksetzen. So steht es auch auf der Startseite einer neuen Code-Sitzung, mit den Vorschlägen «Projekt erklären», «Fehler finden», «Tests schreiben» und «Funktion bauen» (E104). Code-Sitzungen tragen in den Tabs oben das Zeichen «>_». Die Gedanken des Modells stehen in ASK und ASK Code als Zeile «Gedanken»; solange das Modell denkt, laufen sie live mit («Denkt nach …»). Oben in der Kopfzeile schaltet «ASK | ASK Code» zwischen dem normalen ASK und einem Modus fürs Programmieren um, wie Claude Code in der Claude-App (ENTSCHEIDE E102). Die Wahl gilt für das Fenster und bleibt gespeichert. Beide Modi nutzen dieselbe Anmeldung, dasselbe Terminal und dieselben Werkzeuge. Ein Chat gehört zu dem Modus, in dem er begonnen wurde: Links stehen in ASK Code nur die Code-Sitzungen der Projekte (ohne Projekt gibt es dort nichts), in ASK die übrigen Chats. Im Chat steht jeder Schritt als eigene Zeile wie «● Befehl(npm test)» oder «● Bearbeiten(src/app.js)», ein Klick zeigt Ausgabe oder Diff. Rechts gibt es «Dateien», «Änderungen» (alle Dateien, die sich in der Sitzung geändert haben, mit Vergleich und «Zurücksetzen» pro Datei), «Terminal» (Befehle von ASK mit Ausgabe und die Server; eine eigene Eingabe gibt es nicht), «GitHub» und «Agents». Unten wählt man den Modus: «Nachfragen», «Änderungen erlauben» (Dateien im Projekt ohne Rückfrage, Befehle nach den festen Regeln), «Planmodus», «Auto (ASK prüft)» und «Alles erlauben» (keine Rückfragen; die Ordnersperre und der Schutz des Terminals gelten weiter; gilt nur bis zum Neustart der App). ASK bekommt einen eigenen Teil im Systemprompt fürs Programmieren (zuerst lesen, klein mit `edit_file` ändern, danach testen, Git sauber) und liest zusätzlich `CLAUDE.md` und `AGENTS.md` des Projekts (je höchstens 8000 Zeichen, zusammen 12000). Bei einem mit GitHub verbundenen Projekt fragt ASK zu Beginn einer Sitzung, ob es einen eigenen Branch anlegen soll; Hochladen und Pull Request macht es nur auf Wunsch. Docs, Bilder, Lernmodus, Abgabe-Check und Quellen gibt es nur im normalen ASK.
 
+**Knöpfe in ASK Code** (E106):
+- Im Reiter «Änderungen»:
+  - «Änderungen prüfen»: ein Prüfer ohne den Verlauf, wie `/review`
+  - «Commit …»: ASK schreibt die Commit-Nachricht und lädt mit `github_push` hoch, mit dem üblichen Dialog
+- Im Reiter «Terminal»:
+  - «Behebe das» bei jedem fehlgeschlagenen Befehl: ASK bekommt Befehl, Exitcode und Ende der Ausgabe, sucht die Ursache, behebt sie und führt den Befehl nochmals aus
+  - «Hooks einrichten» (auch `/hooks`): ASK schlägt eine `.ask/hooks.json` mit den Lint-, Format- und Testbefehlen vor, die es im Projekt wirklich gibt
+
 **Hooks in ASK Code.** Ein Projekt kann in `.ask/hooks.json` Befehle festlegen, die ASK in Code-Sitzungen selbst ausführt (ENTSCHEIDE E103): `vor` einem Werkzeug (z. B. Lint vor `write_file`; schlägt der Befehl fehl, läuft das Werkzeug nicht), `nach` einem Werkzeug (z. B. `npx prettier --write {pfad}`; die Ausgabe sieht das Modell) und am `ende` eines Auftrags, in dem etwas geändert wurde (z. B. `npm test`; schlägt er fehl, bekommt das Modell einen Versuch, es zu beheben).
 
 ```json
@@ -277,6 +285,12 @@ Die Befehle laufen wie `run_command` im Terminal, mit denselben Rückfragen («H
   - darunter pro Worker eine Bahn mit seinen Prüfern und der Absprache dazwischen, etwa «Security prüft «Login»», ««Login» bessert nach: Befunde von Security» oder «abgesprochen nach 2 Runden»
   - unten der Verlauf, wer wem was gegeben hat
   Ein Klick auf einen Knoten öffnet die Karte des Agents.
+- **Robust** (E107):
+  - Bricht ein Subagent ab (Fehler bei ASK, leere Antwort, kein Bericht), startet die App selbst einen zweiten Versuch, der dort weitermacht («2. Versuch»).
+  - Andere Fehler von ASK als Überlast versucht ein Subagent bis zu zweimal nochmals. Eine leere Antwort fragt er einmal nach; bleibt sie leer, gelten die Gedanken als Ergebnis.
+  - Jede Rolle kann mit `prueft` prüfen, auch `tester` (rote Tests sind Befunde) und `umsetzen` (heisst dann «Prüfer»).
+  - Auch eine abgebrochene Arbeit wird geprüft und geht als Korrektur zurück.
+  - Pro Teilaufgabe gehen vier Korrekturen; Worker, die Dateien ändern, haben 32 statt 20 Schritte.
 
 **Bilder erstellen.** Bietet ASK dem Konto das Werkzeug «Flux Bild» an, erstellt und bearbeitet das Modell Bilder mit `bild_erstellen` (ENTSCHEIDE E31): «mach ein Bild von …» oder ein Bild anhängen und sagen, was sich ändern soll. Flux läuft auf dem ASK-Server; die App schickt dafür eine eigene Anfrage an ASK, wie die Webseite, und speichert das Ergebnis im Arbeitsordner, neue Bilder unter `bilder/`, ein bearbeitetes Bild ersetzt seine Vorlage (Rückgängig wie bei anderen Dateien). Das Bild steht gross im Chat, Klick öffnet die Vorschau. Format, Qualität, Stil, Anzahl (bis 4), Referenzfotos aus Wikipedia und das TF-Bern-Logo gibt das Modell an Flux weiter. Ohne Flux in ASK gibt es das Werkzeug nicht.
 

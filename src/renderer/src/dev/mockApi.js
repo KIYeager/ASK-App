@@ -284,10 +284,11 @@ async function demoRun(c, text) {
 const savedCode = [
   { role: 'user', content: 'Bau eine Login-Seite mit Prüfung der E-Mail-Adresse', time: Date.now() - 20 * 60000, snapshot: 'k0',
     changes: { added: ['login.html'], changed: ['src/app.js'], removed: [], counts: [1, 1, 0] } },
-  { role: 'assistant', content: '', reasoning: 'Zuerst suche ich, wo der Login vorbereitet ist. Dann eine Funktion checkEmail in src/app.js, eine eigene Seite login.html, und am Schluss npm test.', stats: stats(80), calls: [{ id: 'k1a', name: 'search_text', label: 'Suchen', detail: 'login' }, { id: 'k1b', name: 'read_file', label: 'Lesen', detail: 'src/app.js' }, { id: 'k1c', name: 'edit_file', label: 'Bearbeiten', detail: 'src/app.js' }, { id: 'k1d', name: 'run_command', label: 'Befehl', detail: 'npm test' }] },
+  { role: 'assistant', content: '', reasoning: 'Zuerst suche ich, wo der Login vorbereitet ist. Dann eine Funktion checkEmail in src/app.js, eine eigene Seite login.html, und am Schluss npm test.', stats: stats(80), calls: [{ id: 'k1a', name: 'search_text', label: 'Suchen', detail: 'login' }, { id: 'k1b', name: 'read_file', label: 'Lesen', detail: 'src/app.js' }, { id: 'k1c', name: 'edit_file', label: 'Bearbeiten', detail: 'src/app.js' }, { id: 'k1e', name: 'run_command', label: 'Befehl', detail: 'npm run lint' }, { id: 'k1d', name: 'run_command', label: 'Befehl', detail: 'npm test' }] },
   { role: 'tool', id: 'k1a', ok: true, summary: '3 Treffer', output: 'src/app.js:12 // TODO login' },
   { role: 'tool', id: 'k1b', ok: true, summary: '84 Zeilen', output: '' },
   { role: 'tool', id: 'k1c', ok: true, summary: '', output: '- // TODO login\n+ export function checkEmail(s) {\n+   return /^[^@\\s]+@[^@\\s]+$/.test(s);\n+ }' },
+  { role: 'tool', id: 'k1e', ok: false, summary: 'Exitcode 1', output: "src/app.js\n  3:7  error  'alt' is assigned a value but never used  no-unused-vars\n\n✖ 1 problem (1 error, 0 warnings)" },
   { role: 'tool', id: 'k1d', ok: true, summary: 'Exitcode 0', output: '3 Tests bestanden' },
   { role: 'assistant', content: 'Login-Seite steht: `checkEmail` in `src/app.js` prüft die Adresse, `login.html` zeigt Fehler direkt am Feld. `npm test` läuft durch (3 Tests).', stats: stats(60), calls: [] },
 ];

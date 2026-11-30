@@ -30,7 +30,7 @@ use crate::approvals::{assess_risk, Risk, RiskCtx};
 use crate::askapi::{is_abort, is_auth, parse_text_tool_calls, partial_of, status_of, AskError, ChatApi, ChatRequest, Completion, DeltaFn, Signal, Source};
 use crate::cleanup::WORK_DIRS;
 use crate::github::GitHub;
-use crate::helpers::{all_types, check_task, has_findings, implement_prompt, is_checker, CHECK_ROUNDS, is_sub, norm_path, path_matches, patterns_overlap, pool, run_helper, subtask_tool, valid_pattern, ApiMessagesFn, ExecFn, HelperDeps, TextModePromptFn, BUSY_WAITS, EXPLORE, HELPER, IMPLEMENT, PARALLEL, SUBTASK, WRITE_TOOLS};
+use crate::helpers::{all_types, check_task, has_findings, implement_prompt, CHECK_ROUNDS, MAX_CORRECTIONS, WRITER_STEPS, is_sub, norm_path, path_matches, patterns_overlap, pool, run_helper, subtask_tool, valid_pattern, ApiMessagesFn, ExecFn, HelperDeps, TextModePromptFn, BUSY_WAITS, EXPLORE, HELPER, IMPLEMENT, PARALLEL, SUBTASK, WRITE_TOOLS};
 use crate::host::{fixed_confirm, ConfirmFn, ConfirmOptions, Confirmed};
 use crate::memorytools::{KnowledgeCtx, MEMORY_TOOLS};
 use crate::review::{ReviewFn, ReviewRequest};
@@ -3397,6 +3397,7 @@ impl Agent {
             report: false,
             busy_waits: BUSY_WAITS.to_vec(),
             exec: None,
+            max_steps: 0,
         }
     }
 
@@ -3404,14 +3405,13 @@ impl Agent {
     /// Teilaufgaben eines Schritts in Gruppen (E105): jeder Worker mit den Prüfern, die ihn mit «prueft» nennen. Ein Prüfer,
     /// dessen Worker nicht in diesem Schritt ist, bildet eine eigene Gruppe (er prüft eine frühere Arbeit des Auftrags).
     fn sub_groups(&self, approved: &[&Value]) -> Vec<SubGroup> {
-        let folder = (self.o.get_folder)();
-        let types = all_types(&folder);
+        // Jede Rolle kann prüfen (E107): lesende melden Befunde, ein Tester oder Worker mit «prueft» testet bzw. prüft
+        // in seinen eigenen Dateien. Nur ein Prüfer seiner selbst gilt nicht.
         let checks = |b: &Value| -> Option<String> {
             let a = call_args(b);
             let of = js_string(&a["prueft"]).trim().to_lowercase();
-            let typ = js_string(&a["typ"]).trim().to_lowercase();
-            let reads = typ.is_empty() || typ == EXPLORE || types.iter().any(|t| t.name == typ && is_checker(t));
-            (b["function"]["name"] == SUBTASK && !of.is_empty() && reads).then_some(of)
+            let own = js_string(&a["titel"]).trim().to_lowercase();
+            (b["function"]["name"] == SUBTASK && !of.is_empty() && of != own).then_some(of)
         };
         let title = |b: &Value| js_string(&call_args(b)["titel"]).trim().to_lowercase();
         let in_batch = |of: &str| approved.iter().any(|w| checks(w).is_none() && title(w) == of);
@@ -3470,10 +3470,11 @@ impl Agent {
         let mut round = 1usize;
         loop {
             let rid = if round == 1 { cid.clone() } else { format!("{cid}~r{round}") };
-            if !worker.ok {
+            // Auch eine abgebrochene Arbeit wird geprüft (E107): Der Prüfer sieht, was schon da ist, und seine Befunde gehen
+            // als Korrektur zurück, statt dass alles nach einem Fehler stehen bleibt. Nur bei «Stopp» nicht.
+            if signal.is_cancelled() {
                 self.sub_finish(&rid, false, 0);
-                let r = ToolResult::new(false, format!("Nicht geprüft: «{wtitle}» ist fehlgeschlagen."), "nicht geprüft");
-                return (worker, r);
+                return (worker, ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen"));
             }
             let mut a = cargs.clone();
             a["auftrag"] = json!(check_task(&js_string(&cargs["auftrag"]), &wtitle, &worker.output, &folder));
@@ -3486,7 +3487,8 @@ impl Agent {
                 self.sub_start(&call);
             }
             let check = self.run_helper_call(&call, signal).await;
-            let findings = check.ok && has_findings(&check.output);
+            // Ist der Worker gescheitert, gilt das als Befund, auch wenn der Prüfer nichts meldet
+            let findings = check.ok && (has_findings(&check.output) || !worker.ok);
             let mut mark = json!({ "ergebnis": if !check.ok { "fehler" } else if findings { "befunde" } else { "ok" } });
             if round > 1 {
                 mark["bericht"] = json!(clip(&check.output, 4000)); // eigene Karte ohne eigenen Werkzeugeintrag
@@ -3539,7 +3541,28 @@ impl Agent {
     }
 
     async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
-        let result = self.run_helper_call_inner(call, signal).await;
+        let mut result = self.run_helper_call_inner(call, signal).await;
+        // Abgebrochen (Fehler bei ASK, ohne Ergebnis): automatisch ein zweiter Versuch, der dort weitermacht (E107).
+        // Nicht bei «Stopp», bei Fehlern im Aufruf selbst (Typ, Dateien, Korrekturen) und nicht beim zweiten Versuch.
+        const FIXED: [&str; 9] = ["abgebrochen", "unbekannter Typ", "ohne Dateien", "Korrektur nicht möglich", "nur erkunden", "Worker fehlt", "ohne Auftrag", "kein Modell", "nicht erlaubt"];
+        let id = js_string(&call["id"]);
+        if !result.ok && !signal.is_cancelled() && call["function"]["name"] == SUBTASK && !id.contains("~w") && !FIXED.contains(&result.summary.as_str()) {
+            let mut a = call_args(call);
+            let titel = js_string(&a["titel"]);
+            a["auftrag"] = json!(format!("{}\n\n# Zweiter Versuch\nDein erster Versuch ist abgebrochen: {}\nPrüf zuerst, was in deinen Dateien schon steht, und mach dort weiter. Schliesse auf jeden Fall mit dem Bericht.",
+                js_string(&a["auftrag"]), crate::util::take_chars(result.output.trim(), 600)));
+            a["titel"] = json!(format!("{titel} (2. Versuch)"));
+            if let Some(o) = a.as_object_mut() {
+                o.remove("korrektur_von"); // zählt nicht als weitere Korrektur
+            }
+            let rid = format!("{id}~w1");
+            let retry = json!({ "id": rid, "type": "function", "function": { "name": SUBTASK, "arguments": a.to_string() } });
+            self.sub_start(&retry);
+            let second = self.run_helper_call_inner(&retry, signal).await;
+            self.sub_mark(&rid, json!({ "bericht": clip(&second.output, 4000) }));
+            let head = if second.ok { "[Im 2. Versuch fertig]" } else { "[Auch der 2. Versuch ist abgebrochen]" };
+            result = ToolResult { output: format!("{head}\n{}", second.output), display: Some(format!("{head}\n{}", second.display.as_deref().unwrap_or(&second.output))), ..second };
+        }
         // Für Prüfer, die diese Arbeit später im Auftrag prüfen (E105)
         if call["function"]["name"] == SUBTASK && result.ok {
             let key = js_string(&call_args(call)["titel"]).trim().to_lowercase();
@@ -3605,6 +3628,7 @@ impl Agent {
                     Box::pin(async move { me.sub_exec(&sid, &who, &pats, &name, &arguments, &sig).await })
                 });
                 deps.exec = Some(exec);
+                deps.max_steps = WRITER_STEPS;
                 let started = now_ms();
                 let me = self.clone();
                 let sid = id.clone();
@@ -3687,8 +3711,8 @@ impl Agent {
             let mut g = self.inner.lock();
             let earlier = g.subs.iter().filter(|(k, r)| k.as_str() != id && js_string(&r["titel"]).to_lowercase() == key).map(|(k, _)| k.clone()).collect::<Vec<_>>();
             let n = g.corrections.get(&key).copied().unwrap_or(0);
-            if n >= 2 {
-                return Some(format!("«{of}» wurde schon zweimal korrigiert. Korrigiere es selbst oder nenne in der Schlussantwort, was offen bleibt."));
+            if n >= MAX_CORRECTIONS {
+                return Some(format!("«{of}» wurde schon {MAX_CORRECTIONS}-mal korrigiert. Korrigiere es selbst oder nenne in der Schlussantwort, was offen bleibt."));
             }
             g.corrections.insert(key, n + 1);
             if let Some(r) = g.subs.get_mut(id) {
@@ -5392,9 +5416,18 @@ mod tests {
             let plan: Vec<ToolCall> = match task.as_str() {
                 "start" => vec![call("w1", "write_file", json!({ "path": "start.html", "content": "<h1>Start</h1>" })), call("w2", "write_file", json!({ "path": "index.html", "content": "fremd" })), call("c1", "run_command", json!({ "command": "npm test" }))],
                 "galerie" => vec![call("g1", "write_file", json!({ "path": "galerie/a.html", "content": "<img>" })), call("c2", "run_command", json!({ "command": "npm test" }))],
-                "galerie2" => vec![call("g2", "write_file", json!({ "path": "galerie/b.html", "content": "<img>" }))],
+                t if t.starts_with("galerie2") => vec![call("g2", "write_file", json!({ "path": "galerie/b.html", "content": "<img>" }))],
                 // Absprache (E105): der Worker schreibt erst unsicher, nach den Befunden sicher
                 t if t.starts_with("login") => vec![call("l1", "write_file", json!({ "path": "login.js", "content": if t.contains("# Befunde von") { "sicher" } else { "unsicher" } }))],
+                // Bricht beim ersten Mal ohne Ergebnis ab (leer, auch nach dem Nachfragen), der zweite Versuch klappt (E107)
+                t if t.starts_with("wackel") && !t.contains("# Zweiter Versuch") => return Ok(completion("", vec![])),
+                // Tester an einen Worker gekoppelt: schreibt seinen Test, rot solange login.js unsicher ist
+                t if t.starts_with("testen") => {
+                    if done == 0 { vec![call("t1", "write_file", json!({ "path": "tests/login.test.js", "content": "test()" }))] } else {
+                        let verdict = if t.contains("unsicher") { "## Probleme\n- tests/login.test.js: 1 Test rot\nErgebnis: Befunde" } else { "## Gemacht\nTests grün\nErgebnis: ok" };
+                        return Ok(completion(verdict, vec![]));
+                    }
+                }
                 // Der Prüfer sieht den Inhalt im Auftrag
                 t if t.starts_with("sicherheit") => {
                     let verdict = if t.contains("unsicher") { "## Probleme\n- login.js:1 Passwort im Klartext\nErgebnis: Befunde" } else { "## Gemacht\ngeprüft\n## Probleme\n–\nErgebnis: ok" };
@@ -5467,6 +5500,29 @@ mod tests {
         let ids: Vec<String> = saved["weitere"].as_array().unwrap().iter().map(|x| js_string(&x["id"])).collect();
         assert_eq!(ids, vec!["s~k1", "s~r2"]);
         assert!(js_string(&saved["weitere"][0]["bericht"]).contains("login.js"));
+    }
+
+    #[tokio::test]
+    async fn abgebrochener_subagent_bekommt_einen_zweiten_versuch_und_tester_gibt_zurueck() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_srv, term) = writing_terminal(dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let main = vec![completion("", vec![
+            call("x", "teilaufgabe", json!({ "titel": "Wackel", "auftrag": "wackel", "typ": "erkunden" })),
+            sub_call("w", "Login", "login", &["login.js"]),
+            call("t", "teilaufgabe", json!({ "titel": "Login testen", "auftrag": "testen", "typ": "tester", "prueft": "Login", "dateien": ["tests/*"] })),
+        ]), completion("Fertig.", vec![])];
+        let (agent, crew, events) = crew_agent(main, &dir, term, |_| {});
+        agent.run_turn("Bau und teste", vec![], json!({})).await;
+        let last = crew.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        let content = |id: &str| js_string(&last.messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]);
+        assert!(content("x").starts_with("[Im 2. Versuch fertig]"), "{}", content("x"));
+        let ev = events.lock().clone();
+        assert!(ev.iter().any(|e| e["type"] == "sub-start" && e["id"] == "x~w1" && e["titel"] == "Wackel (2. Versuch)"), "{ev:?}");
+        // Tester (schreibt eigene Dateien) ist gekoppelt: roter Test → Korrektur → grün
+        assert_eq!(std::fs::read_to_string(dir.path().join("login.js")).unwrap(), "sicher");
+        assert!(dir.path().join("tests/login.test.js").exists());
+        assert!(content("t").starts_with("[Absprache mit «Login»: ok nach 1 Korrektur]"), "{}", content("t"));
+        assert!(ev.iter().any(|e| e["type"] == "sub-start" && e["id"] == "t~k1" && e["von"] == "Login testen"));
     }
 
     #[tokio::test]
@@ -5543,13 +5599,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn korrektur_hoechstens_zweimal_planmodus_und_ohne_dateien() {
+    async fn korrektur_hoechstens_viermal_planmodus_und_ohne_dateien() {
         let dir = tempfile::tempdir().unwrap();
         let (_srv, term) = writing_terminal(dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
-        let again = |id: &str| call(id, "teilaufgabe", json!({ "titel": "Galerie", "auftrag": "galerie2", "typ": "umsetzen", "dateien": ["galerie/*"], "korrektur_von": "Galerie" }));
+        // Jede Korrektur mit eigener Begründung, sonst hält die Schleifenerkennung an
+        let again = |id: &str| call(id, "teilaufgabe", json!({ "titel": "Galerie", "auftrag": format!("galerie2 {id}"), "typ": "umsetzen", "dateien": ["galerie/*"], "korrektur_von": "Galerie" }));
         let main = vec![
             completion("", vec![sub_call("g", "Galerie", "galerie", &["galerie/*"]), call("x", "teilaufgabe", json!({ "titel": "Ohne", "auftrag": "a", "typ": "umsetzen" }))]),
-            completion("", vec![again("k1")]), completion("", vec![again("k2")]), completion("", vec![again("k3")]), completion("Fertig.", vec![]),
+            completion("", vec![again("k1")]), completion("", vec![again("k2")]), completion("", vec![again("k3")]), completion("", vec![again("k4")]), completion("", vec![again("k5")]), completion("Fertig.", vec![]),
         ];
         let (agent, crew, events) = crew_agent(main, &dir, term, |_| {});
         agent.run_turn("Bau die Galerie", vec![], json!({})).await;
@@ -5558,7 +5615,8 @@ mod tests {
         assert!(ev.iter().any(|e| e["type"] == "sub-status" && e["id"] == "k2" && e["korrektur"] == 2));
         let last = crew.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
         let result = |id: &str| js_string(&last.messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]);
-        assert!(result("k3").contains("schon zweimal korrigiert"), "{}", result("k3"));
+        assert!(result("k4").starts_with("Bericht"), "vier Korrekturen gehen (E107): {}", result("k4"));
+        assert!(result("k5").contains("schon 4-mal korrigiert"), "{}", result("k5"));
         assert!(result("x").contains("«umsetzen» braucht «dateien»"), "{}", result("x"));
         assert_eq!(agent.transcript().as_array().unwrap().iter().find(|m| m["id"] == "k1").unwrap()["sub"]["korrektur"], 1);
         // Planmodus: nur erkunden

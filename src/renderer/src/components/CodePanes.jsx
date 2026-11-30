@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Icon from './Icon.jsx';
 import { api } from '../api.js';
 import ServerBar from './Servers.jsx';
+import { COMMIT_PROMPT, HOOKS_PROMPT, fixPrompt } from '../lib/chatModel.mjs';
 
 // Reiter von ASK Code (ENTSCHEIDE E102): «Änderungen» (alle Dateien, die sich in dieser Sitzung geändert haben, mit Diff
 // und Zurücksetzen pro Datei) und «Terminal» (Befehle von ASK mit Ausgabe, dazu die Server). Eine eigene Eingabe hat
@@ -9,7 +10,7 @@ import ServerBar from './Servers.jsx';
 
 const LABEL = { neu: 'neu', geändert: 'geändert', gelöscht: 'gelöscht', zurückgesetzt: 'zurückgesetzt' };
 
-export function ChangesPane({ data, notice }) {
+export function ChangesPane({ data, notice, onAsk, onReview, running }) {
   const [open, setOpen] = useState(null); // { path, diff }
   const [reverted, setReverted] = useState(() => new Set());
   const { snapshot, files } = data || { snapshot: null, files: [] };
@@ -27,7 +28,14 @@ export function ChangesPane({ data, notice }) {
   };
   return (
     <div className="code-pane changes-pane">
-      <div className="code-pane-head muted">{files.length} {files.length === 1 ? 'Datei' : 'Dateien'} seit Beginn der Sitzung</div>
+      <div className="code-pane-head">
+        <span className="muted">{files.length} {files.length === 1 ? 'Datei' : 'Dateien'} seit Beginn der Sitzung</span>
+        {/* Knöpfe (E106): unabhängig prüfen lassen (/review) und hochladen mit Commit-Nachricht von ASK */}
+        <span className="code-pane-actions">
+          <button type="button" id="changes-review" className="btn small" disabled={running} onClick={() => onReview?.()} title="Ein Prüfer ohne den Verlauf schaut sich die Änderungen an (/review)"><Icon name="eye" size={13} /> Änderungen prüfen</button>
+          <button type="button" id="changes-commit" className="btn small" onClick={() => onAsk?.(COMMIT_PROMPT)} title="ASK schreibt die Commit-Nachricht und lädt hoch; du bestätigst im Dialog"><Icon name="github" size={13} /> Commit …</button>
+        </span>
+      </div>
       <ul className="change-list">
         {files.map((f) => {
           const st = reverted.has(f.path) ? 'zurückgesetzt' : f.status;
@@ -53,11 +61,15 @@ export function ChangesPane({ data, notice }) {
   );
 }
 
-export function TerminalPane({ commands, servers, notice }) {
+export function TerminalPane({ commands, servers, notice, onAsk, onCompose }) {
   const [open, setOpen] = useState(null);
   return (
     <div className="code-pane terminal-pane">
       <ServerBar servers={servers || []} notice={notice} onOpen={(u) => api().openLink(u)} />
+      <div className="code-pane-head">
+        <span className="muted">Befehle dieser Sitzung</span>
+        <button type="button" id="hooks-setup" className="btn small" onClick={() => onCompose?.(HOOKS_PROMPT)} title="ASK schlägt .ask/hooks.json für dieses Projekt vor: Lint, Formatieren, Tests (/hooks)"><Icon name="bolt" size={13} /> Hooks einrichten</button>
+      </div>
       {!commands.length ? <p className="muted">Hier stehen die Befehle, die ASK in dieser Sitzung ausführt, mit ihrer Ausgabe.</p> : null}
       <ul className="cmd-list">
         {commands.map((c) => (
@@ -67,6 +79,9 @@ export function TerminalPane({ commands, servers, notice }) {
               <span className="muted cmd-sum">{c.ok === null ? 'läuft …' : c.summary}</span>
             </button>
             {open === c.key || c.ok === null ? <pre className="cmd-out">{c.output || c.progress || '(keine Ausgabe)'}</pre> : null}
+            {c.ok === false ? (
+              <button type="button" className="btn small cmd-fix" onClick={() => onAsk?.(fixPrompt(c))} title="ASK sucht die Ursache, behebt sie und führt den Befehl nochmals aus"><Icon name="target" size={13} /> Behebe das</button>
+            ) : null}
           </li>
         ))}
       </ul>

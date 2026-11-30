@@ -395,7 +395,7 @@ function ModPanel({ el }) {
 // ---------- Panel ----------
 
 export default function RightPanel({ tab, setTab, agents, codeView = false, changes, commands, root, free, files, marks, removed, selected, onSelect, onBig, browser, browserActive, onBrowserClose, onBrowserBig, browserBig, onMention, notice,
-  servers = [], running, dialogOpen, onGithub, modPanels = [], docs = {} }) {
+  servers = [], running, dialogOpen, onGithub, modPanels = [], docs = {}, code = {} }) {
   const serversUp = servers.some((s) => s.state === 'läuft' || s.state === 'startet');
   // Seite und Zeitpunkt des Öffnens (Verweis auf eine Unterlage, E84) bleiben, auch wenn die Datei in «recent» steht
   const entry = selected ? { ...(files.recent.find((f) => f.path === selected.path) || selected), seite: selected.seite, opened: selected.opened } : null;
@@ -460,8 +460,8 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
         {tab === 'browser' ? <BrowserTab browser={browser} active={browserActive} onClose={onBrowserClose} onBig={onBrowserBig} big={browserBig}
           servers={servers} root={free ? '' : root} notice={notice} /> : null}
         {tab === 'agents' ? <AgentsPane data={agents} running={running} /> : null}
-        {tab === 'aenderungen' ? <ChangesPane data={changes} notice={notice} /> : null}
-        {tab === 'terminal' ? <TerminalPane commands={commands || []} servers={servers} notice={notice} /> : null}
+        {tab === 'aenderungen' ? <ChangesPane data={changes} notice={notice} running={running} onAsk={code.onAsk} onReview={code.onReview} /> : null}
+        {tab === 'terminal' ? <TerminalPane commands={commands || []} servers={servers} notice={notice} onAsk={code.onAsk} onCompose={code.onCompose} /> : null}
         {tab === 'docs' ? <DocsPane root={root} free={free} files={files} running={running} notice={notice} {...docs} /> : null}
         {tab === 'github' && !free ? <GithubPane root={root} files={files} running={running} dialogOpen={dialogOpen} onConnect={onGithub} /> : null}
         {modPanels.filter((p) => tab === `mod:${p.key}`).map((p) => <ModPanel key={p.key} el={p.el} />)}
