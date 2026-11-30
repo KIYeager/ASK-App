@@ -289,8 +289,44 @@ function Sources({ entry, ctx }) {
   );
 }
 
+// Eine Datei unter einem Auftrag (aus der Fork): Änderung ansehen, nur diese Datei zurücksetzen
+function ChangedFile({ path, kind, snapshot, reverted, canRevert, ctx }) {
+  const [diff, setDiff] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const show = async () => {
+    if (diff) { setDiff(null); return; }
+    let res;
+    try { res = await api().chatFileDiff(snapshot, path); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+    setDiff(res?.ok ? res : { error: res?.reason || 'Die Änderung lässt sich nicht zeigen.' });
+  };
+  const revert = async () => {
+    setBusy(true);
+    let res;
+    try { res = await api().chatRevertFile(snapshot, path); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+    setBusy(false);
+    if (!res?.ok) ctx.notice?.(res?.reason || 'Nicht zurückgesetzt.');
+    else { setDiff(null); ctx.reload?.(); }
+  };
+  return (
+    <li className={`changed-file ${kind}${reverted ? ' reverted' : ''}`}>
+      <span className={`mark ${kind}`}>{{ neu: 'neu', geaendert: 'geändert', geloescht: 'gelöscht' }[kind]}</span>
+      <button type="button" className="fname" onClick={() => ctx.openFile(path)} disabled={kind === 'geloescht'}>{path.replaceAll('\\', '/')}</button>
+      {reverted ? <span className="muted">zurückgesetzt</span> : (
+        <span className="cf-actions">
+          <button type="button" className="ghost-btn" onClick={show}>{diff ? 'Ausblenden' : 'Änderung ansehen'}</button>
+          {canRevert ? <button type="button" className="ghost-btn" disabled={busy} title="Nur diese Datei auf den Stand vor dem Auftrag zurücksetzen" onClick={revert}><Icon name="undo" size={12} /> Zurücksetzen</button> : null}
+        </span>
+      )}
+      {diff ? (diff.error ? <div className="btw-error">{diff.error}</div>
+        : diff.binary ? <div className="muted">Keine Textdatei, der Vergleich geht hier nicht.</div>
+          : <DiffView diff={diff.diff || '(keine Änderung mehr)'} />) : null}
+    </li>
+  );
+}
+
 function Changes({ entry, ctx }) {
   const c = entry.changes;
+  const [open, setOpen] = useState(false);
   const [changed, added, removed] = c.counts || [c.changed.length, c.added.length, c.removed.length];
   const parts = [];
   if (added) parts.push(`${added} neu`);
@@ -301,19 +337,34 @@ function Changes({ entry, ctx }) {
   // Rückgängig geht bei jedem Auftrag mit Sicherung; bei früheren setzt es auch alles danach zurück
   const latest = ctx.undoSnapshot === entry.snapshot;
   const canUndo = !entry.undone && !!entry.snapshot && !ctx.running;
+  const reverted = new Set((c.reverted || []).map((p) => String(p)));
+  const rows = [...c.added.map((p) => [p, 'neu']), ...c.changed.map((p) => [p, 'geaendert']), ...c.removed.map((p) => [p, 'geloescht'])];
   return (
-    <div className={`msg changes${entry.undone ? ' undone' : ''}${latest ? ' latest' : ''}`} title={title}>
-      <Icon name="file" size={14} />
-      <span className="sum">Dateien: {parts.join(', ')}</span>
-      <span className="names">
-        {names.slice(0, 3).map((n, i) => <span key={n}>{i ? ', ' : ''}<button type="button" className="fname" onClick={() => ctx.openFile(n)}>{baseName(n)}</button></span>)}
-        {names.length > 3 ? ` und ${names.length - 3} weitere` : ''}
-      </span>
-      {entry.undone ? <span className="muted undone-label">rückgängig gemacht</span> : null}
-      <button type="button" className="undo-btn ghost-btn" hidden={!canUndo} title={latest ? 'Ordner auf den Stand vor diesem Auftrag zurücksetzen' : 'Ordner auf den Stand vor diesem Auftrag zurücksetzen, mit allem danach'}
-        onClick={() => ctx.undo(entry.snapshot)}>
-        <Icon name="undo" size={14} /> Rückgängig
-      </button>
+    <div className={`msg changes${entry.undone ? ' undone' : ''}${latest ? ' latest' : ''}${open ? ' open' : ''}`} title={open ? undefined : title}>
+      <div className="changes-head">
+        <Icon name="file" size={14} />
+        <span className="sum">Dateien: {parts.join(', ')}</span>
+        <span className="names">
+          {names.slice(0, 3).map((n, i) => <span key={n}>{i ? ', ' : ''}<button type="button" className="fname" onClick={() => ctx.openFile(n)}>{baseName(n)}</button></span>)}
+          {names.length > 3 ? ` und ${names.length - 3} weitere` : ''}
+        </span>
+        {entry.undone ? <span className="muted undone-label">rückgängig gemacht</span> : null}
+        {!entry.undone && entry.snapshot ? (
+          <button type="button" className="ghost-btn files-toggle" aria-expanded={open} title="Jede Datei einzeln ansehen oder zurücksetzen" onClick={() => setOpen(!open)}>
+            <Icon name={open ? 'chevDown' : 'chevRight'} size={12} /> Dateien
+          </button>
+        ) : null}
+        <button type="button" className="undo-btn ghost-btn" hidden={!canUndo} title={latest ? 'Ordner auf den Stand vor diesem Auftrag zurücksetzen' : 'Ordner auf den Stand vor diesem Auftrag zurücksetzen, mit allem danach'}
+          onClick={() => ctx.undo(entry.snapshot)}>
+          <Icon name="undo" size={14} /> Rückgängig
+        </button>
+      </div>
+      {open ? (
+        <ul className="changed-files">
+          {rows.map(([p, kind]) => <ChangedFile key={`${kind}:${p}`} path={p} kind={kind} snapshot={entry.snapshot} reverted={reverted.has(p)} canRevert={!ctx.running} ctx={ctx} />)}
+          {names.length < (changed + added + removed) ? <li className="muted">Nur die ersten 50 je Art sind aufgeführt.</li> : null}
+        </ul>
+      ) : null}
     </div>
   );
 }

@@ -66,6 +66,15 @@ pub fn doc_rel(input: &str) -> Result<String> {
     if p.is_empty() {
         bail!("Kein Doc angegeben.");
     }
+    // Jede Markdown-Datei im Projekt als Doc öffnen (aus der Fork): ein Pfad mit Ordner, der auf .md endet, bleibt,
+    // wo er ist. Nur ein Name ohne Ordner (oder docs/…) gehört nach docs/. Nie in .ask/.
+    let outside = p.contains('/') && !p.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("docs/")) && p.to_lowercase().ends_with(".md");
+    if outside {
+        if !safe_rel(p) || p.to_lowercase().starts_with(".ask/") {
+            bail!("Ungültiger Name für ein Doc: {}", take_chars(input, 120));
+        }
+        return Ok(p.to_string());
+    }
     let mut rel = if p.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("docs/")) { format!("{DIR}/{}", &p[5..]) } else { format!("{DIR}/{p}") };
     if !rel.to_lowercase().ends_with(".md") {
         rel.push_str(".md");
@@ -941,7 +950,10 @@ mod tests {
         // Umlaut oder ß über Byte 5: kein Absturz beim Vergleich mit «docs/»
         assert_eq!(doc_rel("Straße").unwrap(), "docs/Straße.md");
         assert_eq!(doc_rel("Größe").unwrap(), "docs/Größe.md");
-        for bad in ["", "docs/../geheim.md", "..\\x", "docs/a:b.md", "C:/x.md", "docs/.md"] {
+        // Markdown ausserhalb von docs/ (aus der Fork): bleibt, wo es ist
+        assert_eq!(doc_rel("notizen/plan.md").unwrap(), "notizen/plan.md");
+        assert_eq!(doc_rel("notizen\\README.MD").unwrap(), "notizen/README.MD");
+        for bad in ["", "docs/../geheim.md", "..\\x", "docs/a:b.md", "C:/x.md", "docs/.md", ".ask/chats/x.md", "../x.md", "a/../../x.md"] {
             assert!(doc_rel(bad).is_err(), "{bad}");
         }
     }

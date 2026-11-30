@@ -811,12 +811,14 @@ export default function App() {
   // reuseTurns zeichnet React beim Schreiben der Antwort dann nur den laufenden Auftrag neu. Aktionen greifen über
   // `acts` auf die aktuelle Fassung zu.
   const acts = useRef({});
-  acts.current = { editLast, send, blocker };
+  acts.current = { editLast, send, blocker, notice, reload: loadTranscript };
   const undoSnapshot = lastChanges?.snapshot;
   const redoId = useMemo(() => redoable(model), [model]);
   const ctx = useMemo(() => ({
     verbose, running, activity, blocker,
     editLast: (resend, time) => acts.current.editLast(resend, time),
+    notice: (t) => acts.current.notice(t),
+    reload: () => acts.current.reload(),
     isFile: (t) => !!findFile(t),
     openFile,
     openFileByName: (t) => { const f = findFile(t); if (f) openFile(f.path); },

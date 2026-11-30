@@ -2721,6 +2721,62 @@ impl Agent {
         self.event(json!({ "type": "changes", "snapshot": snapshot, "changes": changes }));
     }
 
+    /// «Änderung ansehen» einer Datei unter einem Auftrag (aus der Fork): Stand vor dem Auftrag gegen jetzt
+    pub async fn file_diff(&self, snapshot: &str, rel: &str) -> Value {
+        let Some(snapshots) = (self.o.get_snapshots)() else { return json!({ "ok": false, "reason": "Für diesen Ordner gibt es keine Sicherung." }) };
+        let before = match snapshots.file_before(snapshot, rel) {
+            Ok(b) => b,
+            Err(err) => return json!({ "ok": false, "reason": format!("Die Sicherung ist nicht mehr da: {err}") }),
+        };
+        let now = std::fs::read(Path::new(&(self.o.get_folder)()).join(rel)).ok();
+        let text = |b: &Option<Vec<u8>>| -> Option<String> {
+            match b {
+                None => Some(String::new()),
+                Some(v) if v.len() <= 2_000_000 && !v.contains(&0) => Some(String::from_utf8_lossy(v).into_owned()),
+                Some(_) => None,
+            }
+        };
+        let (Some(old), Some(new)) = (text(&before), text(&now)) else {
+            return json!({ "ok": true, "binary": true, "existed": before.is_some(), "exists": now.is_some() });
+        };
+        let (diff, added, removed) = crate::diff::preview(&old, &new, 400);
+        json!({ "ok": true, "diff": diff, "added": added, "removed": removed, "existed": before.is_some(), "exists": now.is_some() })
+    }
+
+    /// «Zurücksetzen» einer einzelnen Datei auf den Stand vor dem Auftrag (aus der Fork). Das Modell erfährt es.
+    pub async fn revert_file(&self, snapshot: &str, rel: &str) -> Value {
+        if self.running() {
+            return json!({ "ok": false, "reason": "Es läuft gerade ein Auftrag." });
+        }
+        let Some(snapshots) = (self.o.get_snapshots)() else { return json!({ "ok": false, "reason": "Für diesen Ordner gibt es keine Sicherung." }) };
+        let index = arr(&self.inner.lock().chat["messages"]).iter().position(|m| m["snapshot"] == snapshot);
+        let Some(index) = index else { return json!({ "ok": false, "reason": "Diesen Auftrag gibt es im Chat nicht mehr." }) };
+        if self.undoing.swap(true, Ordering::SeqCst) {
+            return json!({ "ok": false, "reason": "Es wird schon zurückgesetzt." });
+        }
+        let result = snapshots.restore_file(snapshot, rel).await;
+        self.undoing.store(false, Ordering::SeqCst);
+        if let Err(err) = result {
+            return json!({ "ok": false, "reason": format!("Nicht zurückgesetzt (vielleicht in einem Programm offen): {err}") });
+        }
+        {
+            let mut g = self.inner.lock();
+            let changes = &mut g.chat["messages"][index]["changes"];
+            if changes.is_object() {
+                let mut list: Vec<Value> = arr(&changes["reverted"]).to_vec();
+                if !list.iter().any(|v| v == rel) {
+                    list.push(json!(rel));
+                }
+                changes["reverted"] = json!(list);
+            }
+        }
+        self.push(json!({ "role": "user", "auto": true, "note": "undo", "time": now_ms(), "summary": format!("Zurückgesetzt: {rel} ist wieder auf dem Stand vor dem Auftrag."),
+            "content": format!("[Hinweis der App: Die Person hat die Datei {rel} auf den Stand vor dem Auftrag zurückgesetzt. Was du daran geändert hast, gibt es so nicht mehr.]") }));
+        self.save();
+        self.emit_changed();
+        json!({ "ok": true })
+    }
+
     /// Ordner auf den Stand vor einem Auftrag zurücksetzen (nach Rückfrage). Das Modell erfährt es im Verlauf.
     /// Während des Zurücksetzens (Rückfrage, Sicherung, Kopieren) startet kein Auftrag und kein anderer Chat.
     pub async fn undo(&self, id: &str) -> Value {

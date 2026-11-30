@@ -19,7 +19,7 @@ function when(ms) {
   return d.toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit' });
 }
 
-function FileMenu({ menu, onClose, onOpen, onPreview, onMention, onShow }) {
+function FileMenu({ menu, onClose, onOpen, onPreview, onMention, onShow, onRename, onDelete, onDownload, onDoc }) {
   const ref = useRef(null);
   useEffect(() => {
     ref.current?.querySelector('button')?.focus();
@@ -29,20 +29,44 @@ function FileMenu({ menu, onClose, onOpen, onPreview, onMention, onShow }) {
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key, true); };
   }, [onClose]);
-  const item = (label, fn) => <button type="button" role="menuitem" onClick={() => { onClose(); fn(); }}>{label}</button>;
+  const item = (label, fn, cls = '') => <button type="button" role="menuitem" className={cls} onClick={() => { onClose(); fn(); }}>{label}</button>;
   const left = Math.max(4, Math.min(menu.x, window.innerWidth - 200));
-  const top = Math.max(4, Math.min(menu.y, window.innerHeight - 170));
+  const top = Math.max(4, Math.min(menu.y, window.innerHeight - 300));
+  const md = !menu.entry.dir && /\.md$/i.test(menu.entry.name);
   return (
     <div ref={ref} className="chat-menu popover" role="menu" aria-label={menu.entry.name} style={{ left, top }}>
       {item('Öffnen', onOpen)}
       {!menu.entry.dir ? item('Vorschau', onPreview) : null}
+      {md && onDoc ? item('Als Doc öffnen', onDoc) : null}
       {onMention ? item('Im Chat erwähnen', onMention) : null}
       {item('Im Explorer zeigen', onShow)}
+      {!menu.entry.dir && onDownload ? item('Herunterladen', onDownload) : null}
+      {onRename ? item('Umbenennen …', onRename) : null}
+      {onDelete ? item('Löschen …', onDelete, 'danger') : null}
     </div>
   );
 }
 
-function FileExplorer({ root, free, files, marks, removed, selected, onSelect, onPreview, onMention, notice }) {
+// Eingabe für einen Namen in der Liste (Umbenennen, neuer Ordner): Enter übernimmt, Esc bricht ab
+function NameInput({ initial, label, onDone }) {
+  const [v, setV] = useState(initial);
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    const dot = initial.lastIndexOf('.');
+    el.setSelectionRange(0, dot > 0 ? dot : initial.length);
+  }, [initial]);
+  return (
+    <input ref={ref} className="ex-rename" value={v} aria-label={label} spellCheck={false}
+      onChange={(e) => setV(e.target.value)} onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') onDone(v.trim()); if (e.key === 'Escape') onDone(null); }}
+      onBlur={() => onDone(v.trim())} />
+  );
+}
+
+function FileExplorer({ root, free, files, marks, removed, selected, onSelect, onPreview, onMention, notice, onDoc }) {
   const rootName = free ? 'Ohne Projekt' : baseName(root);
   const [dir, setDir] = useState('');
   const [entries, setEntries] = useState(null);
@@ -51,6 +75,8 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
   const [results, setResults] = useState(null);
   const [menu, setMenu] = useState(null);
   const [dropping, setDropping] = useState(false);
+  const [renaming, setRenaming] = useState(null); // Pfad der Datei, die gerade umbenannt wird
+  const [making, setMaking] = useState(false); // neuer Ordner
   const load = useCallback(async (rel) => {
     const res = await api().listDir(rel);
     if (!res?.ok && rel) { setDir(''); return; } // Ordner gibt es nicht mehr
@@ -79,6 +105,40 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
   const here = norm(dir);
   const gone = results ? [] : removed.filter((p) => { const n = norm(p); const i = n.lastIndexOf('/'); return (i < 0 ? '' : n.slice(0, i)) === here; });
   const open = (e) => (e.dir ? go(e.path) : api().openFile(e.path));
+  // Dateiverwaltung (aus der Fork): umbenennen, löschen, neuer Ordner, herunterladen
+  const rename = async (e, name) => {
+    setRenaming(null);
+    if (!name || name === e.name) return;
+    const res = await api().renameFile(e.path, name);
+    if (!res?.ok) notice(res?.reason || 'Nicht umbenannt.');
+    load(dir);
+  };
+  const remove = async (e) => {
+    const res = await api().deleteFile(e.path);
+    if (res && !res.ok && !res.cancelled) notice(res.reason || 'Nicht gelöscht.');
+    load(dir);
+  };
+  const mkdir = async (name) => {
+    setMaking(false);
+    if (!name) return;
+    const res = await api().makeFolder(dir, name);
+    if (!res?.ok) notice(res?.reason || 'Ordner nicht angelegt.');
+    load(dir);
+  };
+  const download = async (e) => {
+    const res = await api().downloadFile(e.path);
+    notice(res?.ok ? `In «Downloads» gespeichert: ${baseName(res.path)}` : res?.reason || 'Nicht heruntergeladen.');
+  };
+  // Hinausziehen in den Explorer oder in andere Programme (WebView2: DownloadURL)
+  const dragOut = (ev, e) => {
+    if (e.dir) return;
+    const url = fileUrl(e.path);
+    try {
+      ev.dataTransfer.setData('DownloadURL', `application/octet-stream:${e.name}:${new URL(url, window.location.href).href}`);
+      ev.dataTransfer.setData('text/uri-list', url);
+      ev.dataTransfer.effectAllowed = 'copy';
+    } catch { /* ohne Hinausziehen */ }
+  };
   const clickSort = (key) => setSort((s) => ({ key, asc: s.key === key ? !s.asc : key === 'name' }));
 
   // Dateien aus dem Explorer hineinziehen: in den offenen Ordner kopieren (nicht in den Chat)
@@ -124,6 +184,7 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
             </>
           )}
         </nav>
+        {!free ? <button type="button" id="new-folder" className="icon-btn" title="Neuer Ordner" aria-label="Neuer Ordner" disabled={!!results} onClick={() => setMaking(true)}><Icon name="plus" size={15} /></button> : null}
         <button type="button" className="icon-btn" title="Im Explorer öffnen" aria-label="Im Explorer öffnen" onClick={() => (dir ? api().showFile(dir) : api().showFolder())}><Icon name="folderOpen" size={15} /></button>
       </div>
       {!results ? (
@@ -137,16 +198,23 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
       ) : null}
       <div className="ex-list" role="list">
         {entries === null && !results ? <div className="panel-empty">Lädt …</div> : null}
+        {making ? (
+          <div className="ex-row dir">
+            <span className="ex-name"><Icon name="folder" size={16} className="ti dir" /><NameInput initial="Neuer Ordner" label="Name des neuen Ordners" onDone={mkdir} /></span>
+          </div>
+        ) : null}
         {sorted.map((e) => {
           const mark = marks.get(norm(e.path));
           return (
             <div key={e.path} role="listitem" tabIndex={0} className={`ex-row${selected === e.path ? ' sel' : ''}${e.dir ? ' dir' : ''}`}
-              title={e.path} onClick={() => (e.dir ? go(e.path) : onSelect(e))} onDoubleClick={() => { if (!e.dir) api().openFile(e.path); }}
-              onKeyDown={(ev) => { if (ev.key === 'Enter') open(e); }}
+              title={e.path} onClick={() => { if (renaming !== e.path) { if (e.dir) go(e.path); else onSelect(e); } }} onDoubleClick={() => { if (!e.dir && renaming !== e.path) api().openFile(e.path); }}
+              draggable={!e.dir && renaming !== e.path} onDragStart={(ev) => dragOut(ev, e)}
+              onKeyDown={(ev) => { if (ev.key === 'Enter') open(e); if (ev.key === 'F2' && !free) setRenaming(e.path); if (ev.key === 'Delete' && !free) remove(e); }}
               onContextMenu={(ev) => { ev.preventDefault(); setMenu({ entry: e, x: ev.clientX, y: ev.clientY }); }}>
               <span className="ex-name">
                 {e.dir ? <Icon name="folder" size={16} className="ti dir" /> : <span className={`fi ext-${extOf(e.name)}`}>{fileBadge(e.name).slice(0, 3)}</span>}
-                <span className="tn">{results ? e.path.replaceAll('\\', '/') : e.name}</span>
+                {renaming === e.path ? <NameInput initial={e.name} label={`Neuer Name für ${e.name}`} onDone={(n) => rename(e, n)} />
+                  : <span className="tn">{results ? e.path.replaceAll('\\', '/') : e.name}</span>}
                 {mark ? <span className={`mark ${mark}`}>{MARK_TEXT[mark]}</span> : null}
               </span>
               <span className="ex-c">{when(e.modified)}</span>
@@ -168,7 +236,9 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
       </div>
       {dropping ? <div className="ex-drop">In «{parts.length ? parts[parts.length - 1] : rootName}» kopieren</div> : null}
       {menu ? <FileMenu menu={menu} onClose={() => setMenu(null)} onOpen={() => open(menu.entry)} onPreview={() => onPreview(menu.entry)}
-        onMention={free ? null : () => onMention(menu.entry.path)} onShow={() => api().showFile(menu.entry.path)} /> : null}
+        onMention={free ? null : () => onMention(menu.entry.path)} onShow={() => api().showFile(menu.entry.path)}
+        onRename={free ? null : () => setRenaming(menu.entry.path)} onDelete={free ? null : () => remove(menu.entry)} onDownload={() => download(menu.entry)}
+        onDoc={free || !onDoc ? null : () => onDoc(menu.entry.path)} /> : null}
     </div>
   );
 }
@@ -347,7 +417,8 @@ export default function RightPanel({ tab, setTab, root, free, files, marks, remo
         {tab === 'dateien' ? (
           <div className="files-pane">
             <FileExplorer root={root} free={free} files={files} marks={marks} removed={removed} selected={selected?.path}
-              onSelect={onSelect} onPreview={(e) => { onSelect(e); setTab('vorschau'); }} onMention={onMention} notice={notice} />
+              onSelect={onSelect} onPreview={(e) => { onSelect(e); setTab('vorschau'); }} onMention={onMention} notice={notice}
+              onDoc={docs?.setPath ? (p) => { docs.setPath(String(p).replaceAll('\\', '/')); setTab('docs'); } : null} />
             <Peek entry={entry} free={free} onPreview={(e) => { onSelect(e); setTab('vorschau'); }} onMention={onMention} />
           </div>
         ) : null}

@@ -894,3 +894,11 @@ Tests: `diff.rs`, `agent.rs` (Vorschau, alle im Auftrag, Hinweis), `tests/chatmo
 - **Frühere Nachricht bearbeiten:** «Bearbeiten» und «Neu erzeugen» stehen unter jeder Eingabe, nicht nur der letzten (E36). `chat:rewind` nimmt die Zeit der Eingabe; alles danach fällt weg. Die Dateien kommen nach Rückfrage auf den Stand vor dieser Eingabe (die Sicherung dieser Eingabe). Hat sich an den Dateien nichts geändert, fragt ASK trotzdem, sobald spätere Aufträge wegfallen. «Neu erzeugen» sendet die Nachricht mit dem gerade gewählten Modell und Denkaufwand neu.
 
 Tests: `agent.rs` (Steuern während eines Werkzeugs und nach der Schlussantwort, frühere Nachricht mit und ohne Ja).
+
+## E94 Einzelne Dateien eines Auftrags, Dateiverwaltung, jedes Markdown als Doc (aus der Fork)
+
+- **Pro Datei:** Unter einem Auftrag klappt «Dateien» die Liste aller geänderten Dateien auf. «Änderung ansehen» vergleicht die Datei in der Sicherung vor dem Auftrag mit jetzt (`chat:file-diff`, `diff.rs`), «Zurücksetzen» holt nur diese Datei zurück (`Snapshots::restore_file`; war sie neu, wird sie gelöscht). Das Modell erfährt es wie bei «Rückgängig» (Hinweis im Verlauf); in der Liste steht die Datei dann als «zurückgesetzt» (`changes.reverted`). Läuft Mod-Code, bestätigt Windows das Zurücksetzen (E72).
+- **Dateiverwaltung im Reiter «Dateien»:** Rechtsklick: Umbenennen (auch F2), Löschen (auch Entf, mit Rückfrage; endgültig, nicht in den Papierkorb), Herunterladen (Kopie nach «Downloads»), Als Doc öffnen. «+» legt einen Ordner an. Nie der Projektordner selbst und nie `.ask`. Dateien lassen sich aus der Liste in den Explorer oder andere Programme ziehen (`DownloadURL` von WebView2).
+- **Markdown als Doc:** `docs::doc_rel` nimmt einen Pfad mit Ordner, der auf `.md` endet, wie er ist; nur ein blosser Name gehört nach `docs/`. Neue Docs (`doc_erstellen`) entstehen weiter unter `docs/`, und die Liste der Docs zeigt nur `docs/`.
+
+Tests: `snapshot.rs` (eine Datei ansehen und zurücksetzen), `workspace.rs` (umbenennen, löschen, Ordner, nie `.ask`), `docs.rs` (Pfade).

@@ -1911,6 +1911,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
     fn guard_text(&self, channel: &str, a: &[Value]) -> Option<(String, String)> {
         let on = |i: usize| truthy(&arg(a, i));
         Some(match channel {
+            "chat:revert-file" => ("Datei auf den Stand vor dem Auftrag zurücksetzen?".into(), sarg(a, 1)),
+            "file:rename" => ("Datei umbenennen?".into(), format!("{} → {}", sarg(a, 0), sarg(a, 1))),
             "chat:approve" => {
                 let (id, ans) = (sarg(a, 0), sarg(a, 1));
                 if ans != "yes" && ans != "always" && ans != "task" {
@@ -2192,6 +2194,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:goal" => { agent.set_goal(&sarg(a, 0)); Value::Null }
             "chat:learn" => json!(agent.set_learn(truthy(&arg(a, 0)))),
             "chat:steer" => json!(agent.steer(&sarg(a, 0))),
+            "chat:file-diff" => agent.file_diff(&sarg(a, 0), &sarg(a, 1)).await,
+            "chat:revert-file" => agent.revert_file(&sarg(a, 0), &sarg(a, 1)).await,
             "chat:review" => agent.review(&sarg(a, 0)),
             "github:status" => {
                 let folder = js_string(&settings::get("folder"));
@@ -2301,6 +2305,30 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 }
             }
             "file:open" => self.file_open(&sarg(a, 0)).await,
+            "file:rename" => match self.workspace().rename(&sarg(a, 0), &sarg(a, 1)) { Ok(p) => json!({ "ok": true, "path": p }), Err(e) => fail(e.to_string()) },
+            // «Herunterladen» (aus der Fork): Kopie in den Ordner «Downloads», dort im Explorer zeigen
+            "file:download" => {
+                let Some(full) = self.workspace().resolve(&sarg(a, 0)).filter(|p| p.is_file()) else { return Ok(fail("Datei nicht gefunden.")) };
+                let Some(dir) = dirs::download_dir() else { return Ok(fail("Den Ordner «Downloads» gibt es nicht.")) };
+                let name = crate::attachments::free_name(&dir, &full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                match std::fs::copy(&full, dir.join(&name)) {
+                    Ok(_) => { self.host.show_item_in_folder(&dir.join(&name).to_string_lossy()); json!({ "ok": true, "path": dir.join(&name).to_string_lossy() }) }
+                    Err(e) => fail(format!("Nicht kopiert: {e}")),
+                }
+            }
+            "file:mkdir" => match self.workspace().mkdir(&sarg(a, 0), &sarg(a, 1)) { Ok(p) => json!({ "ok": true, "path": p }), Err(e) => fail(e.to_string()) },
+            "file:delete" => {
+                let rel = sarg(a, 0);
+                let is_dir = self.workspace().resolve(&rel).is_some_and(|p| p.is_dir());
+                let res = self.show_box(json!({ "type": "question", "buttons": ["Löschen", "Abbrechen"], "defaultId": 1, "cancelId": 1, "dangerId": 0,
+                    "message": if is_dir { "Ordner löschen?" } else { "Datei löschen?" },
+                    "detail": format!("«{rel}»{} wird endgültig gelöscht, nicht in den Papierkorb. «Rückgängig» unter einem Auftrag holt sie nicht zurück.", if is_dir { " mit allem darin" } else { "" }) })).await;
+                if res.get("response").and_then(Value::as_i64) != Some(0) {
+                    json!({ "ok": false, "cancelled": true })
+                } else {
+                    match self.workspace().remove(&rel) { Ok(()) => json!({ "ok": true }), Err(e) => fail(e.to_string()) }
+                }
+            }
             "file:show" => { if let Some(full) = self.workspace().resolve(&sarg(a, 0)) { self.host.show_item_in_folder(&full.to_string_lossy()); } Value::Null }
             _ => {
                 let confirm = self.confirm_fn();

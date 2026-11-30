@@ -398,6 +398,52 @@ impl Snapshots {
         Ok(RestoreResult { changed: d.changed, added: d.added, removed: d.removed, failed, safety: safety.map(|s| s.id) })
     }
 
+    /// Inhalt einer Datei im Stand (None: gab es damals nicht). Für «Änderung ansehen» einer einzelnen Datei.
+    pub fn file_before(&self, id: &str, rel: &str) -> Result<Option<Vec<u8>>> {
+        let stand = self.read(id)?;
+        let rel = rel.replace('\\', "/");
+        match stand.files.get(&rel) {
+            Some(f) => Ok(Some(std::fs::read(self.object_path(&f.hash)?)?)),
+            None if stand.skipped.contains(&rel) => bail!("Diese Datei war zu gross oder gesperrt und ist nicht gesichert."),
+            None => Ok(None),
+        }
+    }
+
+    /// Nur eine Datei auf den Stand zurücksetzen (aus der Fork): gab es sie damals nicht, wird sie gelöscht
+    pub async fn restore_file(&self, id: &str, rel: &str) -> Result<()> {
+        let this = self.clone();
+        let (id, rel) = (id.to_string(), rel.replace('\\', "/"));
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let stand = this.read(&id)?;
+            if stand.skipped.contains(&rel) {
+                bail!("Diese Datei war zu gross oder gesperrt und ist nicht gesichert.");
+            }
+            let target = safe_join(&this.root, &rel)?;
+            match stand.files.get(&rel) {
+                Some(file) => {
+                    if let Some(parent) = target.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::copy(this.object_path(&file.hash)?, &target)?;
+                    let t = UNIX_EPOCH + Duration::try_from_secs_f64((file.mtime / 1000.0).max(0.0)).unwrap_or_default();
+                    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&target) {
+                        let _ = f.set_modified(t);
+                    }
+                }
+                None => {
+                    match std::fs::remove_file(&target) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                        _ => {}
+                    }
+                    this.remove_empty_parents(&rel)?;
+                }
+            }
+            *this.last.lock() = None;
+            Ok(())
+        })
+        .await?
+    }
+
     fn remove_empty_parents(&self, rel: &str) -> Result<()> {
         let mut dir = self.root.join(rel).parent().map(Path::to_path_buf);
         while let Some(d) = dir {
@@ -700,5 +746,25 @@ mod tests {
         }
         assert!(list_files(f.root(), Some(3)).unwrap_err().to_string().contains("Mehr als 5000 Dateien"));
         assert_eq!(list_files(f.root(), None).unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn einzelne_datei_ansehen_und_zuruecksetzen_neue_datei_wird_geloescht() {
+        let f = Folder::new();
+        f.write("a.txt", "alt");
+        f.write("b.txt", "bleibt");
+        let snaps = Snapshots::new(f.root(), Some(f.root().join("..").join(format!("sich-{}", rand::random::<u32>()))));
+        let stand = snaps.take("vor").await.unwrap();
+        f.write("a.txt", "neu");
+        f.write("b.txt", "auch neu");
+        f.write("sub/c.txt", "ganz neu");
+        assert_eq!(snaps.file_before(&stand.id, "a.txt").unwrap().unwrap(), b"alt");
+        assert!(snaps.file_before(&stand.id, "sub/c.txt").unwrap().is_none());
+        snaps.restore_file(&stand.id, "a.txt").await.unwrap();
+        assert_eq!(f.read("a.txt"), "alt");
+        assert_eq!(f.read("b.txt"), "auch neu", "nur diese eine Datei");
+        snaps.restore_file(&stand.id, "sub/c.txt").await.unwrap();
+        assert!(!f.exists("sub/c.txt") && !f.exists("sub"));
+        assert!(snaps.restore_file(&stand.id, "../x").await.is_err());
     }
 }
