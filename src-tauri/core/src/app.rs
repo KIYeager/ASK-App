@@ -420,7 +420,7 @@ impl App {
         })
     }
 
-    fn send(&self, channel: &str, payload: Value) {
+    pub(crate) fn send(&self, channel: &str, payload: Value) {
         self.host.send(channel, payload);
     }
 
@@ -471,6 +471,7 @@ impl App {
         crate::portable::cleanup_old_versions();
         self.updater.start();
         self.start_scheduler();
+        self.init_groups(); // Dokumente von Gruppen (E109)
         // Geteilte Docs (ENTSCHEIDE E82) abgleichen; geänderte Docs der Oberfläche melden
         let me = self.me.clone();
         crate::docsync::start(move |project, rel| {
@@ -577,6 +578,16 @@ impl App {
 
     /// Neuer Chat im Hintergrund, der gleich mit `prompt` arbeitet. Der sichtbare Chat bleibt, wie er ist.
     pub async fn background_chat(self: &Arc<Self>, folder: &str, title: &str, prompt: &str) -> anyhow::Result<()> {
+        let a = self.background_agent(folder, title, None).await?;
+        a.send(prompt, vec![], json!({}));
+        self.send("chat:groups-changed", Value::Null);
+        self.push_state();
+        Ok(())
+    }
+
+    /// Agent für einen Auftrag im Hintergrund (geplante Aufgaben E96, Gruppen E109): startet bei Bedarf das Terminal des
+    /// Ordners. `reuse`: diesen Chat weiterführen (ist er schon offen, derselbe Agent), sonst ein neuer Chat `title`.
+    pub(crate) async fn background_agent(self: &Arc<Self>, folder: &str, title: &str, reuse: Option<&str>) -> anyhow::Result<Arc<Agent>> {
         let free = paths::is_free_dir(folder);
         let folder = if free { Self::free_folder() } else {
             let r = crate::folders::check_folder(folder, &crate::folders::FolderContext::system());
@@ -608,14 +619,18 @@ impl App {
                 }
             }
         }
+        if let Some(id) = reuse.filter(|c| !c.is_empty()) {
+            if let Some(a) = rt.agents().into_iter().find(|a| a.chat_id() == id) {
+                return Ok(a);
+            }
+        }
         let a = self.make_agent(&rt.folder, Some(&rt));
-        a.new_chat();
-        a.set_title(title);
+        if !reuse.filter(|c| !c.is_empty()).is_some_and(|c| a.open(c)) {
+            a.new_chat();
+            a.set_title(title);
+        }
         rt.agents.lock().push(a.clone());
-        a.send(prompt, vec![], json!({}));
-        self.send("chat:groups-changed", Value::Null);
-        self.push_state();
-        Ok(())
+        Ok(a)
     }
 
     /// Installierte App und einzelne EXE: Python einmal entpacken (ENTSCHEIDE E39), ohne den Start aufzuhalten.
@@ -1017,7 +1032,12 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "approveFiles": truthy(&s["approveFiles"]),
             "tray": truthy(&s["tray"]),
             // Für geplante Aufgaben (E96): wählbare Ordner
-            "projects": s["projects"].as_array().map(|a| a.iter().filter(|p| !paths::is_free_dir(&str_of(p, "folder"))).map(|p| json!({ "folder": p["folder"], "name": p["name"] })).collect::<Vec<_>>()).unwrap_or_default(),
+            "projects": s["projects"].as_array().map(|a| a.iter().filter(|p| !paths::is_free_dir(&str_of(p, "folder"))).map(|p| {
+                // Ordner einer Gruppe (E109): Kennung des Channels, damit die Seitenleiste ihn unter «Gruppen» zeigt
+                let folder = str_of(p, "folder");
+                let gruppe = if crate::folders::is_inside(&folder, &crate::groupapp::groups_dir().to_string_lossy()) { crate::groupapp::read_info(&folder).map(|i| str_of(&i, "channel")) } else { None };
+                json!({ "folder": p["folder"], "name": p["name"], "gruppe": gruppe })
+            }).collect::<Vec<_>>()).unwrap_or_default(),
             "freeDir": paths::free_dir().to_string_lossy(),
             "autostart": truthy(&s["autostart"]),
             "askTools": self.ask_tools.enabled(),
@@ -1200,7 +1220,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         map.get(&key).cloned()
     }
 
-    fn make_agent(&self, folder: &str, rt: Option<&Arc<Runtime>>) -> Arc<Agent> {
+    pub(crate) fn make_agent(&self, folder: &str, rt: Option<&Arc<Runtime>>) -> Arc<Agent> {
         let me = self.me.clone();
         let f = folder.to_string();
         let terminal = rt.map(|r| r.terminal.clone()).unwrap_or_else(|| self.terminal());
@@ -1310,7 +1330,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
     }
 
     /// Laufzeit eines Projekts: Terminal und Beobachtung des Ordners (für Aufträge an die App wie PDF-Umwandlung)
-    fn runtime(&self, folder: &str) -> Arc<Runtime> {
+    pub(crate) fn runtime(&self, folder: &str) -> Arc<Runtime> {
         let key = path_key(folder);
         if let Some(rt) = self.st.lock().runtimes.get(&key).cloned() {
             return rt;
@@ -1650,7 +1670,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         self.open_folder(&Self::free_folder(), "").await
     }
 
-    fn project_base() -> PathBuf {
+    pub(crate) fn project_base() -> PathBuf {
         paths::home().join("ASK-Projekte")
     }
 
@@ -2185,6 +2205,9 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                     return Ok(json!({ "ok": false, "reason": "Nicht bestätigt." }));
                 }
             }
+        }
+        if let Some(r) = self.handle_groups(channel, a).await {
+            return r;
         }
         if let Some(r) = self.handle_extensions(channel, a).await {
             return r;

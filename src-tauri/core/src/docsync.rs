@@ -964,6 +964,61 @@ pub fn join_link(project: &str, link: &str, name: &str, rt: tokio::runtime::Hand
     Ok(rel)
 }
 
+/// Ablage in einer Note von ASK für das Dokument einer Gruppe (E109): (Note, eigene Kennung, Datei im Projekt) → Ablage.
+/// Die App setzt das beim Start, weil die Ablage die Anmeldung bei ASK braucht.
+pub type NoteFactory = Arc<dyn Fn(&str, &str, PathBuf) -> Box<dyn Store> + Send + Sync>;
+
+fn note_factory() -> &'static Mutex<Option<NoteFactory>> {
+    static F: OnceLock<Mutex<Option<NoteFactory>>> = OnceLock::new();
+    F.get_or_init(|| Mutex::new(None))
+}
+
+pub fn set_note_factory(f: NoteFactory) {
+    *note_factory().lock() = Some(f);
+}
+
+fn note_store(note: &str, me: &str, project: &str, rel: &str) -> Result<Box<dyn Store>> {
+    let f = note_factory().lock().clone().ok_or_else(|| anyhow::anyhow!("Nicht bei ASK angemeldet."))?;
+    let local = safe_join(Path::new(project), rel)?;
+    Ok(f(note, me, local))
+}
+
+/// Ein Doc des Projekts mit einer Note der Gruppe teilen (die Note ist schon angelegt). Blockiert.
+pub fn share_note(project: &str, rel: &str, name: &str, note: &str) -> Result<Value> {
+    if find(project, rel).is_some() {
+        bail!("Dieses Doc ist schon geteilt.");
+    }
+    let doc = crate::docs::read(project, rel)?;
+    let me = new_writer();
+    let path = str_of(&doc, "path");
+    let store = note_store(note, &me, project, &path)?;
+    let shared = Shared::create(project, &path, store, &me, name, &str_of(&doc, "content"))?;
+    let info = shared.info();
+    add(shared, json!({ "art": "note", "note": note }));
+    Ok(info)
+}
+
+/// Dokument einer Gruppe öffnen: legt es im Projekt an (oder gibt den Pfad zurück, wenn es schon da ist). Blockiert.
+pub fn join_note(project: &str, note: &str, title: &str, name: &str) -> Result<String> {
+    if let Some(l) = links().iter().find(|l| str_of(l, "note") == note && same_path(&str_of(l, "projekt"), project)) {
+        return Ok(str_of(l, "pfad"));
+    }
+    let title = if title.trim().is_empty() { "Dokument der Gruppe".to_string() } else { take_chars(title, 120) };
+    let rel = free_rel(project, &title)?;
+    let me = new_writer();
+    let store = note_store(note, &me, project, &rel)?;
+    let mut shared = Shared::open(project, &rel, store, &me, name)?;
+    shared.write_local(None)?;
+    let _ = std::fs::remove_file(state_path(project, &rel));
+    add(shared, json!({ "art": "note", "note": note }));
+    Ok(rel)
+}
+
+/// Pfad des Dokuments einer Gruppe im Projekt, falls es schon geöffnet ist
+pub fn note_path(project: &str, note: &str) -> Option<String> {
+    links().iter().find(|l| str_of(l, "note") == note && same_path(&str_of(l, "projekt"), project)).map(|l| str_of(l, "pfad"))
+}
+
 /// Nicht mehr teilen: Das Doc bleibt im Projekt, der geteilte Ordner bleibt für die anderen
 pub fn unshare(project: &str, rel: &str) {
     let mut list = links();
@@ -1019,7 +1074,13 @@ fn load_all(rt: tokio::runtime::Handle) {
         if !valid_writer(&me) || !safe_rel(&rel) || find(&project, &rel).is_some() {
             continue;
         }
-        let store: Box<dyn Store> = if str_of(&l, "art") == "link" {
+        let note = (str_of(&l, "art") == "note").then(|| note_store(&str_of(&l, "note"), &me, &project, &rel));
+        let store: Box<dyn Store> = if let Some(n) = note {
+            match n {
+                Ok(s) => s,
+                Err(_) => continue, // ohne Anmeldung: beim nächsten Start wieder
+            }
+        } else if str_of(&l, "art") == "link" {
             Box::new(crate::msgraph::GraphStore::new(rt.clone(), crate::msgraph::app_token(rt.clone()), &str_of(&l, "laufwerk"), &str_of(&l, "kennung"), &str_of(&l, "link"), &me))
         } else {
             Box::new(FolderStore::new(Path::new(&str_of(&l, "ordner")), &me))
@@ -1034,6 +1095,11 @@ fn load_all(rt: tokio::runtime::Handle) {
             Err(e) => {
                 let store: Box<dyn Store> = Box::new(FolderStore::new(Path::new(&str_of(&l, "ordner")), &me));
                 let mut s = Shared::broken(&project, &rel, store, &me, &name, e.to_string());
+                if str_of(&l, "art") == "note" {
+                    if let Ok(n) = note_store(&str_of(&l, "note"), &me, &project, &rel) {
+                        s.store = n;
+                    }
+                }
                 if str_of(&l, "art") == "link" {
                     s.store = Box::new(crate::msgraph::GraphStore::new(rt.clone(), crate::msgraph::app_token(rt.clone()), &str_of(&l, "laufwerk"), &str_of(&l, "kennung"), &str_of(&l, "link"), &me));
                 }

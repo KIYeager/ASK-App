@@ -1646,3 +1646,39 @@ html[data-theme="dark"][data-accent="pink"] { --acc-soft: #3b2130; --acc-text: #
 .wf-log li.s-bad { color: var(--bad); }
 .agent-link { font-size: 11.5px; }
 @media (prefers-reduced-motion: reduce) { .wf-now li.s-live .wf-arrow, .am-edge.s-live, .am-node.k-root.st-arbeitet rect { animation: none; } }
+
+/* Gruppen (E109): Liste links, Gruppenchat in der Mitte */
+.team-item .team-ic { color: var(--muted); flex: none; }
+.team-unread { margin-left: auto; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--acc); color: #fff; font-size: 11px; font-weight: 650; text-align: center; line-height: 18px; flex: none; }
+.chat-area.team-open > :not(.group-view) { display: none !important; }
+.group-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.team-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.team-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.team-title h1 { font-size: 17px; margin: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.group-warning { margin: 8px 20px 0; font-size: 12.5px; color: var(--bad); }
+.group-messages { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+.group-empty { text-align: center; margin-top: 12vh; }
+.group-msg { display: flex; flex-direction: column; align-items: flex-start; max-width: min(640px, 86%); }
+.group-msg.mine { align-self: flex-end; align-items: flex-end; }
+.group-who { font-size: 12px; font-weight: 650; color: var(--muted); margin: 0 0 3px 4px; }
+.group-msg.ask .group-who { color: var(--acc-text); }
+.group-bubble { padding: 8px 12px; border-radius: 14px; background: var(--pane); border: 1px solid var(--line); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.group-bubble .md > :first-child { margin-top: 0; } .group-bubble .md > :last-child { margin-bottom: 0; }
+.group-msg.mine .group-bubble { background: var(--acc-soft); border-color: var(--acc-line); }
+.group-msg.ask .group-bubble { border-color: var(--acc-line); background: var(--bg); box-shadow: inset 3px 0 0 var(--acc); }
+.group-msg.doc .group-bubble { background: var(--bg); }
+.group-msg.pending .group-bubble { display: inline-flex; align-items: center; gap: 8px; color: var(--acc-text); }
+.group-time { font-size: 11px; color: var(--muted); margin: 3px 6px 0; }
+.group-error { margin: 0 20px; }
+.group-composer { display: flex; gap: 8px; align-items: flex-end; padding: 10px 20px 16px; border-top: 1px solid var(--line); }
+.group-composer textarea { flex: 1; resize: none; min-height: 44px; max-height: 160px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+.group-composer textarea:focus { outline: none; border-color: var(--acc); }
+.people-picker { display: flex; flex-direction: column; gap: 6px; }
+.people-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.people-chips .chip { cursor: pointer; }
+.people-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
+.people-hits .link { display: inline-flex; align-items: center; gap: 6px; }
+.group-members { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.group-members .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); margin-right: 6px; }
+.group-members .dot.on { background: var(--ok); }

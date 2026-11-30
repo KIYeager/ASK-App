@@ -727,6 +727,64 @@ function answerWait(id, value) {
 
 // ASK Docs (ENTSCHEIDE E81): Docs im Speicher, wie docs.rs (?docs=leer: keine)
 const mockDocs = {};
+// Gruppen (E109): Channels von Open WebUI mit gemeinsamem Dokument; @ASK antwortet nach kurzer Zeit
+const ME = 'u-lea';
+const people = [{ id: ME, name: 'Lea Muster' }, { id: 'u-tim', name: 'Tim Keller' }, { id: 'u-sara', name: 'Sara Rossi' }, { id: 'u-noah', name: 'Noah Frei' }];
+const groupDoc = 'docs/projektplan-293.md';
+mockDocs[groupDoc] = { content: '# Projektplan Modul 293\n\n## Ziele\n\n- Startseite mit Navigation\n- Kontaktformular\n\n## Aufgaben\n\n- Tim: Galerie\n- Sara: Formular\n', modified: Date.now() - 600000 };
+let groups = params.get('erst') ? [] : [
+  { id: 'g1', name: 'Projektgruppe 293', unread: 2, last: Date.now() - 4 * 60000, owner: ME, members: [ME, 'u-tim', 'u-sara'],
+    messages: [
+      { id: 'gm0', user: ME, name: 'Lea Muster', text: '📄 Gemeinsames Dokument: «Projektplan Modul 293»', time: Date.now() - 3 * 3600000, doc: true },
+      { id: 'gm1', user: 'u-tim', name: 'Tim Keller', text: 'Ich übernehme die Galerie. Wer macht das Formular?', time: Date.now() - 50 * 60000 },
+      { id: 'gm2', user: 'u-sara', name: 'Sara Rossi', text: 'Ich! Bis Freitag steht es.', time: Date.now() - 45 * 60000 },
+      { id: 'gm3', user: 'u-tim', name: 'Tim Keller', text: '@ASK kannst du im Projektplan die Aufgaben mit Datum ergänzen?', time: Date.now() - 5 * 60000 },
+      { id: 'gm4', user: ME, name: 'ASK', text: '🤖 ASK: Erledigt: Im Projektplan stehen jetzt bei jeder Aufgabe ein Datum und wer sie macht.', time: Date.now() - 4 * 60000, ask: true },
+    ] },
+  { id: 'g2', name: 'Lerngruppe Mathe', unread: 0, last: Date.now() - 2 * 86400000, owner: 'u-noah', members: [ME, 'u-noah'],
+    messages: [{ id: 'gn1', user: 'u-noah', name: 'Noah Frei', text: 'Morgen 14 Uhr in der Bibliothek?', time: Date.now() - 2 * 86400000 }] },
+];
+const groupOut = (g) => ({ id: g.id, name: g.name, unread: g.unread, last: g.last, owner: g.owner, mine: g.owner === ME, folder: `C:\\Users\\lernende\\ASK-Projekte\\Gruppen\\${g.name}` });
+const groupsApi = {
+  groupsList: async () => ({ ok: true, groups: groups.map(groupOut).sort((a, b) => b.last - a.last) }),
+  groupsUsers: async (q) => { record('groupsUsers', q); return { ok: true, users: people.filter((p) => p.id !== ME && p.name.toLowerCase().includes(String(q || '').toLowerCase())) }; },
+  groupsMembers: async (id) => ({ ok: true, members: (groups.find((g) => g.id === id)?.members || []).map((u) => ({ ...people.find((p) => p.id === u), aktiv: u === ME || u === 'u-tim' })) }),
+  groupsMessages: async (id) => ({ ok: true, me: ME, messages: (groups.find((g) => g.id === id)?.messages || []).slice(-60) }),
+  groupsOpen: async (id) => {
+    record('groupsOpen', id);
+    const g = groups.find((x) => x.id === id);
+    if (!g) return { ok: false, reason: 'Die Gruppe gibt es nicht mehr.' };
+    g.unread = 0;
+    return { ok: true, folder: FOLDER, doc: groupDoc, name: g.name, chat: 'c1' };
+  },
+  groupsCreate: async (name, ids) => {
+    record('groupsCreate', name, ids);
+    if (!String(name || '').trim()) return { ok: false, reason: 'Die Gruppe braucht einen Namen.' };
+    const g = { id: `g${Date.now()}`, name: name.trim(), unread: 0, last: Date.now(), owner: ME, members: [ME, ...(ids || [])],
+      messages: [{ id: `gm${Date.now()}`, user: ME, name: 'Lea Muster', text: `📄 Gemeinsames Dokument: «${name.trim()}»`, time: Date.now(), doc: true }] };
+    groups = [g, ...groups];
+    emit('groups:changed', { id: g.id });
+    return { ok: true, group: groupOut(g), folder: FOLDER, doc: groupDoc };
+  },
+  groupsAdd: async (id, ids) => { record('groupsAdd', id, ids); const g = groups.find((x) => x.id === id); if (g) g.members = [...new Set([...g.members, ...ids])]; return { ok: true }; },
+  groupsSend: async (id, text) => {
+    record('groupsSend', id, text);
+    const g = groups.find((x) => x.id === id);
+    if (!g || !String(text || '').trim()) return { ok: false, reason: 'Die Nachricht ist leer.' };
+    const m = { id: `gm${Date.now()}`, user: ME, name: 'Lea Muster', text: text.trim(), time: Date.now() };
+    g.messages = [...g.messages, m];
+    g.last = m.time;
+    const ask = /(^|\W)@ask\b/i.test(text);
+    if (ask) {
+      setTimeout(() => {
+        g.messages = [...g.messages, { id: `gm${Date.now()}`, user: ME, name: 'ASK', text: '🤖 ASK: Ich habe das Dokument angeschaut und unter «Aufgaben» ergänzt, was noch fehlt.', time: Date.now(), ask: true }];
+        mockDocs[groupDoc] = { ...mockDocs[groupDoc], content: `${mockDocs[groupDoc].content}- Noah: Präsentation (ergänzt von ASK)\n`, modified: Date.now() };
+        emit('groups:changed', { id });
+      }, 1500);
+    }
+    return { ok: true, message: m, ask };
+  },
+};
 const mockComments = {};
 let docSeq = 0;
 const docHash = (t) => `h${t.length}-${[...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7)}`;
@@ -893,6 +951,7 @@ export function install() {
     trashList: async () => trash,
     trashRestore: async (key) => { record('trashRestore', key); trash = trash.filter((t) => t.key !== key); return { ok: true }; },
     trashRemove: async (key) => { record('trashRemove', key); trash = trash.filter((t) => t.key !== key); return { ok: true }; },
+    ...groupsApi,
     scheduleList: async () => schedule,
     scheduleSave: async (t) => {
       record('scheduleSave', t);
@@ -904,6 +963,7 @@ export function install() {
     scheduleRemove: async (id) => { schedule = schedule.filter((x) => x.id !== id); return true; },
     scheduleRun: async (id) => { record('scheduleRun', id); return { ok: true }; },
     onSchedule: on('schedule:changed'),
+    onTeamsChanged: on('groups:changed'),
     instructionsGet: async () => ({ ...instructions, free: !!state.free }),
     instructionsSet: async (v) => { record('instructionsSet', v); instructions = { ...instructions, ...v }; return { ok: true }; },
     renameFile: async (rel, name) => { record('renameFile', rel, name); for (const list of Object.values(tree)) for (const e of list) if (e.path === rel) { e.name = name; e.path = rel.replace(/[^\\]+$/, name); } return { ok: true }; },

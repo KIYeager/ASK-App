@@ -8,7 +8,8 @@ const FREE_SHOWN = 8; // Chats ohne Projekt: so viele, bis man «Alle zeigen» w
 
 // Linke Leiste: oben die Chats ohne Projekt (ENTSCHEIDE E78), darunter die Projekte (ein Projekt = ein Arbeitsordner) mit ihren Chats
 export default function Sidebar({ groups, chatId, running, runningChats = [], query, setQuery, renaming, onRenameDone, onNewChat, onOpenChat, onDeleteChat,
-  onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false }) {
+  onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false,
+  teams = [], activeTeam = null, onOpenTeam, onNewTeam }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   const [allFree, setAllFree] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(() => new Set()); // Gruppen, deren «Archiv» offen ist
@@ -88,7 +89,10 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   // ASK Code (E102): nur Code-Sitzungen und nur Projekte; im normalen ASK nur die übrigen Chats
   const ofView = (g) => ({ ...g, chats: (g.chats || []).filter((c) => !!c.code === codeView) });
   const freeGroup = codeView ? null : groups.map(ofView).find((g) => g.free);
-  const projectGroups = groups.filter((g) => !g.free).map(ofView);
+  // Ordner von Gruppen (E109) stehen unter «Gruppen», nicht bei den Projekten
+  const teamFolders = new Set((state.projects || []).filter((p) => p.gruppe).map((p) => String(p.folder).toLowerCase()));
+  const projectGroups = groups.filter((g) => !g.free && !teamFolders.has(String(g.folder).toLowerCase())).map(ofView);
+  const shownTeams = q ? teams.filter((t) => t.name.toLowerCase().includes(q)) : teams;
   const busyIn = (g) => runningChats.some((r) => r.folder && r.folder.toLowerCase() === g.folder.toLowerCase());
   // Chats einer Gruppe: der sichtbare, noch leere Chat steht als «Neuer Chat» zuoberst; die Suche filtert nach Titel
   // Archivierte Chats (aus der Fork) stehen nur unter «Archiv (n)»; die Suche findet sie trotzdem.
@@ -101,7 +105,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   const archivedOf = (g) => (q ? [] : g.chats.filter((c) => c.archived && !(g.current && c.id === chatId)));
   const toggleArchive = (folder) => setArchiveOpen((s) => { const n = new Set(s); if (n.has(folder)) n.delete(folder); else n.add(folder); return n; });
   const chatRow = (g, c) => {
-    const active = g.current && c.id === chatId;
+    const active = !activeTeam && g.current && c.id === chatId; // offene Gruppe (E109): kein Chat aktiv
     if (renamingChat && renamingChat.folder === g.folder && renamingChat.id === c.id) {
       return (
         <li key={c.id} className="chat-item renaming">
@@ -170,6 +174,25 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
             </section>
           );
         })() : null}
+        {!codeView ? (
+          <section className="chat-group teams" aria-label="Gruppen">
+            <div className="side-label">
+              <span>Gruppen</span>
+              <button type="button" id="team-new" className="icon-btn" title="Neue Gruppe: zusammen chatten und an einem Dokument arbeiten" aria-label="Neue Gruppe" onClick={onNewTeam}><Icon name="plus" size={15} /></button>
+            </div>
+            <ul className="chat-items">
+              {shownTeams.map((t) => (
+                <li key={t.id} className={`chat-item team-item${activeTeam === t.id ? ' active' : ''}`} aria-current={activeTeam === t.id ? 'true' : undefined} data-team={t.id}
+                  title={`${t.name}\nGruppenchat mit gemeinsamem Dokument`} onClick={() => onOpenTeam?.(t.id)}>
+                  <Icon name="user" size={13} className="team-ic" />
+                  <span className="ctitle">{t.name}</span>
+                  {t.unread && activeTeam !== t.id ? <span className="team-unread" aria-label={`${t.unread} neu`}>{t.unread > 99 ? '99+' : t.unread}</span> : null}
+                </li>
+              ))}
+              {!shownTeams.length && !q ? <li className="chat-empty">Noch keine Gruppen. Mit + eine anlegen und Leute einladen.</li> : null}
+            </ul>
+          </section>
+        ) : null}
         <div className="side-label">
           <span>Projekte</span>
           <button type="button" className="icon-btn" title="Neues Projekt" aria-label="Neues Projekt" onClick={onNewProject}><Icon name="plus" size={15} /></button>

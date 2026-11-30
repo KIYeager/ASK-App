@@ -13,6 +13,7 @@ import { useSkillCommands } from './components/Knowledge.jsx';
 import { Turn } from './components/Chat.jsx';
 import Guard from './components/Crash.jsx';
 import { QuickSwitcher } from './components/Extras.jsx';
+import GroupView from './components/GroupView.jsx';
 import { HOOKS_PROMPT, agentsOf, applyEvent, buildTurns, changesOf, commandsOf, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
@@ -150,6 +151,11 @@ export default function App() {
   const setTab = useCallback((t) => { tabChosenAt.current = Date.now(); setTabRaw(t); }, []);
   // ASK Docs (ENTSCHEIDE E81): offenes Doc im Reiter und letzte Änderung durch ASK
   const [docPath, setDocPath] = useState('');
+  // Gruppen (E109): Liste aus ASK und die offene Gruppe { id, name, folder, doc, chat, warnung }
+  const [teams, setTeams] = useState([]);
+  const [team, setTeam] = useState(null);
+  const teamRef = useRef(null);
+  teamRef.current = team;
   const [switching, setSwitching] = useState(false); // Ctrl+K
   const [docLive, setDocLive] = useState(null);
   const [verbose, setVerbose] = useState(false);
@@ -505,7 +511,34 @@ export default function App() {
   useEffect(() => { if (free && tab === 'github') setTab('dateien'); }, [free, tab]);
   // Anderes Projekt: dessen Docs, nicht das Doc des vorherigen (E81)
   const folderNow = state?.folder || '';
-  useEffect(() => { setDocPath(''); setDocLive(null); }, [folderNow]);
+  useEffect(() => {
+    // Ordner einer Gruppe: gleich ihr gemeinsames Dokument
+    const t = teamRef.current;
+    setDocPath(t?.doc && t.folder && t.folder.toLowerCase() === folderNow.toLowerCase() ? t.doc : '');
+    setDocLive(null);
+  }, [folderNow]);
+
+  // Gruppen laden: beim Start, alle 30 Sekunden und wenn sich etwas ändert
+  const loggedIn = state?.ask?.state === 'angemeldet';
+  useEffect(() => {
+    if (!loggedIn) return undefined;
+    const load = () => api().groupsList?.().then((r) => { if (r?.ok) setTeams(r.groups || []); }).catch(() => {});
+    load();
+    const t = setInterval(load, 30000);
+    const off = api().onTeamsChanged?.(load);
+    return () => { clearInterval(t); if (typeof off === 'function') off(); };
+  }, [loggedIn]);
+
+  const openTeam = async (id) => {
+    const r = await api().groupsOpen(id);
+    if (!r?.ok) { setDialog({ name: 'terminal', text: r?.reason || 'Die Gruppe lässt sich nicht öffnen.' }); return; }
+    const g = teams.find((x) => x.id === id);
+    const next = { id, name: r.name || g?.name || 'Gruppe', folder: r.folder, doc: r.doc || '', chat: r.chat || '', warnung: r.warnung || '' };
+    setTeam(next);
+    teamRef.current = next;
+    setTeams((all) => all.map((x) => (x.id === id ? { ...x, unread: 0 } : x)));
+    if (next.doc) { setDocPath(next.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); }
+  };
 
   // ---------- Aktionen ----------
 
@@ -624,12 +657,14 @@ export default function App() {
   };
 
   const newChat = async (folder) => {
+    setTeam(null);
     const res = await api().chatNew(folder);
     if (res && res.ok === false && res.reason) setDialog({ name: 'terminal', text: res.reason });
     composer.current?.focus();
   };
 
   const openChat = async (folder, id) => {
+    setTeam(null);
     const res = await api().chatOpen(folder, id);
     if (res && res.ok === false && res.reason) setDialog({ name: 'terminal', text: res.reason });
   };
@@ -1007,12 +1042,21 @@ export default function App() {
             onNewInProject={(folder) => newChat(folder)} state={state} codeView={codeView}
             onSettings={() => setDialog({ name: 'settings' })} onStatus={(name) => setDialog({ name })} onOpen={setDialog}
             update={state.update} onUpdate={() => api().updateAction()}
-            onRefresh={loadChats} />
+            onRefresh={loadChats}
+            teams={teams} activeTeam={team?.id || null} onOpenTeam={openTeam}
+            onNewTeam={() => setDialog({ name: 'group-new', onDone: (r) => { api().groupsList().then((l) => { if (l?.ok) setTeams(l.groups || []); }); if (r?.group?.id) openTeam(r.group.id); } })} />
         ) : <span />}
         {leftOpen ? <div className="resizer" data-panel="chatbar" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Breite der Projekte"
           title="Ziehen: Breite ändern · Doppelklick: Standardbreite" onPointerDown={startResize('chatbar')} onDoubleClick={resetWidth('chatbar')} onKeyDown={keyResize('chatbar')} /> : <span />}
 
-        <section className={`chat-area${!turns.length && !needsLogin ? ' empty' : ''}`}>
+        <section className={`chat-area${!turns.length && !needsLogin ? ' empty' : ''}${team && !needsLogin ? ' team-open' : ''}`}>
+          {team && !needsLogin ? (
+            <GroupView group={team} notice={notice}
+              onDoc={() => { if (team.doc) { setDocPath(team.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); } else notice('Diese Gruppe hat noch kein Dokument.'); }}
+              onMembers={() => setDialog({ name: 'group-members', id: team.id, titel: team.name })}
+              onAsked={() => setTimeout(() => api().groupsOpen(team.id).then((r) => { if (r?.ok && r.chat) setTeam((t) => (t && t.id === team.id ? { ...t, chat: r.chat } : t)); }), 1500)}
+              onAskChat={team.chat ? () => openChat(team.folder, team.chat) : null} />
+          ) : null}
           {needsLogin ? (
             <div id="login-area" className={`login-area${showAskPage ? '' : ' loading'}`}>
               <div className="login-head">

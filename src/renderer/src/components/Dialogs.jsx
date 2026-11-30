@@ -23,6 +23,87 @@ function Dialog({ id, title, wide, full, children, actions, onClose }) {
   );
 }
 
+// Personen aus ASK suchen und auswählen (Gruppen, E109)
+function PeoplePicker({ picked, setPicked, exclude = [] }) {
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState([]);
+  useEffect(() => {
+    if (q.trim().length < 2) { setHits([]); return undefined; }
+    const t = setTimeout(async () => {
+      const r = await api().groupsUsers(q.trim());
+      setHits(r?.ok ? (r.users || []).filter((u) => !exclude.includes(u.id) && !picked.some((p) => p.id === u.id)) : []);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, picked, exclude]);
+  return (
+    <div className="people-picker">
+      {picked.length ? (
+        <div className="people-chips">
+          {picked.map((p) => <button key={p.id} type="button" className="chip on" title="Entfernen" onClick={() => setPicked(picked.filter((x) => x.id !== p.id))}>{p.name} ×</button>)}
+        </div>
+      ) : null}
+      <input id="people-search" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name suchen (mindestens 2 Buchstaben)" aria-label="Person suchen" spellCheck={false} />
+      {hits.length ? (
+        <ul className="people-hits" role="listbox">
+          {hits.map((u) => <li key={u.id}><button type="button" className="link" onClick={() => { setPicked([...picked, u]); setQ(''); }}><Icon name="plus" size={13} /> {u.name}</button></li>)}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function GroupNewDialog({ dialog, onClose }) {
+  const [name, setName] = useState('');
+  const [picked, setPicked] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const create = async () => {
+    setBusy(true); setError('');
+    const r = await api().groupsCreate(name, picked.map((p) => p.id));
+    setBusy(false);
+    if (!r?.ok) { setError(r?.reason || 'Die Gruppe liess sich nicht anlegen.'); return; }
+    dialog?.onDone?.(r);
+    onClose();
+  };
+  return (
+    <Dialog id="dlg-group" title="Neue Gruppe" onClose={onClose}
+      actions={<><button type="button" className="btn" onClick={onClose}>Abbrechen</button><button id="group-create" type="button" className="btn primary" disabled={busy || !name.trim()} onClick={create}>{busy ? 'Legt an …' : 'Gruppe anlegen'}</button></>}>
+      <p>Eine Gruppe ist ein Gruppenchat in ASK mit einem gemeinsamen Dokument. Alle sehen sie auch im Browser und auf dem Handy. Schreibt jemand <strong>@ASK</strong>, hilft ASK mit, auch im Dokument.</p>
+      <input id="group-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, z. B. Projektgruppe 293" aria-label="Name der Gruppe" maxLength={80} autoFocus />
+      <h2>Mitglieder</h2>
+      <PeoplePicker picked={picked} setPicked={setPicked} />
+      {error ? <p className="error">{error}</p> : null}
+    </Dialog>
+  );
+}
+
+function GroupMembersDialog({ dialog, onClose }) {
+  const [members, setMembers] = useState(null);
+  const [picked, setPicked] = useState([]);
+  const [error, setError] = useState('');
+  const load = () => api().groupsMembers(dialog.id).then((r) => setMembers(r?.ok ? r.members || [] : []));
+  useEffect(() => { load(); }, [dialog.id]);
+  const add = async () => {
+    setError('');
+    const r = await api().groupsAdd(dialog.id, picked.map((p) => p.id));
+    if (!r?.ok) { setError(r?.reason || 'Hinzufügen ging nicht. Nur wer die Gruppe angelegt hat, kann Leute einladen.'); return; }
+    setPicked([]);
+    load();
+  };
+  return (
+    <Dialog id="dlg-group-members" title={`Mitglieder · ${dialog.titel || ''}`} onClose={onClose}
+      actions={<button id="group-add" type="button" className="btn primary" disabled={!picked.length} onClick={add}>Einladen</button>}>
+      <ul className="group-members">
+        {(members || []).map((m) => <li key={m.id}><span className={`dot${m.aktiv ? ' on' : ''}`} aria-hidden="true" /> {m.name}</li>)}
+        {members && !members.length ? <li className="muted">Keine Mitglieder gefunden.</li> : null}
+      </ul>
+      <h2>Einladen</h2>
+      <PeoplePicker picked={picked} setPicked={setPicked} exclude={(members || []).map((m) => m.id)} />
+      {error ? <p className="error">{error}</p> : null}
+    </Dialog>
+  );
+}
+
 // «Neu in ASK» nach einem Update (ENTSCHEIDE E65): Text aus dem Release, Zeilen als Absätze
 function WhatsNewDialog({ info, onClose }) {
   const lines = String(info?.text || '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
@@ -441,6 +522,8 @@ export default function Dialogs({ state, dialog, setDialog, selected, startError
       {name === 'url' ? <UrlDialog state={state} /> : null}
       {name === 'start' ? <ProjectDialog state={state} first error={startError} /> : null}
       {name === 'project' ? <ProjectDialog state={state} onResult={close} onClose={close} /> : null}
+      {name === 'group-new' ? <GroupNewDialog dialog={dialog} onClose={close} /> : null}
+      {name === 'group-members' ? <GroupMembersDialog dialog={dialog} onClose={close} /> : null}
       {name === 'ask' ? <AskDialog state={state} onClose={close} onToken={() => setDialog({ name: 'ask-token' })} /> : null}
       {name === 'terminal' ? <TerminalDialog state={state} text={dialog.text} onClose={close} /> : null}
       {name === 'github' ? <GithubDialog onClose={close} free={!!state.free} /> : null}
