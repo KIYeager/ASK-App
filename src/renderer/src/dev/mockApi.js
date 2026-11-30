@@ -10,6 +10,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 import uiPrelude from '../../../../resources/ask-ui/vorspann.html?raw';
 
 const params = new URLSearchParams(location.search);
+// Aufrufe der Attrappe, für die Klicktests (tests/ui): window.__mockCalls
+const mockCalls = [];
+const record = (name, ...args) => { mockCalls.push({ name, args }); };
+window.__mockCalls = mockCalls;
 
 const FOLDER = 'C:\\Users\\lernende\\ASK-Projekte\\Haushaltsbudget';
 const stats = (t) => ({ tokens: t, genMs: t * 7, totalMs: t * 9, firstMs: 600, promptTokens: 4200 });
@@ -169,6 +173,7 @@ const entryOf = (id) => [...freeChats, ...projects.flatMap((x) => x.chats)].find
 const titleOf = (id) => entryOf(id)?.title || '';
 const runningList = () => [...store.values()].filter((c) => c.running).map((c) => ({ folder: c.folder, id: c.id, title: titleOf(c.id) }));
 const chatState = (c) => ({ id: c.id, title: titleOf(c.id), running: c.running, started: c.running ? c.started : 0, goal: null, pinned: !!entryOf(c.id)?.pinned,
+  learn: !!c.learn, loop: c.loop || null,
   context: c.items.length ? { tokens: 900 + c.items.length * 2400, estimated: false, limit: 131072 } : null });
 // Sichtbaren Chat wechseln (wie show_agent im Hauptprozess)
 function show(id, folder) {
@@ -233,6 +238,9 @@ async function demoRun(c, text) {
     return finish({ failed: true });
   }
   if (c.folder === FREE) return demoFree(c, ev, pause, finish, text);
+  if (/mehrere fragen/i.test(text)) return demoMulti(c, ev, ask, finish);
+  if (/datei schreiben/i.test(text)) return demoDiff(c, ev, ask, finish);
+  if (/lange arbeit/i.test(text)) return demoLong(c, ev, pause, finish);
   if (state.mode === 'plan') return demoPlan(c, ev, pause, finish);
   ev({ type: 'assistant-start' });
   for (const w of 'Ich räume den Ordner auf. '.split(' ')) { ev({ type: 'reasoning', text: `${w} ` }); await pause(40); }
@@ -267,6 +275,38 @@ async function demoRun(c, text) {
   ev({ type: 'changes', snapshot: 's2', changes: { added: [], changed: [], removed: denied ? [] : ['entwurf_alt.xlsx'], counts: [0, 0, denied ? 0 : 1] } });
   return finish();
 }
+// Aus der Fork: mehrere Fragen in einer Karte, Rückfrage mit Vorschau, langer Auftrag zum Steuern
+async function demoMulti(c, ev, ask, finish) {
+  const fragen = [{ frage: 'Welche Farbe?', optionen: ['Blau', 'Grün'] }, { frage: 'Welcher Titel?', optionen: [] }, { frage: 'Mit Fusszeile?', optionen: ['Ja', 'Nein'] }];
+  ev({ type: 'tool-start', id: 'mq', name: 'frage_stellen', label: 'Frage', detail: 'Website' });
+  const answer = await ask('mq', { type: 'question', id: 'mq', frage: 'Website', optionen: [], fragen });
+  ev({ type: 'question-end', id: 'mq', answer });
+  ev({ type: 'tool-end', id: 'mq', ok: true, summary: 'beantwortet', output: answer });
+  ev({ type: 'assistant-start' });
+  ev({ type: 'assistant-end', content: 'Danke für die Antworten.', stats: stats(20) });
+  return finish();
+}
+async function demoDiff(c, ev, ask, finish) {
+  ev({ type: 'tool-start', id: 'dw', name: 'write_file', label: 'Schreiben', detail: 'index.html' });
+  const a = await ask('pd', { type: 'approval', id: 'pd', kind: 'datei', title: 'Datei ändern?', detail: 'index.html', reason: '',
+    diff: { path: 'index.html', diff: '  <h1>Hallo</h1>\n- <p>alt</p>\n+ <p>neu</p>', added: 1, removed: 1, new: false } });
+  ev({ type: 'approval-end', id: 'pd', answer: a && !String(a).startsWith('no') ? a : 'no' });
+  ev({ type: 'tool-end', id: 'dw', ok: a === 'yes' || a === 'task', summary: String(a).startsWith('no:') ? 'abgelehnt mit Hinweis' : a === 'no' ? 'abgelehnt' : '1 Zeile', output: '' });
+  ev({ type: 'assistant-start' });
+  ev({ type: 'assistant-end', content: 'Fertig.', stats: stats(20) });
+  return finish();
+}
+async function demoLong(c, ev, pause, finish) {
+  ev({ type: 'tool-start', id: 'lg', name: 'run_command', label: 'Befehl', detail: 'ping -n 30 127.0.0.1' });
+  for (let i = 0; i < 40 && !c.stopped; i++) await pause(100);
+  ev({ type: 'tool-end', id: 'lg', ok: !c.stopped, summary: c.stopped ? 'abgebrochen' : '', output: '' });
+  return finish(c.stopped ? { stopped: true, steerLeft: c.steerLeft || [] } : {});
+}
+// Papierkorb und geplante Aufgaben der Attrappe
+let trash = [{ key: '1_alt', folder: FOLDER, id: 'alt', title: 'Alter Chat', deletedAt: Date.now() - 2 * 86400000, days: 28 }];
+let schedule = [{ id: 'g1', name: 'Wochenplan', auftrag: 'Schreib den Wochenplan', ordner: FOLDER, art: 'woechentlich', zeit: '07:30', tage: [1], an: true, plan: 'Mo um 07:30', naechster: Date.now() + 86400000 }];
+let instructions = { global: 'Antworte kurz.', project: '' };
+
 // Chat ohne Projekt: nur eine Antwort, keine Werkzeuge
 async function demoFree(c, ev, pause, finish, text) {
   const reply = /bild/i.test(text) ? 'Hier ist dein Bild. Soll ich etwas daran ändern?'
@@ -604,7 +644,7 @@ export function install() {
     setPrefs: async (v) => { state = { ...state, prefs: { ...state.prefs, ...v } }; push(); },
     whatsNewSeen: async () => { state = { ...state, whatsNew: null }; push(); },
     usageGet: async (withAsk = true) => (withAsk ? (await wait(600), { ...mockUsage(), ask: params.get('ohneask') ? null : { webChats: 42, webChats30: 12 } }) : { ...mockUsage(), ask: null }),
-    chatRewind: async () => ({ ok: true, text: 'Räum den Ordner auf', attachments: [] }),
+    chatRewind: async (time = null) => { record('chatRewind', time); return { ok: true, text: 'Räum den Ordner auf', attachments: [] }; },
     chatRename: async (_f, id, title) => { const c = projects.flatMap((p) => p.chats).find((x) => x.id === id); if (c) c.title = title; return true; },
     chatPin: async (_f, id, on) => { const c = projects.flatMap((p) => p.chats).find((x) => x.id === id); if (c) c.pinned = on; return true; },
     chatSearch: async (q) => (/proxmox|budget/i.test(q) ? [{ folder: FOLDER, name: 'Haushaltsbudget', id: 'c2', title: 'Budgetplan 2027', updated: Date.now(), snippets: ['Person: Budget für 2027 aufstellen …'] }] : []),
@@ -639,7 +679,53 @@ export function install() {
       })();
       return { ok: true, id };
     },
-    chatSend: async (text) => { const c = chatOf(state.chat.id); if (c.running) return { ok: false, reason: 'Es läuft schon ein Auftrag.' }; demoRun(c, text); return { ok: true }; },
+    chatSend: async (text, files, kept, options = {}) => { record('chatSend', text, options); const c = chatOf(state.chat.id); if (c.running) return { ok: false, reason: 'Es läuft schon ein Auftrag.' }; demoRun(c, text); return { ok: true }; },
+    // Aus der Fork (E91–E97)
+    chatLearn: async (on) => { record('chatLearn', on); const c = chatOf(state.chat.id); c.learn = !!on; state = { ...state, chat: chatState(c) }; push(); return true; },
+    chatReview: async (focus) => {
+      record('chatReview', focus);
+      const c = chatOf(state.chat.id);
+      const id = `review-${Date.now()}`;
+      const time = Date.now();
+      const ev = (e) => emit('chat:event', { ...e, chatId: c.id, folder: c.folder });
+      ev({ type: 'btw-start', id, question: focus ? `/review ${focus}` : '/review', time, kind: 'review' });
+      setTimeout(() => ev({ type: 'btw-end', id, question: '/review', time, kind: 'review', text: '**Urteil:** in Ordnung\n**Probleme:** keine', error: '' }), 200);
+      return { ok: true };
+    },
+    chatSteer: async (text) => {
+      record('chatSteer', text);
+      const c = chatOf(state.chat.id);
+      if (!c.running) return false;
+      emit('chat:event', { type: 'user', auto: true, steer: true, text, chatId: c.id, folder: c.folder });
+      return true;
+    },
+    chatLoop: async (every, text) => { record('chatLoop', every, text); const c = chatOf(state.chat.id); c.loop = { text, every: 600000, runs: 1, max: 50 }; state = { ...state, chat: chatState(c) }; push(); demoRun(c, text); return { ok: true }; },
+    chatLoopStop: async () => { record('chatLoopStop'); const c = chatOf(state.chat.id); c.loop = null; state = { ...state, chat: chatState(c) }; push(); },
+    chatArchive: async (_f, id, on) => { record('chatArchive', id, on); const e = entryOf(id); if (e) e.archived = !!on; emit('groups'); return true; },
+    chatFileDiff: async (snap, rel) => { record('chatFileDiff', snap, rel); return { ok: true, diff: `- alte Zeile in ${rel}\n+ neue Zeile`, added: 1, removed: 1, existed: true, exists: true }; },
+    chatRevertFile: async (snap, rel) => { record('chatRevertFile', snap, rel); return { ok: true }; },
+    trashList: async () => trash,
+    trashRestore: async (key) => { record('trashRestore', key); trash = trash.filter((t) => t.key !== key); return { ok: true }; },
+    trashRemove: async (key) => { record('trashRemove', key); trash = trash.filter((t) => t.key !== key); return { ok: true }; },
+    scheduleList: async () => schedule,
+    scheduleSave: async (t) => {
+      record('scheduleSave', t);
+      if (!t.name || !t.auftrag || !t.ordner) return { ok: false, reason: 'Name und Auftrag fehlen.' };
+      const task = { ...t, id: t.id || `g${Date.now()}`, plan: t.art === 'intervall' ? `alle ${t.minuten} Min.` : `${t.zeit}`, naechster: Date.now() + 3600000 };
+      schedule = schedule.some((x) => x.id === task.id) ? schedule.map((x) => (x.id === task.id ? task : x)) : [...schedule, task];
+      return { ok: true, task };
+    },
+    scheduleRemove: async (id) => { schedule = schedule.filter((x) => x.id !== id); return true; },
+    scheduleRun: async (id) => { record('scheduleRun', id); return { ok: true }; },
+    onSchedule: on('schedule:changed'),
+    instructionsGet: async () => ({ ...instructions, free: !!state.free }),
+    instructionsSet: async (v) => { record('instructionsSet', v); instructions = { ...instructions, ...v }; return { ok: true }; },
+    renameFile: async (rel, name) => { record('renameFile', rel, name); for (const list of Object.values(tree)) for (const e of list) if (e.path === rel) { e.name = name; e.path = rel.replace(/[^\\]+$/, name); } return { ok: true }; },
+    deleteFile: async (rel) => { record('deleteFile', rel); for (const k of Object.keys(tree)) tree[k] = tree[k].filter((e) => e.path !== rel); return { ok: true }; },
+    makeFolder: async (dir, name) => { record('makeFolder', dir, name); (tree[dir] ||= []).unshift({ path: dir ? `${dir}\\${name}` : name, name, dir: true, size: 0, modified: Date.now() }); return { ok: true }; },
+    downloadFile: async (rel) => { record('downloadFile', rel); return { ok: true, path: `C:\\Users\\lernende\\Downloads\\${rel.split('\\').pop()}` }; },
+    modAsk: async () => ({ ok: true, text: 'Antwort für den Mod' }),
+    skillsImportFolder: async () => ({ ok: false, reason: 'Importieren geht nur in der App.' }),
     // Rückgängig und Wiederherstellen wie in der App: Ereignis an den sichtbaren Chat
     chatUndo: async (snap) => { emit('chat:event', { type: 'undo', snapshot: snap, text: 'Rückgängig gemacht: 3 Dateien auf den Stand vor dem Auftrag gesetzt.', redo: `v-${snap}`, chatId: state.chat.id, folder: state.folder }); return { ok: true }; },
     chatRedo: async (id) => { emit('chat:event', { type: 'redo', redo: id, snapshots: [id.slice(2)], later: [], text: 'Wiederhergestellt: 3 Dateien wieder auf dem Stand vor dem Rückgängig.', chatId: state.chat.id, folder: state.folder }); return { ok: true }; }, chatStop: async () => stopChat(state.chat.id), chatStopChat: async (_f, id) => { stopChat(id); return true; },
@@ -664,7 +750,7 @@ export function install() {
       emit('chat:event', { type: 'notice', text: 'Der Chat ist lang geworden: Ältere Aufträge gehen ab hier als Zusammenfassung an das Modell. Du siehst weiterhin den ganzen Verlauf.', chatId: c.id, folder: c.folder });
       return { ok: true };
     },
-    chatGoal: async () => {}, chatApprove: async (id, a) => answerWait(id, a), chatAnswer: async (id, t) => answerWait(id, t),
+    chatGoal: async () => {}, chatApprove: async (id, a) => { record('chatApprove', id, a); return answerWait(id, a); }, chatAnswer: async (id, t) => { record('chatAnswer', id, t); return answerWait(id, t); },
     ...ghMock,
     chatNew: async (folder) => { show(`neu${Date.now()}`, folder || state.folder); return { ok: true }; },
     chatGroups: async () => [{ folder: FREE, name: 'Chats', color: '', free: true, missing: false, current: state.folder === FREE, chats: [...freeChats] },

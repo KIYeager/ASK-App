@@ -405,7 +405,15 @@ fn skill_lesen(a: &Value, ctx: &MemoryToolCtx) -> Result<ToolOutput> {
         let tail = if names.is_empty() { " Es gibt noch keine eigenen Skills.".to_string() } else { format!(" Vorhanden: {}", names.join(", ")) };
         return Ok(ToolOutput::new(false, format!("Keinen Skill «{name}» gefunden.{tail}"), "nicht gefunden"));
     };
-    let mut out = ToolOutput::new(true, format!("Skill «{}»: {}\n\n{}", s.slug, s.description, s.body), format!("{} gelesen", s.slug));
+    // Zusatzdateien (aus der Fork): ins Projekt kopieren, damit das Modell sie mit read_file und run_command benutzt
+    let extras = skills.copy_extras(&s, &ctx.folder).unwrap_or_default();
+    let tail = if extras.is_empty() { String::new() } else if ctx.folder.is_empty() {
+        format!("\n\nZu diesem Skill gehören Zusatzdateien ({}); sie stehen nur in einem Projekt bereit.", extras.join(", "))
+    } else {
+        format!("\n\nZusatzdateien dieses Skills, im Projekt unter .ask/{}/{}/ (lesen mit read_file, Skripte mit run_command ausführen, Vorlagen kopieren statt ändern):\n{}",
+            crate::skills::PROJECT_DIR, s.slug, extras.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n"))
+    };
+    let mut out = ToolOutput::new(true, format!("Skill «{}»: {}\n\n{}{tail}", s.slug, s.description, s.body), format!("{} gelesen", s.slug));
     out.display = Some(format!("{}\n\n{}", s.description, take_chars(&s.body, 3000)));
     Ok(out)
 }

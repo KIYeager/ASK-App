@@ -1,6 +1,6 @@
 # Chats auf allen Geräten: Testanleitung
 
-Gilt für die Beta mit ENTSCHEIDE E91. Gespielt wird mit dem echten ASK, der App am Laptop und ASK im Browser oder am Handy.
+Gilt für die Beta mit ENTSCHEIDE E99. Gespielt wird mit dem echten ASK, der App am Laptop und ASK im Browser oder am Handy.
 
 ## Vorbereitung
 

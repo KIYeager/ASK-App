@@ -1,4 +1,4 @@
-//! Chats über ASK abgleichen (ENTSCHEIDE E91): Jeder Chat der App liegt auch als Chat in ASK (Open WebUI), damit er
+//! Chats über ASK abgleichen (ENTSCHEIDE E99): Jeder Chat der App liegt auch als Chat in ASK (Open WebUI), damit er
 //! auf allen Geräten derselbe ist, im Browser, am Handy und auf einem anderen Laptop. Chats ohne Projekt liegen in
 //! ASK in der normalen Chatliste, Chats eines Projekts in einem Ordner mit dem Namen des Projekts. Umgekehrt holt
 //! die App Chats aus ASK: aus der Chatliste in «Chats», aus dem Ordner eines Projekts in dieses Projekt.

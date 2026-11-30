@@ -36,7 +36,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["full"] }
 url = "2"
 percent-encoding = "2"
-tauri = { version = "2", features = ["unstable", "devtools", "image-png", "image-ico"] }
+tauri = { version = "2", features = ["unstable", "devtools", "image-png", "image-ico", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"

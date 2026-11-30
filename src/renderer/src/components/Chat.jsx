@@ -2,7 +2,7 @@ import { memo, useState } from 'react';
 import Icon, { TOOL_ICONS } from './Icon.jsx';
 import Markdown from './Markdown.jsx';
 import AnswerText from './UiBlocks.jsx';
-import { groupTitle, statsText } from '../lib/chatModel.mjs';
+import { groupTitle, joinAnswers, statsText } from '../lib/chatModel.mjs';
 import { baseName, extOf, fileBadge, fileUrl } from '../lib/format.js';
 import { parseSourceLink } from '../lib/md.mjs';
 import { errorDetails, errorHelp } from '../lib/errorHelp.mjs';
@@ -25,7 +25,7 @@ function Attachments({ list, ctx }) {
   );
 }
 
-function UserMessage({ entry, ctx, editable }) {
+function UserMessage({ entry, ctx, editable, last }) {
   return (
     <div className="msg user">
       <div className="bubble">
@@ -33,13 +33,14 @@ function UserMessage({ entry, ctx, editable }) {
         <Attachments list={entry.attachments} ctx={ctx} />
       </div>
       {editable ? (
-        // Nur die letzte Eingabe, nur ohne laufenden Auftrag (ENTSCHEIDE E36)
+        // Jede Eingabe, nur ohne laufenden Auftrag (E36; frühere Nachrichten aus der Fork). Bei einer früheren
+        // Nachricht fallen die späteren Aufträge weg; ASK fragt vorher.
         <div className="user-actions">
-          <button type="button" className="ghost-btn user-edit" title="Die Nachricht zurücknehmen und im Eingabefeld ändern" onClick={() => ctx.editLast(false)}>
+          <button type="button" className="ghost-btn user-edit" title={last ? 'Die Nachricht zurücknehmen und im Eingabefeld ändern' : 'Ab hier neu beginnen: Die Nachricht kommt ins Eingabefeld, spätere Aufträge fallen weg'} onClick={() => ctx.editLast(false, last ? undefined : entry.time)}>
             <Icon name="pen" size={13} /> Bearbeiten
           </button>
-          <button type="button" className="ghost-btn user-resend" title="Die Nachricht zurücknehmen und gleich nochmals senden" disabled={!!ctx.blocker} onClick={() => ctx.editLast(true)}>
-            <Icon name="reload" size={13} /> Neu senden
+          <button type="button" className="ghost-btn user-resend" title="Nochmals erzeugen, mit dem Modell und Denkaufwand, die unten gewählt sind" disabled={!!ctx.blocker} onClick={() => ctx.editLast(true, last ? undefined : entry.time)}>
+            <Icon name="reload" size={13} /> Neu erzeugen
           </button>
         </div>
       ) : null}
@@ -192,7 +193,7 @@ function Reasoning({ text, verbose }) {
 function WorkCard({ turn, ctx }) {
   const [userOpen, setUserOpen] = useState(null);
   // Eingeklappt ab vier Schritten, sobald der Auftrag fertig ist; Ctrl+O klappt alles auf
-  const auto = turn.running || turn.toolCount < 4 || turn.pending || ctx.verbose;
+  const auto = turn.running || turn.toolCount < 4 || turn.pending || ctx.verbose || !!ctx.state?.prefs?.stepsOpen; // «Schritte offen zeigen» (E97)
   const open = userOpen ?? auto;
   const parts = [];
   if (turn.toolCount) parts.push(`${turn.toolCount} ${turn.toolCount === 1 ? 'Arbeitsschritt' : 'Arbeitsschritte'}`);
@@ -214,6 +215,7 @@ function WorkCard({ turn, ctx }) {
             if (s.type === 'group') return <GroupRow key={s.key} step={s} ctx={ctx} />;
             if (s.type === 'approval') return <Approval key={s.entry.key} entry={s.entry} ctx={ctx} />;
             if (s.type === 'question') return <Question key={s.entry.key} entry={s.entry} ctx={ctx} />;
+            if (s.type === 'auto' && s.entry.steer) return <div key={s.entry.key} className="msg steer"><Icon name="chat" size={13} /> <span className="muted">Du, während ASK arbeitet:</span> {s.entry.steer}</div>;
             if (s.type === 'auto') return <div key={s.entry.key} className="msg notice auto"><Icon name="reload" size={13} /> Weiter am Ziel …</div>;
             return <Thought key={s.entry.key} entry={s.entry} ctx={ctx} />;
           })}
@@ -287,8 +289,44 @@ function Sources({ entry, ctx }) {
   );
 }
 
+// Eine Datei unter einem Auftrag (aus der Fork): Änderung ansehen, nur diese Datei zurücksetzen
+function ChangedFile({ path, kind, snapshot, reverted, canRevert, ctx }) {
+  const [diff, setDiff] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const show = async () => {
+    if (diff) { setDiff(null); return; }
+    let res;
+    try { res = await api().chatFileDiff(snapshot, path); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+    setDiff(res?.ok ? res : { error: res?.reason || 'Die Änderung lässt sich nicht zeigen.' });
+  };
+  const revert = async () => {
+    setBusy(true);
+    let res;
+    try { res = await api().chatRevertFile(snapshot, path); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+    setBusy(false);
+    if (!res?.ok) ctx.notice?.(res?.reason || 'Nicht zurückgesetzt.');
+    else { setDiff(null); ctx.reload?.(); }
+  };
+  return (
+    <li className={`changed-file ${kind}${reverted ? ' reverted' : ''}`}>
+      <span className={`mark ${kind}`}>{{ neu: 'neu', geaendert: 'geändert', geloescht: 'gelöscht' }[kind]}</span>
+      <button type="button" className="fname" onClick={() => ctx.openFile(path)} disabled={kind === 'geloescht'}>{path.replaceAll('\\', '/')}</button>
+      {reverted ? <span className="muted">zurückgesetzt</span> : (
+        <span className="cf-actions">
+          <button type="button" className="ghost-btn" onClick={show}>{diff ? 'Ausblenden' : 'Änderung ansehen'}</button>
+          {canRevert ? <button type="button" className="ghost-btn" disabled={busy} title="Nur diese Datei auf den Stand vor dem Auftrag zurücksetzen" onClick={revert}><Icon name="undo" size={12} /> Zurücksetzen</button> : null}
+        </span>
+      )}
+      {diff ? (diff.error ? <div className="btw-error">{diff.error}</div>
+        : diff.binary ? <div className="muted">Keine Textdatei, der Vergleich geht hier nicht.</div>
+          : <DiffView diff={diff.diff || '(keine Änderung mehr)'} />) : null}
+    </li>
+  );
+}
+
 function Changes({ entry, ctx }) {
   const c = entry.changes;
+  const [open, setOpen] = useState(false);
   const [changed, added, removed] = c.counts || [c.changed.length, c.added.length, c.removed.length];
   const parts = [];
   if (added) parts.push(`${added} neu`);
@@ -299,19 +337,34 @@ function Changes({ entry, ctx }) {
   // Rückgängig geht bei jedem Auftrag mit Sicherung; bei früheren setzt es auch alles danach zurück
   const latest = ctx.undoSnapshot === entry.snapshot;
   const canUndo = !entry.undone && !!entry.snapshot && !ctx.running;
+  const reverted = new Set((c.reverted || []).map((p) => String(p)));
+  const rows = [...c.added.map((p) => [p, 'neu']), ...c.changed.map((p) => [p, 'geaendert']), ...c.removed.map((p) => [p, 'geloescht'])];
   return (
-    <div className={`msg changes${entry.undone ? ' undone' : ''}${latest ? ' latest' : ''}`} title={title}>
-      <Icon name="file" size={14} />
-      <span className="sum">Dateien: {parts.join(', ')}</span>
-      <span className="names">
-        {names.slice(0, 3).map((n, i) => <span key={n}>{i ? ', ' : ''}<button type="button" className="fname" onClick={() => ctx.openFile(n)}>{baseName(n)}</button></span>)}
-        {names.length > 3 ? ` und ${names.length - 3} weitere` : ''}
-      </span>
-      {entry.undone ? <span className="muted undone-label">rückgängig gemacht</span> : null}
-      <button type="button" className="undo-btn ghost-btn" hidden={!canUndo} title={latest ? 'Ordner auf den Stand vor diesem Auftrag zurücksetzen' : 'Ordner auf den Stand vor diesem Auftrag zurücksetzen, mit allem danach'}
-        onClick={() => ctx.undo(entry.snapshot)}>
-        <Icon name="undo" size={14} /> Rückgängig
-      </button>
+    <div className={`msg changes${entry.undone ? ' undone' : ''}${latest ? ' latest' : ''}${open ? ' open' : ''}`} title={open ? undefined : title}>
+      <div className="changes-head">
+        <Icon name="file" size={14} />
+        <span className="sum">Dateien: {parts.join(', ')}</span>
+        <span className="names">
+          {names.slice(0, 3).map((n, i) => <span key={n}>{i ? ', ' : ''}<button type="button" className="fname" onClick={() => ctx.openFile(n)}>{baseName(n)}</button></span>)}
+          {names.length > 3 ? ` und ${names.length - 3} weitere` : ''}
+        </span>
+        {entry.undone ? <span className="muted undone-label">rückgängig gemacht</span> : null}
+        {!entry.undone && entry.snapshot ? (
+          <button type="button" className="ghost-btn files-toggle" aria-expanded={open} title="Jede Datei einzeln ansehen oder zurücksetzen" onClick={() => setOpen(!open)}>
+            <Icon name={open ? 'chevDown' : 'chevRight'} size={12} /> Dateien
+          </button>
+        ) : null}
+        <button type="button" className="undo-btn ghost-btn" hidden={!canUndo} title={latest ? 'Ordner auf den Stand vor diesem Auftrag zurücksetzen' : 'Ordner auf den Stand vor diesem Auftrag zurücksetzen, mit allem danach'}
+          onClick={() => ctx.undo(entry.snapshot)}>
+          <Icon name="undo" size={14} /> Rückgängig
+        </button>
+      </div>
+      {open ? (
+        <ul className="changed-files">
+          {rows.map(([p, kind]) => <ChangedFile key={`${kind}:${p}`} path={p} kind={kind} snapshot={entry.snapshot} reverted={reverted.has(p)} canRevert={!ctx.running} ctx={ctx} />)}
+          {names.length < (changed + added + removed) ? <li className="muted">Nur die ersten 50 je Art sind aufgeführt.</li> : null}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -322,17 +375,31 @@ function Stats({ entry }) {
   return <div className="msg stats" title={s.title}><Icon name="spark" size={12} /> {s.text}</div>;
 }
 
-const ANSWER_TEXT = { yes: 'Erlaubt', always: 'Erlaubt für diesen Chat', no: 'Abgelehnt' };
+const ANSWER_TEXT = { yes: 'Erlaubt', always: 'Erlaubt für diesen Chat', task: 'Erlaubt für diesen Auftrag', no: 'Abgelehnt' };
+
+// Vorschau einer Dateiänderung mit + und − (aus der Fork); auch für «Änderung ansehen» nach dem Auftrag
+export function DiffView({ diff }) {
+  return (
+    <pre className="diff-view" aria-label="Vorschau der Änderung">
+      {String(diff || '').split('\n').map((l, i) => (
+        <span key={i} className={l.startsWith('+ ') ? 'add' : l.startsWith('- ') ? 'del' : 'same'}>{l}{'\n'}</span>
+      ))}
+    </pre>
+  );
+}
 
 function Approval({ entry, ctx }) {
+  const [hinting, setHinting] = useState(false);
+  const [hint, setHint] = useState('');
   if (entry.answer) {
     return (
       <div className={`msg approval done ${entry.answer === 'no' ? 'no' : 'yes'}`}>
         <Icon name={entry.answer === 'no' ? 'close' : 'check'} size={14} />
-        <span>{ANSWER_TEXT[entry.answer]}:</span> <span className="arg">{entry.detail || entry.title}</span>
+        <span>{ANSWER_TEXT[entry.answer] || ANSWER_TEXT.yes}:</span> <span className="arg">{entry.detail || entry.title}</span>
       </div>
     );
   }
+  const d = entry.diff;
   return (
     <div className="msg approval open" role="group" aria-label={entry.title}>
       <span className="ic"><Icon name="alert" size={18} /></span>
@@ -341,10 +408,77 @@ function Approval({ entry, ctx }) {
         {entry.detail ? <code className="cmdline">{entry.detail}</code> : null}
         {entry.reason ? <div className="reason">{entry.reason}</div> : null}
         {entry.reviewed ? <div className="reviewed"><Icon name="shield" size={12} /> Von ASK geprüft</div> : null}
-        <div className="btns">
-          <button type="button" className="btn primary" onClick={() => ctx.approve(entry.id, 'yes')}>Erlauben</button>
-          <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'always')}>Immer in diesem Chat</button>
-          <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'no')}>Ablehnen</button>
+        {d ? (
+          <div className="approval-diff">
+            <div className="muted">{d.new ? 'Neue Datei' : 'Änderung'}: <span className="add-n">+{d.added}</span> <span className="del-n">−{d.removed}</span></div>
+            <DiffView diff={d.diff} />
+          </div>
+        ) : null}
+        {hinting ? (
+          <form className="free" onSubmit={(e) => { e.preventDefault(); ctx.approve(entry.id, hint.trim() ? `no:${hint.trim()}` : 'no'); }}>
+            <input autoFocus value={hint} onChange={(e) => setHint(e.target.value)} placeholder="Was soll ASK stattdessen tun?" aria-label="Hinweis an ASK" />
+            <button type="submit" className="btn primary">Ablehnen und Hinweis senden</button>
+            <button type="button" className="btn" onClick={() => setHinting(false)}>Abbrechen</button>
+          </form>
+        ) : (
+          <div className="btns">
+            <button type="button" className="btn primary" onClick={() => ctx.approve(entry.id, 'yes')}>Erlauben</button>
+            <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'task')}>Alle in diesem Auftrag</button>
+            <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'always')}>Immer in diesem Chat</button>
+            <button type="button" className="btn" onClick={() => ctx.approve(entry.id, 'no')}>Ablehnen</button>
+            <button type="button" className="btn" onClick={() => setHinting(true)}>Ablehnen mit Hinweis …</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Mehrere Fragen in einer Karte (aus der Fork): nacheinander, mit Zurück und Überspringen
+function MultiQuestion({ entry, ctx }) {
+  const q = entry.question;
+  const [step, setStep] = useState(0);
+  const [answers, setAnswers] = useState(() => q.fragen.map(() => ''));
+  const [picked, setPicked] = useState([]);
+  const [text, setText] = useState('');
+  const f = q.fragen[step];
+  const last = step === q.fragen.length - 1;
+  const go = (value) => {
+    const next = answers.slice();
+    next[step] = String(value || '').trim();
+    setAnswers(next);
+    setPicked([]);
+    setText('');
+    if (last) ctx.answer(entry.id, joinAnswers(q.fragen, next));
+    else setStep(step + 1);
+  };
+  const back = () => { if (step > 0) { setStep(step - 1); setText(answers[step - 1] || ''); setPicked([]); } };
+  const opts = f.optionen || [];
+  return (
+    <div className="msg question open multi" role="group" aria-label="Fragen von ASK">
+      <span className="ic"><Icon name="help" size={18} /></span>
+      <div className="content">
+        <div className="eyebrow">ASK fragt · Frage {step + 1} von {q.fragen.length}</div>
+        <div className="q">{f.frage}</div>
+        {opts.length ? (
+          <div className="options">
+            {opts.map((o) => (f.mehrfach ? (
+              <label key={o} className={`option check${picked.includes(o) ? ' on' : ''}`}>
+                <input type="checkbox" checked={picked.includes(o)} onChange={() => setPicked(picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o])} />
+                {o}
+              </label>
+            ) : (
+              <button key={o} type="button" className={`option${answers[step] === o ? ' on' : ''}`} onClick={() => go(o)}>{o}</button>
+            )))}
+          </div>
+        ) : null}
+        <form className="free" onSubmit={(e) => { e.preventDefault(); go(f.mehrfach && picked.length ? [...picked, text].filter(Boolean).join(', ') : text); }}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder={opts.length ? 'Andere Antwort …' : 'Deine Antwort …'} aria-label="Eigene Antwort" />
+          <button type="submit" className="btn primary" disabled={!text.trim() && !(f.mehrfach && picked.length)}>{last ? 'Antworten' : 'Weiter'}</button>
+        </form>
+        <div className="btns q-nav">
+          <button type="button" className="btn small" disabled={step === 0} onClick={back}>Zurück</button>
+          <button type="button" className="btn small" onClick={() => go('')}>Überspringen</button>
         </div>
       </div>
     </div>
@@ -352,6 +486,12 @@ function Approval({ entry, ctx }) {
 }
 
 function Question({ entry, ctx }) {
+  const q = entry.question;
+  if (q.open && q.fragen?.length > 1) return <MultiQuestion entry={entry} ctx={ctx} />;
+  return <SingleQuestion entry={entry} ctx={ctx} />;
+}
+
+function SingleQuestion({ entry, ctx }) {
   const q = entry.question;
   const [picked, setPicked] = useState([]);
   const [text, setText] = useState('');
@@ -453,12 +593,12 @@ function Btw({ entry, ctx }) {
   return (
     <div className={`msg btw${entry.done ? '' : ' live'}`}>
       <div className="btw-head">
-        <Icon name="chat" size={13} /><span className="btw-label">Nebenbei</span>
+        <Icon name="chat" size={13} /><span className="btw-label">{entry.kind === 'review' ? 'Prüfung' : 'Nebenbei'}</span>
         <span className="btw-q" title={entry.question}>{entry.question}</span>
       </div>
       {entry.text ? <Markdown text={entry.text} isFile={ctx.isFile} onFile={ctx.openFileByName} onLink={ctx.openLink} onCopy={ctx.copy} /> : null}
       {entry.error ? <div className="btw-error">{entry.error}</div> : null}
-      {!entry.done && !entry.text ? <div className="btw-wait"><span className="spin" aria-hidden="true" /> ASK antwortet nebenbei …</div> : null}
+      {!entry.done && !entry.text ? <div className="btw-wait"><span className="spin" aria-hidden="true" /> {entry.kind === 'review' ? 'Ein unabhängiger Prüfer sieht sich die Änderungen an …' : 'ASK antwortet nebenbei …'}</div> : null}
     </div>
   );
 }
@@ -467,7 +607,7 @@ export const Turn = memo(function Turn({ turn, ctx, last }) {
   const streaming = turn.running && last && turn.answer && !turn.answer.done;
   return (
     <section className="turn">
-      {turn.user ? <UserMessage entry={turn.user} ctx={ctx} editable={last && !ctx.running} /> : null}
+      {turn.user ? <UserMessage entry={turn.user} ctx={ctx} editable={!ctx.running && (last || !!turn.user.time)} last={last} /> : null}
       {turn.steps.length ? <WorkCard turn={turn} ctx={ctx} /> : null}
       {turn.running && !turn.steps.length && !turn.answer ? (
         <div className="work running"><div className="work-head"><span className="state run"><span className="spin" aria-hidden="true" /></span><span className="title">{ctx.activity}</span></div></div>

@@ -12,6 +12,7 @@ import Dialogs, { activeDialog } from './components/Dialogs.jsx';
 import { useSkillCommands } from './components/Knowledge.jsx';
 import { Turn } from './components/Chat.jsx';
 import Guard from './components/Crash.jsx';
+import { QuickSwitcher } from './components/Extras.jsx';
 import { applyEvent, buildTurns, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
@@ -138,6 +139,7 @@ export default function App() {
   const [tab, setTab] = useState('dateien');
   // ASK Docs (ENTSCHEIDE E81): offenes Doc im Reiter und letzte Änderung durch ASK
   const [docPath, setDocPath] = useState('');
+  const [switching, setSwitching] = useState(false); // Ctrl+K
   const [docLive, setDocLive] = useState(null);
   const [verbose, setVerbose] = useState(false);
   const [query, setQuery] = useState('');
@@ -298,7 +300,10 @@ export default function App() {
         doneSeen.current = false;
         if (!ev.auto) { followRef.current = true; setFollow(true); setAutoEffort(''); emitMod('gesendet', { text: ev.text || '' }); }
         break;
-      case 'done': doneSeen.current = true; setTimeout(() => {
+      case 'done': doneSeen.current = true;
+        // Nachrichten zum Steuern, die nicht mehr angekommen sind: zurück ins Eingabefeld
+        if (ev.steerLeft?.length) setTimeout(() => composer.current?.restore({ text: ev.steerLeft.join('\n') }), 0);
+        setTimeout(() => {
         const last = [...(modelRef.current?.entries || [])].reverse().find((e) => e.k === 'assistant' && e.text);
         emitMod('antwort', { text: last?.text || '' });
         emitMod('fertig', { gestoppt: !!ev.stopped, fehler: !!ev.failed });
@@ -513,7 +518,7 @@ export default function App() {
     if (!stateRef.current?.sidebarOpen) api().setSidebar(true);
   }, [allFiles]);
 
-  const send = async (text, fileList, kept = []) => {
+  const send = async (text, fileList, kept = [], options = {}) => {
     // Befehle von Mods: Vorlage aus mod.json einsetzen oder den Code des Mods ausführen
     const hit = modCommandFor(text, modState.commands);
     if (hit?.cmd.js) {
@@ -529,7 +534,7 @@ export default function App() {
     setAct('Denkt nach …');
     let res;
     try {
-      res = await api().chatSend(text, fileList.map(({ name, type, data }) => ({ name, type, data })), kept);
+      res = await api().chatSend(text, fileList.map(({ name, type, data }) => ({ name, type, data })), kept, options);
     } catch (err) {
       res = { ok: false, reason: err?.message || String(err) };
     }
@@ -543,10 +548,18 @@ export default function App() {
     return res;
   };
 
-  // Letzte Eingabe zurücknehmen: ändern (zurück ins Eingabefeld) oder gleich neu senden (ENTSCHEIDE E36)
-  const editLast = async (resend) => {
+  // Steuern während der Arbeit (E93): false, wenn der Auftrag schon fertig war (dann sendet das Eingabefeld normal)
+  const steer = async (text) => {
+    let ok = false;
+    try { ok = await api().chatSteer(text); } catch { ok = false; }
+    return ok;
+  };
+
+  // Eingabe zurücknehmen: ändern (zurück ins Eingabefeld) oder gleich neu senden (ENTSCHEIDE E36). Mit `time` eine
+  // frühere Nachricht (aus der Fork): Alles danach fällt weg, die Dateien kommen nach Rückfrage auf den Stand davor.
+  const editLast = async (resend, time) => {
     if (runningRef.current) return;
-    const res = await api().chatRewind();
+    const res = await api().chatRewind(time ?? null);
     if (!res || res.cancelled) return;
     if (!res.ok) { setDialog({ name: 'terminal', text: res.reason || 'Die Nachricht lässt sich nicht zurücknehmen.' }); return; }
     await loadTranscript();
@@ -600,6 +613,48 @@ export default function App() {
     await send(arg, []);
   };
 
+  // Befehle mit Argument aus der Fork: /lernen, /abgabe <Datei>, /review [Fokus]
+  const argCommand = async (name, arg) => {
+    const st = stateRef.current;
+    if (name === 'lernen') {
+      if (st?.learnMode === false) { notice('Der Lernmodus ist in den Einstellungen ausgeschaltet.'); return; }
+      const on = /^(aus|off|stopp|stop)$/i.test(arg) ? false : /^(an|ein|on)$/i.test(arg) ? true : !st?.chat?.learn;
+      await api().chatLearn(on);
+      notice(on ? 'Lernmodus an: ASK gibt Hinweise und Leitfragen statt fertiger Lösungen und ändert nichts. /lernen schaltet ihn aus.' : 'Lernmodus aus.');
+      return;
+    }
+    if (name === 'abgabe') {
+      if (free) { notice('Der Abgabe-Check liest eine Datei des Projekts und geht darum nur in einem Projekt.'); return; }
+      const m = /^"([^"]+)"\s*(.*)$/.exec(arg) || /^(\S+)\s*(.*)$/.exec(arg);
+      if (!m) { notice('Schreib die Datei hinter /abgabe, zum Beispiel «/abgabe arbeit.docx». Mit @ findest du sie.'); return; }
+      const file = m[1].replace(/^@/, '');
+      if (blocker) { notice(blocker); return; }
+      const quoted = /\s/.test(file) ? `"${file}"` : file;
+      await send(`Prüfe meine Arbeit @${quoted} vor der Abgabe.${m[2] ? ` Achte besonders auf: ${m[2]}` : ''}`, [], [], { check: 'abgabe' });
+      return;
+    }
+    if (name === 'loop') {
+      if (!arg || /^(aus|stopp|stop|off)$/i.test(arg)) {
+        if (stateRef.current?.chat?.loop) { await api().chatLoopStop(); notice('Wiederholung beendet.'); }
+        else notice('/loop <Takt> <Auftrag> wiederholt einen Auftrag, zum Beispiel «/loop 10m Prüfe, ob der Server läuft». /loop aus beendet es.');
+        return;
+      }
+      const m = /^(\S+)\s+([\s\S]+)$/.exec(arg);
+      if (!m) { notice('Nach dem Takt fehlt der Auftrag, zum Beispiel «/loop 10m Prüfe die Ausgabe».'); return; }
+      if (blocker) { notice(blocker); return; }
+      let res;
+      try { res = await api().chatLoop(m[1], m[2]); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+      if (res?.ok === false) notice(res.reason || 'Die Wiederholung liess sich nicht starten.');
+      else if (!runningRef.current) { runningRef.current = true; setRunning(true); setRunStarted(Date.now()); setAct('Denkt nach …'); }
+      return;
+    }
+    if (name === 'review') {
+      let res;
+      try { res = await api().chatReview(arg); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+      if (res?.ok === false) notice(res.reason || 'Die Prüfung liess sich nicht starten.');
+    }
+  };
+
   const skillCommands = useSkillCommands({ composer, stateRef, notice }); // eigene Skills als /name (ENTSCHEIDE E51)
 
   const commands = [
@@ -607,6 +662,12 @@ export default function App() {
     { cmd: '/projekt', text: 'Neues Projekt anlegen', run: () => setDialog({ name: 'project' }) },
     { cmd: '/goal', text: 'Ziel setzen: /goal <Ziel>; das Modell arbeitet, bis es erreicht ist', run: () => composer.current?.setText('/goal ') },
     { cmd: '/btw', text: 'Nebenfrage stellen, ohne den Auftrag zu unterbrechen: /btw <Frage>', run: () => composer.current?.setText('/btw ') },
+    ...(state?.learnMode !== false ? [{ cmd: '/lernen', text: state?.chat?.learn ? 'Lernmodus ausschalten' : 'Lernmodus: Hinweise und Leitfragen statt fertiger Lösungen', run: () => argCommand('lernen', '') }] : []),
+    ...(!free ? [{ cmd: '/abgabe', text: 'Arbeit vor der Abgabe prüfen lassen: /abgabe <Datei> (ändert nichts)', run: () => composer.current?.setText('/abgabe @') },
+      { cmd: '/review', text: 'Letzten Auftrag unabhängig prüfen lassen: /review [worauf achten]', run: () => argCommand('review', '') }] : []),
+    { cmd: '/loop', text: 'Auftrag wiederholen: /loop <Takt> <Auftrag>, z. B. /loop 10m …; /loop aus beendet', run: () => composer.current?.setText('/loop ') },
+    { cmd: '/anweisungen', text: 'Eigene Anweisungen: was ASK immer beachten soll', run: () => setDialog({ name: 'instructions' }) },
+    { cmd: '/geplant', text: 'Geplante Aufgaben: Aufträge zu festen Zeiten, jeder Lauf in einem neuen Chat', run: () => setDialog({ name: 'schedule' }) },
     { cmd: '/zusammenfassen', text: 'Ältere Aufträge für das Modell zusammenfassen (macht Platz im Kontext)', run: async () => {
       if (runningRef.current) { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
       notice('Fasst ältere Aufträge zusammen …');
@@ -650,6 +711,15 @@ export default function App() {
       nachrichten: (modelRef.current?.entries || []).filter((e) => e.k === 'user' || e.k === 'assistant').map((e) => ({ rolle: e.k === 'user' ? 'person' : 'ask', text: e.text || '' })) }),
   });
 
+  // Darstellung aus der Fork (E97): Schriftgrösse, Chatbreite, Akzentfarbe als Attribute am Wurzelelement
+  const prefsNow = state?.prefs;
+  useEffect(() => {
+    const d = document.documentElement.dataset;
+    d.font = prefsNow?.fontSize || 'normal';
+    d.width = prefsNow?.chatWidth || 'normal';
+    if (prefsNow?.accent) d.accent = prefsNow.accent; else delete d.accent;
+  }, [prefsNow?.fontSize, prefsNow?.chatWidth, prefsNow?.accent]);
+
   // ---------- Tastatur ----------
 
   useEffect(() => {
@@ -661,6 +731,8 @@ export default function App() {
       // Chats und Tabs wechseln nur, wenn kein Dialog davor liegt und man angemeldet ist (sonst geschähe es unsichtbar dahinter)
       const chats = !dialogName && !needsLogin && !uiMenu;
       if (e.ctrlKey && !e.shiftKey && !e.altKey && k === 'n') { e.preventDefault(); if (chats && state?.folder) newChat(); }
+      // Ctrl+K (aus der Fork): zu einem Chat oder Projekt springen
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && k === 'k') { e.preventDefault(); if (chats) setSwitching((x) => !x); }
       // Suche im Chat; nicht hinter einem Dialog und nicht auf der Anmeldeseite
       if (e.ctrlKey && !e.shiftKey && !e.altKey && k === 'f') {
         e.preventDefault();
@@ -770,12 +842,14 @@ export default function App() {
   // reuseTurns zeichnet React beim Schreiben der Antwort dann nur den laufenden Auftrag neu. Aktionen greifen über
   // `acts` auf die aktuelle Fassung zu.
   const acts = useRef({});
-  acts.current = { editLast, send, blocker };
+  acts.current = { editLast, send, blocker, notice, reload: loadTranscript };
   const undoSnapshot = lastChanges?.snapshot;
   const redoId = useMemo(() => redoable(model), [model]);
   const ctx = useMemo(() => ({
     verbose, running, activity, blocker,
-    editLast: (resend) => acts.current.editLast(resend),
+    editLast: (resend, time) => acts.current.editLast(resend, time),
+    notice: (t) => acts.current.notice(t),
+    reload: () => acts.current.reload(),
     isFile: (t) => !!findFile(t),
     openFile,
     openFileByName: (t) => { const f = findFile(t); if (f) openFile(f.path); },
@@ -977,7 +1051,7 @@ export default function App() {
               context={state.chat?.context} todoCollapsed={state.prefs?.todoCollapsed ?? true}
               activity={(tasksLive && tasks?.find((t) => t.status === 'in_arbeit')?.titel) ? `${tasks.find((t) => t.status === 'in_arbeit').titel} · ${activity}` : activity}
               runStarted={runStarted} commands={commands} pendingQuestion={pendingQuestion} pendingApproval={pendingApproval}
-              onSend={send} onStop={() => api().chatStop()} onAnswer={(id, t) => api().chatAnswer(id, t)} onGoal={handleGoal} onBtw={askBtw}
+              onSend={send} onStop={() => api().chatStop()} onAnswer={(id, t) => api().chatAnswer(id, t)} onGoal={handleGoal} onBtw={askBtw} onArgCommand={argCommand} onSteer={steer}
               onGoalClear={() => api().chatGoal('')} setModel={(id) => api().setModel(id)} setThinking={(l) => api().setThinking(l)} autoEffort={running ? autoEffort || 'mittel' : ''}
               setWeb={(on) => api().setWebSearch(on)} notice={notice}
               mode={state.mode || 'auto'} setMode={(mode) => api().setSettings({ mode })} />
@@ -1012,6 +1086,12 @@ export default function App() {
       <Dialogs state={state} dialog={dialog} setDialog={setDialog} selected={selected} startError={startError} onVerbose={setVerboseSaved}
         onCompose={(t) => setTimeout(() => composer.current?.setText(t), 0)} />
       {uiAsk ? <AppAsk key={uiAsk.id} ask={uiAsk} onAnswer={answerUiAsk} /> : null}
+      {switching ? (
+        <div className="overlay switcher-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setSwitching(false); }}>
+          <QuickSwitcher groups={groups} onClose={() => setSwitching(false)} onOpenChat={openChat}
+            onOpenProject={(f) => openFolder(() => api().openFolder(f))} />
+        </div>
+      ) : null}
       {uiMenu ? <PopMenu key={uiMenu.id} x={uiMenu.right && uiMenu.right > window.innerWidth - 280 ? uiMenu.right - 260 : uiMenu.x} y={uiMenu.y} label="Menü"
         onClose={closeUiMenu} items={menuItems(uiMenu.items, pickUiMenu)} /> : null}
     </div>

@@ -58,7 +58,7 @@ Erlaubte Dateien: `json css js md txt svg png jpg jpeg gif webp mp3 wav ogg woff
 | `anweisungen` | nein | höchstens 2000 Zeichen, ergänzen die Anweisungen an das Modell. Sie gelten nie gegen Sicherheit und Rückfragen |
 | `nachfragen` | nein | ASK fragt immer zuerst vor: `loeschen` (Dateien löschen), `schreiben` (Dateien schreiben), `befehle` (jeder Befehl), `web` (Internet). Macht ASK nur strenger |
 
-Befehlsnamen der App sind gesperrt: `neu projekt goal suchen ordner explorer dateien github modell denken web chats einstellungen update beta neustart abmelden gedaechtnis skills hilfe mods plan auto nachfragen nutzung zusammenfassen finden`.
+Befehlsnamen der App sind gesperrt: `neu projekt goal suchen ordner explorer dateien github modell denken web chats einstellungen update beta neustart abmelden gedaechtnis skills hilfe mods plan auto nachfragen nutzung zusammenfassen finden lernen abgabe review loop geplant anweisungen btw quellen`.
 
 ## Aussehen (CSS)
 
@@ -126,6 +126,7 @@ Ein normales Skript, **kein** `import`/`export`. Immer so einpacken, damit spät
 | `ASK.datei(pfad)` | Adresse einer Datei im Mod-Ordner, z. B. für `img.src` |
 | `ASK.speicher.lesen(key)` / `ASK.speicher.schreiben(key, wert)` | kleine Ablage pro Mod (JSON-Werte) |
 | `ASK.dunkel()` | `true` im dunklen Farbschema |
+| `await ASK.modell.fragen(frage, { system, mitChat })` | eigene Anfrage an das gewählte Modell, ohne Werkzeuge und nicht im Verlauf; `system`: eigener Systemprompt, `mitChat: true` schickt den Chat (wie `ASK.chat()`) mit. Liefert den Text, wirft bei Fehlern. Höchstens 20 Anfragen pro Minute. |
 | `ASK.mod` | `{ id, name }` des eigenen Mods |
 
 ### Ereignisse

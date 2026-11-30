@@ -461,6 +461,7 @@ impl Knowledge {
             }
             "skills:export" => safe(self.export_skill(&id_of(arg(0)), host).await),
             "skills:import" => safe(self.import_skill(host, confirm).await),
+            "skills:import-folder" => safe(self.import_skill_folder(host, confirm).await),
             _ => return None,
         })
     }
@@ -473,6 +474,50 @@ impl Knowledge {
         };
         std::fs::write(&path, text)?;
         Ok(json!({ "path": path }))
+    }
+
+    /// Ganzen Ordner als Skill importieren (aus der Fork): SKILL.md und die Zusatzdateien darin, wie bei Claude
+    async fn import_skill_folder(&self, host: &dyn Host, confirm: &ConfirmFn) -> Result<Value> {
+        let Some(dir) = host.pick_folder("Ordner mit SKILL.md wählen", "").await.filter(|p| !p.is_empty()) else {
+            return Ok(json!({ "canceled": true }));
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let main = dir.join("SKILL.md");
+        if !main.is_file() {
+            return Err(anyhow!("In diesem Ordner liegt keine SKILL.md."));
+        }
+        if std::fs::metadata(&main)?.len() > 100 * 1024 {
+            return Err(anyhow!("SKILL.md ist grösser als 100 KB."));
+        }
+        let data = Skills::read_import(&std::fs::read(&main)?)?;
+        let mut extra: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut total = 0usize;
+        for e in walkdir::WalkDir::new(&dir).max_depth(6).into_iter().filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')).flatten() {
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let rel = e.path().strip_prefix(&dir).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            if rel.eq_ignore_ascii_case("SKILL.md") || Skills::check_extra_path(&rel).is_err() {
+                continue;
+            }
+            total += e.metadata().map(|m| m.len() as usize).unwrap_or(0);
+            if extra.len() >= crate::skills::MAX_EXTRA_FILES || total > crate::skills::MAX_EXTRA_TOTAL {
+                return Err(anyhow!("Der Ordner ist zu gross (höchstens {} Dateien und 20 MB).", crate::skills::MAX_EXTRA_FILES));
+            }
+            extra.push((rel, std::fs::read(e.path())?));
+        }
+        if self.skills.own(&data.name).is_some() {
+            let message = format!("Skill «{}» ersetzen?", data.name);
+            if !confirm(message, "Es gibt schon einen Skill mit diesem Namen. Der Ordner ersetzt ihn samt Zusatzdateien.".into(), ConfirmOptions::default()).await.ok {
+                return Ok(json!({ "canceled": true }));
+            }
+        }
+        let skill = self.skills.save(
+            &SkillInput { name: data.name, description: data.description, body: data.body },
+            &SaveOptions { previous: String::new(), overwrite: true },
+        )?;
+        let n = self.skills.set_files(&skill.slug, &extra)?;
+        Ok(json!({ "skill": skill, "files": n }))
     }
 
     async fn import_skill(&self, host: &dyn Host, confirm: &ConfirmFn) -> Result<Value> {

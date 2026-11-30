@@ -30,6 +30,8 @@ fn defaults() -> Map<String, Value> {
         "theme": "system",
         "betaUpdates": false,
         "interactiveUi": true, // interaktive Antworten (E80)
+        "learnMode": true, // Lernmodus mit /lernen erlaubt
+        "goalJudge": true, // Ziel-Prüfer bei /goal
     });
     match v {
         Value::Object(m) => m,

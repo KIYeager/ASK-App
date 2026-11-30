@@ -331,6 +331,14 @@ function mentionAt(text, caret) {
   return m ? { start: caret - m[2].length - 1, query: m[2] } : null;
 }
 
+// Takt von /loop lesbar: «90 s», «10 Min.», «2 Std.»
+function loopEvery(ms) {
+  if (ms % 86400000 === 0) return `${ms / 86400000} ${ms === 86400000 ? 'Tag' : 'Tage'}`;
+  if (ms % 3600000 === 0) return `${ms / 3600000} Std.`;
+  if (ms % 60000 === 0) return `${ms / 60000} Min.`;
+  return `${Math.round(ms / 1000)} s`;
+}
+
 const Composer = forwardRef(function Composer(props, ref) {
   const { state, chatId, free, running, block, fileBlock, goal, tasks, tasksLive, activity, runStarted, commands, pendingQuestion, pendingApproval,
     onSend, onStop, onAnswer, onGoalClear, setModel, setThinking, setWeb, notice, context, todoCollapsed, mode, setMode, autoEffort,
@@ -514,7 +522,7 @@ const Composer = forwardRef(function Composer(props, ref) {
     c.run();
   }
 
-  async function submit() {
+  async function submit(queueNext = false) {
     // Nebenfrage (E86): geht neben dem Auftrag an ASK, auch während einer offenen Frage oder Rückfrage
     const btwCmd = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim());
     if (btwCmd) {
@@ -542,11 +550,29 @@ const Composer = forwardRef(function Composer(props, ref) {
       props.onGoal(arg);
       return;
     }
+    // Befehle mit Argument (/abgabe <Datei>, /review [Fokus], /lernen [an|aus]): nur, wenn sie angeboten werden
+    const argCmd = /^\/(abgabe|review|lernen|loop)(?:\s+([\s\S]*))?$/i.exec(t);
+    if (argCmd && props.onArgCommand && commands.some((c) => c.cmd === `/${argCmd[1].toLowerCase()}`)) {
+      if (running && !['lernen', 'loop'].includes(argCmd[1].toLowerCase())) { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
+      setText('');
+      props.onArgCommand(argCmd[1].toLowerCase(), (argCmd[2] || '').trim());
+      return;
+    }
     if (slashMatches.length) { runSlash(slashMatches[slashIndex] || slashMatches[0]); return; }
     // Chat ohne Projekt: Dateien (ausser Bildern) liest ASK über das Terminal; läuft es noch nicht, scheiterte das Lesen ohne Erklärung
     if (fileBlock && [...pending, ...kept].some((f) => !(f.url || f.image))) { notice(fileBlock); return; }
     if (running) {
-      // Enter während eines Auftrags reiht ein, statt zu stoppen (stoppen: Esc oder ■)
+      // Enter während eines Auftrags steuert (ENTSCHEIDE E93): Die Nachricht geht beim nächsten Schritt an das Modell,
+      // ohne anzuhalten. Alt+Enter (oder Anhänge) reiht wie bisher ein (E34). Stoppen: Esc oder ■.
+      if (!queueNext && !pending.length && !kept.length && props.onSteer) {
+        const typed = t;
+        setText('');
+        Promise.resolve(props.onSteer(typed)).then((ok) => {
+          // Der Auftrag war gerade zu Ende: dann normal senden
+          if (ok === false) sendNow(typed);
+        });
+        return;
+      }
       if (queued) { notice('Es wartet schon eine Nachricht. Mit × entfernen oder den Auftrag abwarten.'); return; }
       setQueued({ chat: chatId, text: t, files: pending, kept });
       setText(''); setPending([]); setKept([]);
@@ -590,9 +616,11 @@ const Composer = forwardRef(function Composer(props, ref) {
       e.preventDefault();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // «Senden mit Ctrl+Enter» (E97): dann macht Enter eine neue Zeile
+    const ctrlSend = state?.prefs?.sendKey === 'ctrl';
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!ctrlSend || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      submit();
+      submit(e.altKey);
       return;
     }
     const s = sent.current;
@@ -634,7 +662,7 @@ const Composer = forwardRef(function Composer(props, ref) {
   const placeholder = dropping ? 'Loslassen, um die Dateien anzuhängen'
     : answering ? 'Antworte auf die Frage von ASK …'
     : pendingApproval ? 'ASK wartet oben auf deine Entscheidung …'
-    : running ? 'Folgenachricht (wird nach dem Auftrag gesendet) · Esc stoppt'
+    : running ? 'Enter: ASK beim nächsten Schritt Bescheid geben · Alt+Enter: nach dem Auftrag senden · Esc stoppt'
     : (block || (free ? 'Frag ASK etwas …' : mode === 'plan' ? 'Was soll ASK planen? …' : 'Auftrag beschreiben · @ für Dateien'));
   const sendDisabled = answering ? !text.trim() : (!running && !!block);
   const ctxKnown = context?.limit > 0;
@@ -652,6 +680,20 @@ const Composer = forwardRef(function Composer(props, ref) {
             <span id="goal-text" className="goal-text" title={goal.text}>{goal.text}</span>
             <span id="goal-state" className="goal-state" title={goal.summary || ''}>{goal.done ? '✓ erreicht' : running ? 'in Arbeit' : 'offen'}</span>
             <button id="goal-clear" type="button" className="icon-btn" title="Ziel aufheben (/goal aus)" aria-label="Ziel aufheben" onClick={onGoalClear}><Icon name="close" size={14} /></button>
+          </div>
+        ) : null}
+        {state.chat?.loop ? (
+          <div id="loop-bar" className="goal-bar loop-bar">
+            <Icon name="reload" size={14} /><span className="muted">Wiederholt alle {loopEvery(state.chat.loop.every)}:</span>
+            <span className="goal-text" title={state.chat.loop.text}>{state.chat.loop.text}</span>
+            <span className="goal-state">{state.chat.loop.runs} von {state.chat.loop.max}</span>
+            <button id="loop-off" type="button" className="icon-btn" title="Wiederholung beenden (/loop aus)" aria-label="Wiederholung beenden" onClick={() => props.onArgCommand?.('loop', 'aus')}><Icon name="close" size={14} /></button>
+          </div>
+        ) : null}
+        {state.chat?.learn ? (
+          <div id="learn-bar" className="goal-bar learn-bar">
+            <Icon name="target" size={14} /><span className="goal-text">Lernmodus: Hinweise statt fertiger Lösungen, ASK ändert nichts</span>
+            <button id="learn-off" type="button" className="icon-btn" title="Lernmodus ausschalten (/lernen)" aria-label="Lernmodus ausschalten" onClick={() => props.onArgCommand?.('lernen', 'aus')}><Icon name="close" size={14} /></button>
           </div>
         ) : null}
         {running ? (

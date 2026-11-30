@@ -165,9 +165,13 @@ impl Updater {
             return;
         }
         let me = self.clone();
+        // «Automatisch nach Updates suchen» aus (aus der Fork, E97): nur noch auf Knopfdruck
+        let auto = || crate::settings::get("prefs")["autoUpdate"] != serde_json::json!(false);
         let first = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(FIRST_CHECK_MS)).await;
-            me.check(false).await;
+            if auto() {
+                me.check(false).await;
+            }
         });
         let me = self.clone();
         let every = tokio::spawn(async move {
@@ -175,7 +179,9 @@ impl Updater {
             iv.tick().await;
             loop {
                 iv.tick().await;
-                me.check(false).await;
+                if auto() {
+                    me.check(false).await;
+                }
             }
         });
         // Countdown: jede Sekunde ein Schritt, nur im Zustand «neustart»
