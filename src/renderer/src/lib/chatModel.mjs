@@ -650,3 +650,14 @@ export function workflowOf(data) {
     : { text: 'fertig', live: false };
   return { orchestrator, lanes: out, log };
 }
+
+// Knöpfe in ASK Code (E106): Aufträge, die ein Klick ins Eingabefeld oder direkt an ASK schickt
+export const COMMIT_PROMPT = 'Schreib eine kurze, klare Commit-Nachricht für die Änderungen dieser Sitzung (was und warum, auf Deutsch) und lad sie mit github_push auf den aktuellen Branch hoch. Ist das Projekt nicht mit GitHub verbunden, sag mir, wie ich es verbinde.';
+export const HOOKS_PROMPT = 'Richte Hooks für dieses Projekt ein: Schau, welche Sprache und welche Befehle für Lint, Formatieren und Tests es gibt (package.json, pyproject.toml, pom.xml, Makefile …), und schreib eine passende .ask/hooks.json, zum Beispiel { "vor": [{ "werkzeug": "write_file|edit_file", "befehl": "npm run lint" }], "nach": [{ "werkzeug": "edit_file", "befehl": "npx prettier --write {pfad}" }], "ende": ["npm test"] }. Nimm nur Befehle, die es im Projekt wirklich gibt. Erklär mir danach kurz jeden Befehl; ich bestätige die Hooks beim nächsten Auftrag.';
+const FIX_OUTPUT_MAX = 1500;
+// «Behebe das» bei einem fehlgeschlagenen Befehl: Befehl, Kurzstand und das Ende der Ausgabe
+export function fixPrompt(cmd) {
+  const out = String(cmd?.output || '').trim();
+  const tail = out.length > FIX_OUTPUT_MAX ? `…${out.slice(-FIX_OUTPUT_MAX)}` : out;
+  return `Der Befehl \`${cmd?.detail || ''}\` ist fehlgeschlagen${cmd?.summary ? ` (${cmd.summary})` : ''}. Finde die Ursache, behebe sie und führe den Befehl danach nochmals aus.${tail ? `\n\nAusgabe:\n\`\`\`\n${tail}\n\`\`\`` : ''}`;
+}

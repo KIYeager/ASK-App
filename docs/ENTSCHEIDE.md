@@ -1313,3 +1313,20 @@ Tests:
   - Workflow mit Rollen, Absprache live und danach «abgesprochen nach 2 Runden», Verlauf, Klick auf einen Knoten
   - Einstellung
 - `tests/e2e`: «Absprache»
+
+## E106 Knöpfe in ASK Code
+
+Häufige Wege in ASK Code mit einem Klick (`CodePanes.jsx`; Aufträge in `chatModel.mjs`, damit sie sich prüfen lassen):
+
+- **Reiter «Änderungen»:**
+  - **«Änderungen prüfen»** startet `/review` (E95): ein Prüfer ohne den Verlauf. Während ASK arbeitet, ist der Knopf aus.
+  - **«Commit …»** schickt `COMMIT_PROMPT`: ASK schreibt eine kurze Commit-Nachricht und lädt mit `github_push` hoch. Bestätigt wird im bekannten Dialog (E47). Ist das Projekt nicht verbunden, sagt ASK, wie man es verbindet.
+- **Reiter «Terminal»:**
+  - **«Behebe das»** steht bei jedem fehlgeschlagenen Befehl. Der Auftrag (`fixPrompt`) nennt den Befehl, den Stand (Exitcode) und die letzten 1500 Zeichen der Ausgabe. ASK soll die Ursache finden, beheben und den Befehl nochmals ausführen.
+  - **«Hooks einrichten»** (und `/hooks`, nur in ASK Code) schreibt `HOOKS_PROMPT` ins Eingabefeld. ASK soll die Lint-, Format- und Testbefehle suchen, die es im Projekt wirklich gibt, eine `.ask/hooks.json` schreiben und die Befehle erklären. Die Hooks gelten erst nach der Bestätigung beim nächsten Auftrag (E103).
+
+Wie bei den Docs (E81) gilt: Läuft gerade ein Auftrag oder wartet eine Rückfrage, landet ein Auftrag im Eingabefeld statt direkt bei ASK.
+
+In der Attrappe hat die Code-Sitzung «Login-Seite mit Validierung» einen fehlgeschlagenen `npm run lint`.
+
+Test: `tests/ui/code.test.mjs` (alle vier Knöpfe und `/hooks`).

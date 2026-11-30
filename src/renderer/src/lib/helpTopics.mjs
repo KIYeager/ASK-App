@@ -108,6 +108,8 @@ export const HELP_TOPICS = [
   {
     id: 'chats', title: 'Chats, Projekte und Tabs', icon: 'chat',
     items: [
+      { q: 'Welche Knöpfe hat ASK Code?',
+        a: 'Im Reiter «Änderungen»: «Änderungen prüfen» (ein unabhängiger Prüfer schaut sich alles an) und «Commit …» (ASK schreibt die Nachricht und lädt hoch, du bestätigst). Im Reiter «Terminal»: «Behebe das» bei einem fehlgeschlagenen Befehl und «Hooks einrichten» (oder /hooks), damit ASK passende Lint- und Testbefehle für das Projekt vorschlägt.' },
       { q: 'Was sind Hooks in ASK Code?',
         a: 'Befehle, die ASK in Code-Sitzungen selbst ausführt, festgelegt in .ask/hooks.json des Projekts: «vor» einem Schritt (z. B. Lint vor dem Schreiben), «nach» einem Schritt (z. B. Formatieren der geänderten Datei) und am «ende» eines Auftrags (z. B. npm test). Eine neue oder geänderte Datei gilt erst, wenn du sie bestätigst. Die Befehle haben dieselben Rückfragen wie andere Befehle.' },
       { q: 'Was ist ASK Code?',
