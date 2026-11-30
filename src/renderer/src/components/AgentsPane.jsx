@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { dauer, roleOf, workflowOf } from '../lib/chatModel.mjs';
+import { MAP_NODE, agentMap } from '../lib/agentmap.mjs';
 
 // Ansicht «Agents» (ENTSCHEIDE E100): oben die Aufgabenliste des Haupt-Agenten mit dem zuständigen Subagent und die
 // Phase, darunter pro Subagent eine Karte mit Typ, Status, aktuellem Schritt («● Lesen(…)»), Laufzeit und Schritten.
@@ -73,44 +74,73 @@ function AgentCard({ a, open, onToggle, now }) {
   );
 }
 
-const ROLE_ICON = { Orchestrator: 'target', Explorer: 'search', Worker: 'pen', Security: 'shield', Reviewer: 'eye', Tester: 'check', Doku: 'book' };
+// Mindmap (E108): Orchestrator in der Mitte, Worker als Äste, Prüfer als Zweige; laufende Verbindungen animiert.
+// Darüber «Jetzt» (wer gerade mit wem), darunter der Verlauf.
+function useWidth(ref) {
+  const [w, setW] = useState(360);
+  useEffect(() => {
+    if (!ref.current || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, [ref]);
+  return w;
+}
 
-function Node({ a, role, onPick, checker }) {
+function MapNode({ n, onPick }) {
+  const { h } = MAP_NODE;
+  const w = n.w || MAP_NODE.w;
+  const status = STATUS[n.status]?.text || n.status || '';
+  const pick = () => n.agent && onPick(n.agent);
   return (
-    <button type="button" className={`wf-node st-${a.status || 'wartet'}${checker ? ' checker' : ''}`} onClick={() => a.id && onPick(a.id)} title={`${role} · ${a.titel}: ${STATUS[a.status]?.text || a.status || ''}`}>
-      <span className="wf-role"><Icon name={ROLE_ICON[role] || 'hilfsagent'} size={12} /> {role}</span>
-      <span className="wf-title">{a.titel}</span>
-      <span className="wf-state">{STATUS[a.status]?.text || a.status}{a.korrekturen ? ` · ↺ ${a.korrekturen}` : ''}</span>
-    </button>
+    <g className={`am-node k-${n.kind} st-${n.status}`} transform={`translate(${n.x - w / 2} ${n.y - h / 2})`} onClick={pick}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }} role={n.agent ? 'button' : undefined} tabIndex={n.agent ? 0 : undefined}
+      data-agent-id={n.agent || undefined}>
+      <title>{`${n.role} · ${n.titel}${n.kind === 'root' ? '' : ` · ${status}`}${n.link ? `\n${n.link}` : ''}`}</title>
+      <rect width={w} height={h} rx={n.kind === 'root' ? h / 2 : 9} />
+      <clipPath id={`amc-${n.id.replace(/[^a-z0-9]/gi, '_')}`}><rect x={4} width={w - 8} height={h} /></clipPath>
+      <g clipPath={`url(#amc-${n.id.replace(/[^a-z0-9]/gi, '_')})`}>
+      <text x={n.kind === 'root' ? w / 2 : 10} y={16} className="am-role" textAnchor={n.kind === 'root' ? 'middle' : 'start'}>
+        {n.role}{n.korrekturen ? ` · ↺${n.korrekturen}` : ''}
+        {n.badge ? <tspan className={`am-badge s-${n.badgeState}`}>{` · ${n.badge}`}</tspan> : n.kind !== 'root' && status ? ` · ${status}` : ''}
+      </text>
+      <text x={n.kind === 'root' ? w / 2 : 10} y={32} className="am-title" textAnchor={n.kind === 'root' ? 'middle' : 'start'}>{n.short}</text>
+      </g>
+    </g>
   );
 }
 
-// Workflow (E105): Orchestrator oben, pro Worker eine Bahn mit Prüfern und der Absprache, darunter der Verlauf
+function AgentMap({ wf, onPick }) {
+  const ref = useRef(null);
+  const width = useWidth(ref);
+  const map = agentMap(wf, { twoSided: width >= 600 });
+  // Lesbar bleiben: höchstens auf 80 % verkleinern, sonst seitlich scrollen
+  const scale = Math.max(0.8, Math.min(1, width / map.box.w));
+  return (
+    <div ref={ref} className="am-wrap">
+      <svg className="agent-map" viewBox={`${map.box.x} ${map.box.y} ${map.box.w} ${map.box.h}`} width={map.box.w * scale} height={map.box.h * scale} role="img" aria-label="Mindmap der Agents">
+        {map.edges.map((e) => <path key={e.id} className={`am-edge s-${e.state}`} d={e.d}><title>{e.title || ''}</title></path>)}
+        {map.nodes.map((n) => <MapNode key={n.id} n={n} onPick={onPick} />)}
+      </svg>
+    </div>
+  );
+}
+
+// Workflow (E105, als Mindmap E108)
 function Workflow({ data, onPick }) {
   const wf = workflowOf(data);
   if (!wf.lanes.length) return null;
+  const now = wf.lanes.flatMap((l) => l.checks.filter((c) => c.link.state === 'live').map((c) => c.link.text));
   return (
     <section className="workflow" aria-label="Workflow">
-      <div className={`wf-orch${wf.orchestrator.live ? ' live' : ''}`}>
-        <span className="wf-role"><Icon name="target" size={13} /> Orchestrator</span>
-        <span className="wf-orch-text">{wf.orchestrator.text}</span>
-      </div>
-      <div className="wf-lanes">
-        {wf.lanes.map((l) => (
-          <div key={l.key} className="wf-lane">
-            <Node a={l.worker} role={l.worker.role} onPick={onPick} />
-            {l.checks.map((c) => (
-              <div key={c.id} className="wf-check">
-                <div className={`wf-link s-${c.link.state}`}><span className="wf-arrow" aria-hidden="true">⇄</span> {c.link.text}</div>
-                <Node a={c} role={c.role} onPick={onPick} checker />
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
+      <ul className="wf-now">
+        <li className={wf.orchestrator.live ? 's-live' : ''}><strong>Orchestrator</strong> {wf.orchestrator.text}</li>
+        {now.map((t) => <li key={t} className="s-live"><span className="wf-arrow" aria-hidden="true">⇄</span> {t}</li>)}
+      </ul>
+      <AgentMap wf={wf} onPick={onPick} />
       {wf.log.length ? (
-        <details className="wf-log" open>
-          <summary>Verlauf</summary>
+        <details className="wf-log">
+          <summary>Verlauf ({wf.log.length})</summary>
           <ol>
             {wf.log.map((x, i) => (
               <li key={i} className={`s-${x.state}`}><span className="wf-from">{x.from}</span> → <span className="wf-to">{x.to}</span>: {x.text}</li>

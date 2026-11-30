@@ -931,6 +931,8 @@ pub struct Agent {
     approvals: Mutex<HashMap<String, oneshot::Sender<String>>>,
     /// Titel und Details offener Rückfragen (für die Bestätigung bei eingeschalteten Mods, E72)
     approval_text: Mutex<HashMap<String, (String, String)>>,
+    /// Gemeinsame Bremse der Subagents bei Überlast (E108)
+    throttle: Arc<crate::helpers::Throttle>,
     questions: Mutex<HashMap<String, oneshot::Sender<String>>>,
     /// Ereignisse offener Fragen und Rückfragen (Kennung → Ereignis). Wer in einen Chat wechselt, der im Hintergrund
     /// auf eine Antwort wartet, bekommt sie mit dem Verlauf nochmals (`pending_events`), sonst sähe man die Frage nicht
@@ -990,6 +992,7 @@ impl Agent {
             controller: Mutex::new(None),
             approvals: Mutex::new(HashMap::new()),
             approval_text: Mutex::new(HashMap::new()),
+            throttle: Arc::new(crate::helpers::Throttle::default()),
             questions: Mutex::new(HashMap::new()),
             open_events: Mutex::new(Vec::new()),
             compacting: AtomicBool::new(false),
@@ -3398,6 +3401,7 @@ impl Agent {
             busy_waits: BUSY_WAITS.to_vec(),
             exec: None,
             max_steps: 0,
+            throttle: Some(self.throttle.clone()),
         }
     }
 
