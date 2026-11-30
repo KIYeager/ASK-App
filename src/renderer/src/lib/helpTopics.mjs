@@ -39,7 +39,7 @@ export const HELP_TOPICS = [
         a: 'Unter deiner Eingabe zeigt ASK jeden Arbeitsschritt. Ein Klick auf einen Schritt zeigt Befehl, Ausgabe oder Änderung. Ctrl+O zeigt alle Details.',
         keys: 'arbeitsschritte details' },
       { q: 'Was sind Subagents und der Reiter «Agents»?',
-        a: 'Bei grossen Aufträgen gibt ASK Teile an Subagents ab, die gleichzeitig arbeiten (höchstens drei) und einen Bericht zurückgeben. Rechts öffnet sich dann der Reiter «Agents»: oben die Aufgaben mit dem zuständigen Agenten und die Phase, darunter pro Subagent eine Karte mit Status und aktuellem Schritt. Ein Klick auf eine Karte zeigt alle Schritte. Wie viele gleichzeitig arbeiten: Einstellungen → Modelle → Subagents gleichzeitig.',
+        a: 'Bei grossen Aufträgen gibt ASK Teile an Subagents ab, die gleichzeitig arbeiten (höchstens drei) und einen Bericht zurückgeben. Wer umsetzt, ändert nur die Dateien, die ihm zugeteilt sind; Rückgängig setzt trotzdem den ganzen Auftrag zurück. Passt ein Teil nicht, gibt ASK ihn zur Korrektur zurück («Korrektur 1» auf der Karte). Rechts öffnet sich dann der Reiter «Agents»: oben die Aufgaben mit dem zuständigen Agenten und die Phase, darunter pro Subagent eine Karte mit Status und aktuellem Schritt. Ein Klick auf eine Karte zeigt alle Schritte. Wie viele gleichzeitig arbeiten: Einstellungen → Modelle → Subagents gleichzeitig.',
         open: 'settings:modelle', keys: 'subagent agents hilfsagent teilaufgabe parallel aufteilen' },
       { q: 'Die kurze Einführung nochmals ansehen',
         a: 'Die Einführung zeigt in vier Karten, wo was ist.', open: 'tour', keys: 'tour' },

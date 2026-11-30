@@ -241,7 +241,7 @@ async function demoRun(c, text) {
   if (/mehrere fragen/i.test(text)) return demoMulti(c, ev, ask, finish);
   if (/datei schreiben/i.test(text)) return demoDiff(c, ev, ask, finish);
   if (/lange arbeit/i.test(text)) return demoLong(c, ev, pause, finish);
-  if (/aufteil|subagent|webseite/i.test(text)) return demoAgents(c, ev, pause, finish);
+  if (/aufteil|subagent|webseite/i.test(text)) return demoAgents(c, ev, pause, finish, /\bbau|umsetz/i.test(text));
   if (state.mode === 'plan') return demoPlan(c, ev, pause, finish);
   ev({ type: 'assistant-start' });
   for (const w of 'Ich räume den Ordner auf. '.split(' ')) { ev({ type: 'reasoning', text: `${w} ` }); await pause(40); }
@@ -278,8 +278,14 @@ async function demoRun(c, text) {
 }
 // Subagents (E100): ein aufgeteilter Auftrag mit drei Subagents «erkunden», Aufgabenliste, Zusammenführen.
 // Auslösen mit einem Auftrag, der «aufteilen», «Subagent» oder «Webseite» enthält.
-async function demoAgents(c, ev, pause, finish) {
-  const teile = [
+// Mit «bau» oder «umsetzen» im Auftrag (E101): Typ «umsetzen» mit Dateien, eine Korrektur beim Kontaktformular.
+async function demoAgents(c, ev, pause, finish, build = false) {
+  const typ = build ? 'umsetzen' : 'erkunden';
+  const teile = build ? [
+    { id: 'sa1', titel: 'Startseite', dateien: ['start.html', 'styles/start.css'], schritte: [['Lesen', 'index.html'], ['Schreiben', 'start.html'], ['Bearbeiten', 'styles/start.css']] },
+    { id: 'sa2', titel: 'Kontaktformular', dateien: ['kontakt.html', 'scripts/kontakt.js'], schritte: [['Schreiben', 'kontakt.html'], ['Schreiben', 'scripts/kontakt.js'], ['Befehl', 'node --check scripts/kontakt.js']] },
+    { id: 'sa3', titel: 'Galerie', dateien: ['galerie.html', 'scripts/galerie.js', 'bilder/*'], schritte: [['Schreiben', 'galerie.html'], ['Schreiben', 'scripts/galerie.js'], ['Ordner', 'bilder'], ['Befehl', 'npm test']] },
+  ] : [
     { id: 'sa1', titel: 'Startseite', schritte: [['Ordner', 'src'], ['Lesen', 'src/index.html'], ['Suchen', 'class="hero"']] },
     { id: 'sa2', titel: 'Kontaktformular', schritte: [['Lesen', 'src/kontakt.html'], ['Lesen', 'scripts/kontakt.js'], ['Suchen', 'fetch(']] },
     { id: 'sa3', titel: 'Galerie', schritte: [['Ordner', 'bilder'], ['Lesen', 'src/galerie.html'], ['Web', 'Lightbox ohne Bibliothek'], ['Lesen', 'styles/galerie.css']] },
@@ -289,7 +295,7 @@ async function demoAgents(c, ev, pause, finish) {
   ev({ type: 'tool-end', id: 'tk1', ok: true, summary: '0 von 4 erledigt', output: '', tasks: tasks(['in_arbeit', 'in_arbeit', 'offen', 'offen']) });
   for (const t of teile) {
     ev({ type: 'tool-start', id: t.id, name: 'teilaufgabe', label: 'Teilaufgabe', detail: t.titel });
-    ev({ type: 'sub-start', id: t.id, nr: teile.indexOf(t) + 1, titel: t.titel, typ: 'erkunden', status: 'wartet' });
+    ev({ type: 'sub-start', id: t.id, nr: teile.indexOf(t) + 1, titel: t.titel, typ, status: 'wartet', dateien: t.dateien || [] });
   }
   ev({ type: 'phase', phase: 'abarbeiten' });
   const run = async (t, delay) => {
@@ -301,7 +307,8 @@ async function demoAgents(c, ev, pause, finish) {
       await pause(700);
       ev({ type: 'sub-step', id: t.id, step: { i, name: 'read_file', label, detail, ok: true, summary: 'gelesen' } });
     }
-    const bericht = `Bericht der Teilaufgabe «${t.titel}»:\n## Gemacht\n${t.titel} untersucht.\n\n## Geänderte Dateien\nkeine\n\n## Geprüft\nLinks und Klassen gelesen.\n\n## Offen\n–\n\n## Probleme\n–`;
+    const files = build ? (t.dateien || []).filter((f) => !f.includes('*')).map((f) => `- ${f}`).join('\n') : 'keine';
+    const bericht = `Bericht der Teilaufgabe «${t.titel}»:\n## Gemacht\n${t.titel} ${build ? 'gebaut' : 'untersucht'}.\n\n## Geänderte Dateien\n${files}\n\n## Geprüft\n${build ? 'Befehl ausgeführt.' : 'Links und Klassen gelesen.'}\n\n## Offen\n–\n\n## Probleme\n–`;
     ev({ type: 'sub-end', id: t.id, ok: true, status: 'fertig', ms: 2400 + delay, anzahl: t.schritte.length });
     ev({ type: 'tool-end', id: t.id, ok: true, summary: `${t.schritte.length} Schritte`, output: bericht });
   };
@@ -317,11 +324,28 @@ async function demoAgents(c, ev, pause, finish) {
   ev({ type: 'tool-start', id: 'mg1', name: 'search_text', label: 'Suchen', detail: 'href=' });
   await pause(500);
   ev({ type: 'tool-end', id: 'mg1', ok: true, summary: '12 Treffer', output: '' });
+  if (build) {
+    // Beim Zusammenführen fällt auf: kontakt.html lädt scripts/form.js. Zurück an den Subagent, mit Begründung.
+    const k = { id: 'sa4', titel: 'Kontaktformular', dateien: ['kontakt.html', 'scripts/kontakt.js'], schritte: [['Bearbeiten', 'kontakt.html'], ['Befehl', 'node --check scripts/kontakt.js']] };
+    ev({ type: 'tool-start', id: k.id, name: 'teilaufgabe', label: 'Teilaufgabe', detail: k.titel });
+    ev({ type: 'sub-start', id: k.id, nr: 4, titel: k.titel, typ, status: 'wartet', dateien: k.dateien });
+    ev({ type: 'sub-status', id: 'sa2', status: 'zurückgewiesen' });
+    ev({ type: 'sub-status', id: k.id, status: 'wartet', korrektur: 1, korrekturVon: 'Kontaktformular' });
+    ev({ type: 'phase', phase: 'abarbeiten' });
+    await run(k, 0);
+    ev({ type: 'phase', phase: 'zusammenführen' });
+    ev({ type: 'tool-start', id: 'mg2', name: 'run_command', label: 'Befehl', detail: 'npm test' });
+    await pause(400);
+    ev({ type: 'tool-end', id: 'mg2', ok: true, summary: '12 Tests bestanden', output: '' });
+  }
   ev({ type: 'tool-start', id: 'tk4', name: 'update_tasks', label: 'Aufgaben', detail: '4 Aufgaben' });
   ev({ type: 'tool-end', id: 'tk4', ok: true, summary: '4 von 4 erledigt', output: '', tasks: tasks(['erledigt', 'erledigt', 'erledigt', 'erledigt']) });
-  const reply = 'Die Webseite hat drei Teile, die zusammenpassen: Startseite mit Hero-Bereich, Kontaktformular mit Prüfung im Browser und eine Galerie mit Lightbox. Alle Links zeigen auf vorhandene Seiten.';
+  const reply = build
+    ? 'Die Webseite steht: Startseite, Kontaktformular und Galerie mit Lightbox, alle über die Navigation in `index.html` erreichbar. Beim Zusammenführen lud das Formular ein falsches Skript; das ist korrigiert, und `npm test` läuft durch.'
+    : 'Die Webseite hat drei Teile, die zusammenpassen: Startseite mit Hero-Bereich, Kontaktformular mit Prüfung im Browser und eine Galerie mit Lightbox. Alle Links zeigen auf vorhandene Seiten.';
   ev({ type: 'assistant-start' });
   ev({ type: 'assistant-end', content: reply, stats: stats(120) });
+  if (build) ev({ type: 'changes', snapshot: 's9', changes: { added: ['start.html', 'kontakt.html', 'galerie.html', 'scripts/kontakt.js', 'scripts/galerie.js'], changed: ['styles/start.css', 'index.html'], removed: [], counts: [5, 2, 0] } });
   ev({ type: 'phase', phase: 'fertig' });
   return finish();
 }

@@ -136,6 +136,15 @@ function script(messages) {
   // Aus der Fork (ENTSCHEIDE E91–E97), für tests/e2e/tauri-smoke.js
   // Subagents (E100): Haupt-Agent teilt auf, jeder Subagent antwortet mit einem Bericht
   if (text.startsWith('e2e-teil ')) return textChunks(`## Gemacht\n${text.slice(9)} gelesen.\n## Geprüft\nnur gelesen`);
+  // Umsetzen (E101): der Subagent schreibt seine Datei, eine fremde wird abgelehnt
+  if (text.startsWith('e2e-bau ')) {
+    if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'teil.txt', content: 'vom Subagent' } }, { name: 'write_file', args: { path: 'fremd.txt', content: 'nein' } }]);
+    return textChunks('## Gemacht\nteil.txt geschrieben');
+  }
+  if (text.includes('umsetzen test')) {
+    if (results === 0) return toolCallChunks([{ name: 'teilaufgabe', args: { titel: 'Datei', auftrag: 'e2e-bau eine Datei', typ: 'umsetzen', dateien: ['teil.txt'] } }]);
+    return textChunks('Die Datei ist da.');
+  }
   if (text.includes('teilaufgaben test')) {
     const calls = [1, 2].map((n) => ({ name: 'teilaufgabe', args: { titel: `Teil ${n}`, auftrag: `e2e-teil ${n}`, typ: 'erkunden' } }));
     if (results === 0) {

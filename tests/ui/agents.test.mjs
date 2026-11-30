@@ -9,7 +9,7 @@ after(async () => { await h?.stop(); });
 
 test('Aufgeteilter Auftrag: Reiter «Agents» geht auf, Karten, Aufgaben, Phase, Klick zeigt Schritte und Bericht', async () => {
   const page = await h.page();
-  await type(page, 'Bau mir eine Webseite mit Startseite, Kontaktformular und Galerie');
+  await type(page, 'Untersuche die Webseite: Startseite, Kontaktformular und Galerie');
   await page.waitForSelector('#tab-agents[aria-selected="true"]', { timeout: 8000 });
   await page.waitForSelector('.agent-card[data-agent="1"] .agent-status.s-arbeitet');
   assert.equal(await page.locator('.agent-card').count(), 3);
@@ -44,4 +44,19 @@ test('Einstellung «Subagents gleichzeitig»', async () => {
   await page.selectOption('#subagents-parallel', '1');
   const calls = await page.calls('setSettings');
   assert.ok(calls.some((c) => c[0]?.subagents === 1), JSON.stringify(calls));
+});
+
+test('Umsetzen: Dateien pro Agent, Korrektur sichtbar, Rückgängig für den ganzen Auftrag (E101)', async () => {
+  const page = await h.page();
+  await type(page, 'Bau mir eine Webseite mit Startseite, Kontaktformular und Galerie');
+  await page.waitForSelector('.agent-card[data-agent="4"]', { timeout: 20000 });
+  assert.match(await page.locator('.agent-card[data-agent="4"] .agent-name').innerText(), /Korrektur 1/);
+  assert.match(await page.locator('.agent-card[data-agent="2"] .agent-status').innerText(), /zurückgewiesen/);
+  await page.waitForSelector('.agents-phase .phase.p-fertig', { timeout: 20000 });
+  await page.click('.agent-card[data-agent="3"] .agent-head');
+  assert.match(await page.locator('.agent-card[data-agent="3"] .agent-files').innerText(), /galerie\.html, scripts\/galerie\.js, bilder\/\*/);
+  assert.match(await page.locator('.agent-card[data-agent="3"] .agent-report').innerText(), /## Geänderte Dateien\n- galerie\.html\n- scripts\/galerie\.js/);
+  // Ein Rückgängig für den ganzen Auftrag (inklusive Subagents)
+  await page.waitForSelector('text=Rückgängig');
+  assert.deepEqual(page.errors, []);
 });

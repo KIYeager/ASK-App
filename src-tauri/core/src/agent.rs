@@ -30,7 +30,7 @@ use crate::approvals::{assess_risk, Risk, RiskCtx};
 use crate::askapi::{is_abort, is_auth, parse_text_tool_calls, partial_of, status_of, AskError, ChatApi, ChatRequest, Completion, DeltaFn, Signal, Source};
 use crate::cleanup::WORK_DIRS;
 use crate::github::GitHub;
-use crate::helpers::{agent_types, is_sub, pool, run_helper, subtask_tool, ApiMessagesFn, HelperDeps, TextModePromptFn, BUSY_WAITS, EXPLORE, HELPER, PARALLEL, SUBTASK};
+use crate::helpers::{agent_types, implement_prompt, is_sub, norm_path, path_matches, patterns_overlap, pool, run_helper, subtask_tool, valid_pattern, ApiMessagesFn, ExecFn, HelperDeps, TextModePromptFn, BUSY_WAITS, EXPLORE, HELPER, IMPLEMENT, PARALLEL, SUBTASK, WRITE_TOOLS};
 use crate::host::{fixed_confirm, ConfirmFn, ConfirmOptions, Confirmed};
 use crate::memorytools::{KnowledgeCtx, MEMORY_TOOLS};
 use crate::review::{ReviewFn, ReviewRequest};
@@ -864,6 +864,8 @@ struct Inner {
     subs: HashMap<String, Value>,
     /// so viele Subagents hat dieser Auftrag gestartet (Nummer für «Agent 2»)
     sub_count: usize,
+    /// Korrekturen pro Teilaufgabe (Titel klein) in diesem Auftrag, höchstens 2 (E101)
+    corrections: HashMap<String, usize>,
     /// Grösse des Verlaufs: (Chat, Anzahl Nachrichten, Token), nur für die Schätzung in `context`
     /// Schätzung der Token: (Chat, Anzahl Nachrichten, Stelle der Zusammenfassung, Token)
     sized: Option<(String, usize, usize, i64)>,
@@ -871,6 +873,9 @@ struct Inner {
 }
 
 /// Hilfsagenten eines Schritts: laufen gleichzeitig (höchstens `PARALLEL`) in einer eigenen Aufgabe
+/// Sperre eines umsetzenden Subagents: (Aufruf, Nummer, Titel, Muster der Dateien)
+type SubLock = (String, usize, String, Vec<String>);
+
 struct HelperBatch {
     handle: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Vec<ToolResult>>>>,
     results: tokio::sync::OnceCell<Vec<ToolResult>>,
@@ -915,6 +920,13 @@ pub struct Agent {
     save_failed: AtomicBool,
     /// Ein Schreibvorgang des Chats nach dem anderen (Auftrag und Nebenfrage speichern gleichzeitig)
     save_lock: Mutex<()>,
+    /// Sperren der umsetzenden Subagents (E101): (Aufruf, Nummer, Titel, Muster)
+    sub_locks: Mutex<Vec<SubLock>>,
+    sub_unlocked: tokio::sync::Notify,
+    /// Befehle der Subagents nacheinander (zwei npm install im selben Ordner gehen kaputt)
+    cmd_gate: tokio::sync::Mutex<()>,
+    /// Rückfragen mehrerer Subagents nacheinander
+    approval_gate: tokio::sync::Mutex<()>,
 }
 
 fn blank() -> Value {
@@ -944,6 +956,7 @@ impl Agent {
                 turn_sources: None,
                 subs: HashMap::new(),
                 sub_count: 0,
+                corrections: HashMap::new(),
                 sized: None,
                 summaries: HashMap::new(),
             }),
@@ -957,6 +970,10 @@ impl Agent {
             compacting: AtomicBool::new(false),
             save_failed: AtomicBool::new(false),
             save_lock: Mutex::new(()),
+            sub_locks: Mutex::new(Vec::new()),
+            sub_unlocked: tokio::sync::Notify::new(),
+            cmd_gate: tokio::sync::Mutex::new(()),
+            approval_gate: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1925,6 +1942,7 @@ impl Agent {
             g.turn_sources = Some(TurnSources::default()); // web_fetch und web_search in diesem Auftrag
             g.subs.clear();
             g.sub_count = 0;
+            g.corrections.clear();
             g.made_this_turn = HashSet::new();
             g.allowed_turn = HashSet::new();
             g.auto_effort = String::new(); // «Automatisch»: jeder Auftrag beginnt bei «mittel»
@@ -2607,6 +2625,11 @@ impl Agent {
     /// Rückfrage vor heiklen Schritten: «yes» oder «no». Wartet auf die Antwort der Person im Chat
     /// (`answer_approval`); Stoppen gilt als Nein.
     async fn approve(self: &Arc<Self>, call: &Value, signal: &Signal) -> String {
+        self.approve_as(call, signal, None).await
+    }
+
+    /// Wie `approve`; `who` steht vor dem Titel der Rückfrage («Agent 2 · Galerie: Datei ändern?», E101)
+    async fn approve_as(self: &Arc<Self>, call: &Value, signal: &Signal, who: Option<&str>) -> String {
         let name = js_string(&call["function"]["name"]);
         let raw = js_string(&call["function"]["arguments"]);
         let Ok(args) = serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw }) else { return "yes".into() }; // run_tool meldet den Fehler
@@ -2631,7 +2654,10 @@ impl Agent {
                 reviewed: false,
             })
         });
-        let Some(asked) = asked else { return "yes".into() };
+        let Some(mut asked) = asked else { return "yes".into() };
+        if let Some(w) = who {
+            asked.risk.title = format!("{w}: {}", asked.risk.title);
+        }
         {
             let g = self.inner.lock();
             if g.allowed.contains(&asked.risk.kind) || g.allowed_turn.contains(&asked.risk.kind) {
@@ -3162,6 +3188,7 @@ impl Agent {
             on_step: None,
             report: false,
             busy_waits: BUSY_WAITS.to_vec(),
+            exec: None,
         }
     }
 
@@ -3174,19 +3201,63 @@ impl Agent {
         if call["function"]["name"] == SUBTASK {
             let args: Value = serde_json::from_str(if raw.is_empty() { "{}" } else { &raw }).unwrap_or_else(|_| json!({}));
             let typ = { let t = js_string(&args["typ"]).trim().to_lowercase(); if t.is_empty() { EXPLORE.to_string() } else { t } };
-            if typ != EXPLORE {
+            let mut writer = typ == IMPLEMENT;
+            if typ != EXPLORE && typ != IMPLEMENT {
                 let types = agent_types(&(self.o.get_folder)());
                 let Some(t) = types.iter().find(|t| t.name == typ) else {
                     self.sub_finish(&id, false, 0);
-                    let names: Vec<String> = std::iter::once(EXPLORE.to_string()).chain(types.iter().map(|t| t.name.clone())).collect();
+                    let names: Vec<String> = [EXPLORE.to_string(), IMPLEMENT.to_string()].into_iter().chain(types.iter().map(|t| t.name.clone())).collect();
                     return ToolResult::new(false, format!("Den Typ «{typ}» gibt es nicht. Verfügbar: {}.", names.join(", ")), "unbekannter Typ");
                 };
                 deps.tools = Some(t.werkzeuge.clone());
+                writer = t.werkzeuge.iter().any(|w| WRITE_TOOLS.contains(&w.as_str()));
                 if !t.anweisungen.is_empty() {
                     deps.system = Some(format!("{}\n\n# Typ «{}»\n{}", crate::helpers::helper_prompt(&deps.folder), t.name, t.anweisungen));
                 }
             }
             deps.report = true;
+            if let Some(err) = self.sub_correction(&id, &args) {
+                self.sub_finish(&id, false, 0);
+                return ToolResult::new(false, err, "Korrektur nicht möglich");
+            }
+            if writer {
+                // Umsetzen (E101): nur mit Dateien, nie im Plan- oder Lernmodus
+                let learn = truthy(&self.inner.lock().chat["learn"]) && (self.o.get_learn_allowed)();
+                if (self.o.get_mode)() == "plan" || learn {
+                    self.sub_finish(&id, false, 0);
+                    return ToolResult::new(false, format!("Im {} gibt es nur «erkunden»; umsetzen geht hier nicht.", if learn { "Lernmodus" } else { "Planmodus" }), "nur erkunden");
+                }
+                let files: Vec<String> = args["dateien"].as_array().map(|a| a.iter().map(js_string).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()).unwrap_or_default();
+                if files.is_empty() || files.len() > 30 || !files.iter().all(|f| valid_pattern(f)) {
+                    self.sub_finish(&id, false, 0);
+                    return ToolResult::new(false, "«umsetzen» braucht «dateien»: die Pfade oder Muster (z. B. src/galerie/*), die der Subagent ändern darf, relativ zum Projekt, ohne «..», höchstens 30.", "ohne Dateien");
+                }
+                let base = deps.system.clone().unwrap_or_else(|| crate::helpers::helper_prompt(&deps.folder));
+                deps.system = Some(format!("{base}{}", implement_prompt(&files)));
+                let nr = self.inner.lock().subs.get(&id).and_then(|r| r["nr"].as_u64()).unwrap_or(0) as usize;
+                let titel = self.inner.lock().subs.get(&id).map(|r| js_string(&r["titel"])).unwrap_or_default();
+                if !self.sub_lock(&id, nr, &titel, &files, signal).await {
+                    self.sub_finish(&id, false, 0);
+                    return ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen");
+                }
+                let me = self.clone();
+                let (sid, sig, pats) = (id.clone(), signal.clone(), files.clone());
+                let who = format!("Agent {nr} · {titel}");
+                let exec: ExecFn = Arc::new(move |name, arguments| {
+                    let (me, sid, sig, pats, who) = (me.clone(), sid.clone(), sig.clone(), pats.clone(), who.clone());
+                    Box::pin(async move { me.sub_exec(&sid, &who, &pats, &name, &arguments, &sig).await })
+                });
+                deps.exec = Some(exec);
+                let started = now_ms();
+                let me = self.clone();
+                let sid = id.clone();
+                deps.on_step = Some(Arc::new(move |step| me.sub_step(&sid, step)));
+                self.sub_status(&id, "arbeitet");
+                let result = run_helper(&raw, &deps).await;
+                self.sub_unlock(&id);
+                self.sub_finish(&id, result.ok, now_ms() - started);
+                return result;
+            }
         }
         let me = self.clone();
         let sid = id.clone();
@@ -3208,7 +3279,8 @@ impl Agent {
         let rec = {
             let mut g = self.inner.lock();
             g.sub_count += 1;
-            let rec = json!({ "nr": g.sub_count, "titel": titel, "typ": typ, "status": "wartet", "schritte": [], "ms": 0 });
+            let dateien: Vec<String> = args["dateien"].as_array().map(|a| a.iter().map(js_string).take(30).collect()).unwrap_or_default();
+            let rec = json!({ "nr": g.sub_count, "titel": titel, "typ": typ, "status": "wartet", "schritte": [], "ms": 0, "dateien": dateien });
             g.subs.insert(id.clone(), rec.clone());
             rec
         };
@@ -3238,6 +3310,105 @@ impl Agent {
             }
         }
         self.event(json!({ "type": "sub-step", "id": id, "step": step }));
+    }
+
+    /// Korrektur einer früheren Teilaufgabe (E101): höchstens zweimal pro Titel; die frühere gilt als «zurückgewiesen».
+    /// Liefert einen Fehlertext, wenn es nicht geht.
+    fn sub_correction(&self, id: &str, args: &Value) -> Option<String> {
+        let of = js_string(&args["korrektur_von"]).trim().to_string();
+        if of.is_empty() {
+            return None;
+        }
+        let key = of.to_lowercase();
+        let (earlier, n) = {
+            let mut g = self.inner.lock();
+            let earlier = g.subs.iter().filter(|(k, r)| k.as_str() != id && js_string(&r["titel"]).to_lowercase() == key).map(|(k, _)| k.clone()).collect::<Vec<_>>();
+            let n = g.corrections.get(&key).copied().unwrap_or(0);
+            if n >= 2 {
+                return Some(format!("«{of}» wurde schon zweimal korrigiert. Korrigiere es selbst oder nenne in der Schlussantwort, was offen bleibt."));
+            }
+            g.corrections.insert(key, n + 1);
+            if let Some(r) = g.subs.get_mut(id) {
+                r["korrektur"] = json!(n + 1);
+                r["korrekturVon"] = json!(of);
+            }
+            (earlier, n + 1)
+        };
+        for e in &earlier {
+            self.sub_status(e, "zurückgewiesen");
+        }
+        self.event(json!({ "type": "sub-status", "id": id, "status": "wartet", "korrektur": n, "korrekturVon": of }));
+        None
+    }
+
+    /// Dateien für einen umsetzenden Subagent sperren; überschneiden sie sich mit einem anderen, wartet er (sichtbar
+    /// «wartet auf …»). false: abgebrochen.
+    async fn sub_lock(&self, id: &str, nr: usize, titel: &str, files: &[String], signal: &Signal) -> bool {
+        let mut announced = String::new();
+        loop {
+            let notified = self.sub_unlocked.notified();
+            {
+                let mut locks = self.sub_locks.lock();
+                let busy = locks.iter().find(|(_, _, _, pats)| pats.iter().any(|p| files.iter().any(|f| patterns_overlap(p, f)))).map(|(_, n, t, _)| format!("Agent {n} · {t}"));
+                match busy {
+                    None => {
+                        locks.push((id.to_string(), nr, titel.to_string(), files.to_vec()));
+                        return true;
+                    }
+                    Some(other) if other != announced => {
+                        self.event(json!({ "type": "sub-status", "id": id, "status": "wartet", "wartetAuf": other }));
+                        announced = other;
+                    }
+                    Some(_) => {}
+                }
+            }
+            tokio::select! {
+                _ = notified => {}
+                _ = signal.cancelled() => return false,
+            }
+        }
+    }
+
+    fn sub_unlock(&self, id: &str) {
+        self.sub_locks.lock().retain(|(k, _, _, _)| k != id);
+        self.sub_unlocked.notify_waiters();
+    }
+
+    /// Schreibendes Werkzeug eines Subagents (E101): nur in seinen Dateien, mit derselben Rückfrage wie beim
+    /// Haupt-Agenten (eine nach der anderen), Befehle nacheinander, Ausführung und Sicherung wie bei eigenen Schritten
+    async fn sub_exec(self: &Arc<Self>, id: &str, who: &str, pats: &[String], name: &str, arguments: &str, signal: &Signal) -> ToolResult {
+        let args: Value = serde_json::from_str(if arguments.trim().is_empty() { "{}" } else { arguments }).unwrap_or_else(|_| json!({}));
+        let path = norm_path(&js_string(&args["path"]));
+        let writes = matches!(name, "write_file" | "edit_file");
+        if writes && !pats.iter().any(|p| path_matches(p, &path)) {
+            return ToolResult::new(false, format!("Nicht in deinen Dateien: {path}. Du darfst nur {} ändern. Nenne die nötige Änderung im Bericht unter «Offen».", pats.join(", ")), "nicht in deinen Dateien");
+        }
+        let call = json!({ "id": format!("{id}-{}", hex::encode(rand::random::<[u8; 3]>())), "type": "function", "function": { "name": name, "arguments": arguments } });
+        let verdict = {
+            let _one = self.approval_gate.lock().await;
+            if signal.is_cancelled() { "no".to_string() } else { self.approve_as(&call, signal, Some(who)).await }
+        };
+        if verdict != "yes" {
+            let text = match verdict.strip_prefix("hint:") {
+                Some(h) => format!("Die Person hat diesen Schritt abgelehnt mit dem Hinweis: {h}"),
+                None => "Die Person hat diesen Schritt abgelehnt. Mach ohne ihn weiter und nenne es im Bericht.".to_string(),
+            };
+            return ToolResult::new(false, text, "abgelehnt");
+        }
+        let call_id = js_string(&call["id"]);
+        let result = if name == "run_command" {
+            let _one = self.cmd_gate.lock().await;
+            self.sub_status(id, "prüft");
+            let r = self.run_plain_tool(&call_id, name, arguments, signal, false, false, false).await;
+            self.sub_status(id, "arbeitet");
+            r
+        } else {
+            self.run_plain_tool(&call_id, name, arguments, signal, false, false, false).await
+        };
+        if result.ok && writes {
+            self.inner.lock().made_this_turn.insert(norm_rel(&path));
+        }
+        result
     }
 
     fn sub_finish(&self, id: &str, ok: bool, ms: i64) {
@@ -4620,23 +4791,23 @@ mod tests {
     async fn eigener_typ_aus_ask_agents_und_unbekannter_typ() {
         let calls = vec![
             call("a", "teilaufgabe", json!({ "titel": "Links prüfen", "auftrag": "Finde kaputte Links", "typ": "linkpruefer" })),
-            call("b", "teilaufgabe", json!({ "titel": "Bauen", "auftrag": "Bau alles", "typ": "umsetzen" })),
+            call("b", "teilaufgabe", json!({ "titel": "Bauen", "auftrag": "Bau alles", "typ": "zaubern" })),
         ];
         let fake = helper_fake(vec![completion("", calls), completion("Ok.", vec![])]);
         let (agent, folder, events) = helper_agent(fake.clone(), |_| {});
         std::fs::create_dir_all(folder.path().join(".ask/agents")).unwrap();
         std::fs::write(folder.path().join(".ask/agents/linkpruefer.md"),
-            "---\nname: linkpruefer\nbeschreibung: Findet kaputte Links\nwerkzeuge: read_file, search_text, write_file\n---\nPrüfe jedes href.").unwrap();
+            "---\nname: linkpruefer\nbeschreibung: Findet kaputte Links\nwerkzeuge: read_file, search_text, server_starten\n---\nPrüfe jedes href.").unwrap();
         agent.run_turn("Prüf die Links", vec![], json!({})).await;
         let requests = fake.requests.lock().clone();
         assert!(js_string(&requests[0].tools.as_ref().unwrap().iter().find(|t| t["function"]["name"] == "teilaufgabe").unwrap()["function"]["description"]).contains("linkpruefer (Findet kaputte Links)"));
         let helper = requests.iter().find(|r| is_helper(r)).unwrap();
         let names = tool_names(helper);
-        assert_eq!(names, ["read_file", "search_text"], "Werkzeuge des Typs, nur lesende (write_file fällt weg)");
+        assert_eq!(names, ["read_file", "search_text"], "Werkzeuge des Typs, nur erlaubte (server_starten fällt weg)");
         assert!(js_string(&helper.messages[0]["content"]).contains("# Typ «linkpruefer»\nPrüfe jedes href."));
         let last = requests.iter().rfind(|r| !is_helper(r)).unwrap();
         let unknown = last.messages.iter().find(|m| m["tool_call_id"] == "b").unwrap();
-        assert!(js_string(&unknown["content"]).contains("Den Typ «umsetzen» gibt es nicht. Verfügbar: erkunden, linkpruefer."), "{unknown}");
+        assert!(js_string(&unknown["content"]).contains("Den Typ «zaubern» gibt es nicht. Verfügbar: erkunden, umsetzen, linkpruefer."), "{unknown}");
         assert!(events.lock().iter().any(|e| e["type"] == "sub-end" && e["id"] == "b" && e["status"] == "fehler"));
     }
 
@@ -4649,6 +4820,164 @@ mod tests {
         agent.run_turn("Teil das auf", vec![], json!({})).await;
         assert_eq!(fake.requests.lock().iter().filter(|r| is_helper(r)).count(), 2, "beide Subagents liefen");
         assert_eq!(events.lock().iter().filter(|e| e["type"] == "sub-end" && e["ok"] == true).count(), 2);
+    }
+
+    // ---------- Subagents «umsetzen» (E101) ----------
+
+    /// Nachbau des Terminals: schreibt wirklich in den Ordner, Befehle sind gleich fertig (zählt gleichzeitige)
+    async fn writing_terminal(dir: PathBuf, running: Arc<AtomicUsize>, most: Arc<AtomicUsize>) -> (crate::askapi::test_http::TestServer, EndpointSnapshot) {
+        use crate::askapi::test_http::{serve, Resp};
+        let server = serve(move |req| {
+            let path = req.path.as_str();
+            if req.method == "POST" && path == "/files/write" {
+                let b = req.json();
+                let f = dir.join(js_string(&b["path"]));
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(&f, js_string(&b["content"])).unwrap();
+                return Resp::json(200, &json!({ "path": b["path"] }));
+            }
+            if req.method == "POST" && path.starts_with("/execute") {
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(30));
+                running.fetch_sub(1, Ordering::SeqCst);
+                return Resp::json(200, &json!({ "id": "p", "status": "exited", "exit_code": 0, "output": [{ "type": "stdout", "data": "3 Tests ok" }], "next_offset": 1 }));
+            }
+            Resp::json(404, &json!({ "detail": "nicht da" }))
+        }).await;
+        let port: u16 = server.url.rsplit(':').next().unwrap().parse().unwrap();
+        (server, EndpointSnapshot { state: "läuft".into(), port, key: "k".into() })
+    }
+
+    /// Subagent nach Drehbuch: Werkzeugaufrufe je nach Auftrag, dann der Bericht
+    struct Crew {
+        main: Mutex<VecDeque<Completion>>,
+        requests: Mutex<Vec<ChatRequest>>,
+    }
+
+    #[async_trait]
+    impl ChatApi for Crew {
+        async fn chat(&self, req: ChatRequest) -> Result<Completion> {
+            self.requests.lock().push(req.clone());
+            if !is_helper(&req) {
+                return Ok(self.main.lock().pop_front().unwrap_or_else(|| completion("Fertig.", vec![])));
+            }
+            let task = js_string(&req.messages.iter().find(|m| m["role"] == "user").unwrap()["content"]);
+            let done = req.messages.iter().filter(|m| m["role"] == "tool").count();
+            let plan: Vec<ToolCall> = match task.as_str() {
+                "start" => vec![call("w1", "write_file", json!({ "path": "start.html", "content": "<h1>Start</h1>" })), call("w2", "write_file", json!({ "path": "index.html", "content": "fremd" })), call("c1", "run_command", json!({ "command": "npm test" }))],
+                "galerie" => vec![call("g1", "write_file", json!({ "path": "galerie/a.html", "content": "<img>" })), call("c2", "run_command", json!({ "command": "npm test" }))],
+                "galerie2" => vec![call("g2", "write_file", json!({ "path": "galerie/b.html", "content": "<img>" }))],
+                _ => vec![],
+            };
+            Ok(if done == 0 && !plan.is_empty() { completion("", plan) } else { completion(&format!("## Gemacht\n{task} erledigt\n## Geänderte Dateien\n- erfunden.txt"), vec![]) })
+        }
+    }
+
+    fn crew_agent(main: Vec<Completion>, dir: &tempfile::TempDir, terminal: EndpointSnapshot, tweak: impl FnOnce(&mut AgentOptions)) -> (Arc<Agent>, Arc<Crew>, Arc<Mutex<Vec<Value>>>) {
+        let crew = Arc::new(Crew { main: Mutex::new(main.into()), requests: Mutex::new(Vec::new()) });
+        let path = dir.path().to_string_lossy().to_string();
+        let mut o = AgentOptions::new(crew.clone(), move || path.clone(), || "gross".to_string());
+        o.terminal = Some(Arc::new(terminal));
+        o.get_system_prompt = Arc::new(|_| "sys".into());
+        o.get_mode = Arc::new(|| "nachfragen".into());
+        o.get_approval_mode = Arc::new(|| "heikel".into());
+        tweak(&mut o);
+        let agent = Agent::new(o);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let ev = events.clone();
+        agent.events.on("event", move |e| ev.lock().push(e.clone()));
+        (agent, crew, events)
+    }
+
+    fn sub_call(id: &str, titel: &str, auftrag: &str, dateien: &[&str]) -> ToolCall {
+        call(id, "teilaufgabe", json!({ "titel": titel, "auftrag": auftrag, "typ": "umsetzen", "dateien": dateien }))
+    }
+
+    #[tokio::test]
+    async fn umsetzen_nur_in_eigenen_dateien_sperre_befehle_nacheinander_bericht_mit_echten_dateien() {
+        let dir = tempfile::tempdir().unwrap();
+        let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (_srv, term) = writing_terminal(dir.path().to_path_buf(), running, most.clone()).await;
+        let main = vec![completion("", vec![
+            sub_call("s1", "Startseite", "start", &["start.html"]),
+            sub_call("s2", "Galerie", "galerie", &["galerie/*"]),
+            sub_call("s3", "Galerie Teil 2", "galerie2", &["galerie/b.html"]),
+        ]), completion("Alles passt zusammen.", vec![])];
+        let (agent, crew, events) = crew_agent(main, &dir, term, |_| {});
+        agent.run_turn("Bau die Webseite", vec![], json!({})).await;
+        assert_eq!(std::fs::read_to_string(dir.path().join("start.html")).unwrap(), "<h1>Start</h1>");
+        assert!(!dir.path().join("index.html").exists(), "nicht in den Dateien von «Startseite»");
+        assert!(dir.path().join("galerie/a.html").exists() && dir.path().join("galerie/b.html").exists());
+        assert_eq!(most.load(Ordering::SeqCst), 1, "Befehle der Subagents nacheinander");
+        let ev = events.lock().clone();
+        // galerie/b.html überschneidet sich mit galerie/*: Teil 2 wartet auf die Galerie
+        assert!(ev.iter().any(|e| e["type"] == "sub-status" && e["id"] == "s3" && e["wartetAuf"] == "Agent 2 · Galerie"), "{ev:?}");
+        assert!(ev.iter().any(|e| e["type"] == "sub-status" && e["id"] == "s1" && e["status"] == "prüft"), "Befehl zum Testen: «prüft»");
+        let last = crew.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        let report = |id: &str| js_string(&last.messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]);
+        assert!(report("s1").contains("## Geänderte Dateien\n- start.html\n") && !report("s1").contains("erfunden"), "{}", report("s1"));
+        let rejected = crew.requests.lock().iter().filter(|r| is_helper(r)).flat_map(|r| r.messages.clone()).find(|m| m["tool_call_id"] == "w2").unwrap();
+        assert!(js_string(&rejected["content"]).contains("Nicht in deinen Dateien: index.html"), "{rejected}");
+        // Systemprompt des Subagents nennt seine Dateien; Werkzeuge zum Schreiben angeboten
+        let helper = crew.requests.lock().iter().find(|r| is_helper(r)).cloned().unwrap();
+        assert!(js_string(&helper.messages[0]["content"]).contains("# Umsetzen\nDu darfst Dateien ändern, aber nur diese: start.html."));
+        assert!(tool_names(&helper).contains(&"edit_file".to_string()) && !tool_names(&helper).contains(&"teilaufgabe".to_string()));
+        assert!(agent.inner.lock().made_this_turn.contains("start.html"), "zählt für die Rückfrage wie eigene Dateien");
+    }
+
+    #[tokio::test]
+    async fn umsetzen_fragt_mit_dem_namen_des_agenten_und_rueckgaengig_nimmt_alles_zurueck() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("start.html"), "alt").unwrap();
+        let (_srv, term) = writing_terminal(dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let main = vec![completion("", vec![sub_call("s1", "Startseite", "start", &["start.html"])]), completion("Ok.", vec![])];
+        let snaps = Arc::new(Snapshots::new(dir.path(), None));
+        let (agent, _crew, events) = crew_agent(main, &dir, term, |o| {
+            o.get_approval_mode = Arc::new(|| "alle".into());
+            o.get_snapshots = Arc::new(move || Some(snaps.clone()));
+            o.auto_approve = Some(Arc::new(|_risk| Box::pin(async { "yes".to_string() })));
+            o.confirm = Some(fixed_confirm(Confirmed { ok: true, checked: false })); // «Rückgängig?» mit Ja
+        });
+        agent.run_turn("Ändere die Startseite", vec![], json!({})).await;
+        let ev = events.lock().clone();
+        let titles: Vec<String> = ev.iter().filter(|e| e["type"] == "approval").map(|e| js_string(&e["title"])).collect();
+        assert!(titles.iter().any(|t| t.starts_with("Agent 1 · Startseite: ")), "{titles:?}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("start.html")).unwrap(), "<h1>Start</h1>");
+        let snap = js_string(&agent.transcript()[0]["snapshot"]);
+        assert!(!snap.is_empty(), "Sicherung vor dem Auftrag");
+        let r = agent.undo(&snap).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("start.html")).unwrap(), "alt", "Rückgängig setzt auch die Änderungen der Subagents zurück");
+    }
+
+    #[tokio::test]
+    async fn korrektur_hoechstens_zweimal_planmodus_und_ohne_dateien() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_srv, term) = writing_terminal(dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let again = |id: &str| call(id, "teilaufgabe", json!({ "titel": "Galerie", "auftrag": "galerie2", "typ": "umsetzen", "dateien": ["galerie/*"], "korrektur_von": "Galerie" }));
+        let main = vec![
+            completion("", vec![sub_call("g", "Galerie", "galerie", &["galerie/*"]), call("x", "teilaufgabe", json!({ "titel": "Ohne", "auftrag": "a", "typ": "umsetzen" }))]),
+            completion("", vec![again("k1")]), completion("", vec![again("k2")]), completion("", vec![again("k3")]), completion("Fertig.", vec![]),
+        ];
+        let (agent, crew, events) = crew_agent(main, &dir, term, |_| {});
+        agent.run_turn("Bau die Galerie", vec![], json!({})).await;
+        let ev = events.lock().clone();
+        assert!(ev.iter().any(|e| e["type"] == "sub-status" && e["id"] == "g" && e["status"] == "zurückgewiesen"));
+        assert!(ev.iter().any(|e| e["type"] == "sub-status" && e["id"] == "k2" && e["korrektur"] == 2));
+        let last = crew.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        let result = |id: &str| js_string(&last.messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]);
+        assert!(result("k3").contains("schon zweimal korrigiert"), "{}", result("k3"));
+        assert!(result("x").contains("«umsetzen» braucht «dateien»"), "{}", result("x"));
+        assert_eq!(agent.transcript().as_array().unwrap().iter().find(|m| m["id"] == "k1").unwrap()["sub"]["korrektur"], 1);
+        // Planmodus: nur erkunden
+        let dir2 = tempfile::tempdir().unwrap();
+        let (_srv2, term2) = writing_terminal(dir2.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let (agent2, crew2, _e) = crew_agent(vec![completion("", vec![sub_call("p", "Start", "start", &["start.html"])]), completion("Plan.", vec![])], &dir2, term2, |o| o.get_mode = Arc::new(|| "plan".into()));
+        agent2.run_turn("Plane", vec![], json!({})).await;
+        assert!(!dir2.path().join("start.html").exists());
+        let last = crew2.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        assert!(js_string(&last.messages.iter().find(|m| m["tool_call_id"] == "p").unwrap()["content"]).contains("Im Planmodus gibt es nur «erkunden»"));
     }
 
     #[tokio::test]
