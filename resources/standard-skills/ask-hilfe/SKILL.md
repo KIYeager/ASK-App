@@ -208,6 +208,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 
 - Links «Gruppen»: Gruppenchats = Gruppen-Channels von ASK (Open WebUI), auch im Browser und am Handy. «+» legt eine an (Name, Mitglieder per Namen suchen); «Mitglieder» lädt weitere ein (nur wer sie angelegt hat). Neue Nachrichten alle 3 s; Zahl = ungelesen.
 - Gemeinsames Dokument: eine Note in ASK, für alle Mitglieder freigegeben; in der App rechts im Reiter «Docs», alle schreiben gleichzeitig (absatzweise zusammengeführt, ca. 2 s). Im Browser lesen, ändern in der App. Bilder im Gruppendokument gehen noch nicht.
+- Modell für ASK in der Gruppe: oben im Gruppenchat «ASK: …» (Standard «Wie in der App»).
 - «@ASK» im Chat: der Agent in der App dieser Person arbeitet im Ordner der Gruppe (ASK-Projekte/Gruppen/…), sieht die letzten 15 Nachrichten, kann im Dokument schreiben und antwortet allen als «ASK». «Arbeit von ASK» zeigt die Schritte.
 - Gehen Channels oder Notes nicht, hat die Schule sie in ASK für das Konto ausgeschaltet.
 

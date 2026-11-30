@@ -533,7 +533,7 @@ export default function App() {
     const r = await api().groupsOpen(id);
     if (!r?.ok) { setDialog({ name: 'terminal', text: r?.reason || 'Die Gruppe lässt sich nicht öffnen.' }); return; }
     const g = teams.find((x) => x.id === id);
-    const next = { id, name: r.name || g?.name || 'Gruppe', folder: r.folder, doc: r.doc || '', chat: r.chat || '', warnung: r.warnung || '' };
+    const next = { id, name: r.name || g?.name || 'Gruppe', folder: r.folder, doc: r.doc || '', chat: r.chat || '', model: r.model || '', warnung: r.warnung || '' };
     setTeam(next);
     teamRef.current = next;
     setTeams((all) => all.map((x) => (x.id === id ? { ...x, unread: 0 } : x)));
@@ -1051,7 +1051,8 @@ export default function App() {
 
         <section className={`chat-area${!turns.length && !needsLogin ? ' empty' : ''}${team && !needsLogin ? ' team-open' : ''}`}>
           {team && !needsLogin ? (
-            <GroupView group={team} notice={notice}
+            <GroupView group={team} notice={notice} models={state.models || []}
+              onModel={async (m) => { const r = await api().groupsSetModel(team.id, m); if (r?.ok) setTeam((t) => (t ? { ...t, model: m } : t)); else notice(r?.reason || 'Das Modell liess sich nicht speichern.'); }}
               onDoc={() => { if (team.doc) { setDocPath(team.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); } else notice('Diese Gruppe hat noch kein Dokument.'); }}
               onMembers={() => setDialog({ name: 'group-members', id: team.id, titel: team.name })}
               onAsked={() => setTimeout(() => api().groupsOpen(team.id).then((r) => { if (r?.ok && r.chat) setTeam((t) => (t && t.id === team.id ? { ...t, chat: r.chat } : t)); }), 1500)}

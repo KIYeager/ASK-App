@@ -1701,3 +1701,6 @@ button.ctx:hover { background: var(--hover); }
 .ctx-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
 .ctx-msg { margin: 6px 0 0; }
 .agent-ctx.tight { color: var(--warn, #c8841c); }
+.team-model { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.team-model select { max-width: 170px; padding: 3px 6px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; }
+.teams .chat-item:not(.team-item) { padding-left: 30px; }

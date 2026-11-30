@@ -13,7 +13,7 @@ const dayTime = (t) => {
   return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString('de-CH', { day: 'numeric', month: 'numeric' })} ${time}`;
 };
 
-export default function GroupView({ group, onDoc, onMembers, onAskChat, onAsked, notice }) {
+export default function GroupView({ group, models = [], onModel, onDoc, onMembers, onAskChat, onAsked, notice }) {
   const [messages, setMessages] = useState(null);
   const [me, setMe] = useState('');
   const [text, setText] = useState('');
@@ -69,6 +69,14 @@ export default function GroupView({ group, onDoc, onMembers, onAskChat, onAsked,
           <h1>{group.name}</h1>
         </div>
         <div className="team-actions">
+          {/* Modell, mit dem ASK in dieser Gruppe antwortet (E111) */}
+          <label className="team-model" title="Mit diesem Modell antwortet ASK, wenn jemand @ASK schreibt">
+            <span className="muted">ASK:</span>
+            <select id="group-model" value={group.model || ''} onChange={(e) => onModel?.(e.target.value)} aria-label="Modell für ASK in dieser Gruppe">
+              <option value="">Wie in der App</option>
+              {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </label>
           {group.doc ? <button type="button" id="group-doc" className="btn small" onClick={onDoc} title="Gemeinsames Dokument rechts öffnen"><Icon name="doc" size={14} /> Dokument</button> : null}
           <button type="button" id="group-members" className="btn small" onClick={onMembers}><Icon name="user" size={14} /> Mitglieder</button>
           {onAskChat ? <button type="button" id="group-ask-chat" className="btn small" onClick={onAskChat} title="Was ASK für die Gruppe gemacht hat, Schritt für Schritt"><Icon name="spark" size={14} /> Arbeit von ASK</button> : null}

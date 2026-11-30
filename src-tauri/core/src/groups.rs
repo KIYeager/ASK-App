@@ -71,7 +71,9 @@ pub fn map_channel(c: &Value) -> Value {
 pub fn map_message(m: &Value) -> Value {
     let user = &m["user"];
     json!({ "id": str_of(m, "id"), "user": str_of(m, "user_id"), "name": if truthy(&user["name"]) { str_of(user, "name") } else { "Jemand".into() },
-        "text": plain(&js_string(&m["content"])), "time": ms(&m["created_at"]), "ask": truthy(&m["data"]["ask_antwort"]),
+        "text": plain(&js_string(&m["content"])), "time": ms(&m["created_at"]),
+        // Antwort von ASK: Kennzeichen in data oder, falls Open WebUI data nicht mitliefert, am Anfang des Texts (E111)
+        "ask": truthy(&m["data"]["ask_antwort"]) || js_string(&m["content"]).trim_start().starts_with("🤖 ASK:"),
         "doc": truthy(&m["data"]["ask_note"]), "replies": m["reply_count"].as_u64().unwrap_or(0) })
 }
 
@@ -417,6 +419,9 @@ mod tests {
         assert_eq!(ms(&json!(1_700_000_000)), 1_700_000_000_000);
         let m = map_message(&json!({ "id": "m1", "user_id": "u1", "user": { "name": "Lea" }, "content": "Hi <@U:u2|Tim>", "created_at": 1_700_000_000_000_000_000i64, "data": { "ask_antwort": true } }));
         assert_eq!((m["name"].as_str(), m["text"].as_str(), m["ask"].as_bool(), m["time"].as_i64()), (Some("Lea"), Some("Hi @Tim"), Some(true), Some(1_700_000_000_000)));
+        // Ohne data (manche Open WebUI liefern es in der Liste nicht): am Text erkannt
+        assert_eq!(map_message(&json!({ "id": "m2", "content": "🤖 ASK: Erledigt" }))["ask"], true);
+        assert_eq!(map_message(&json!({ "id": "m3", "content": "Frag doch 🤖 ASK: …" }))["ask"], false);
         let c = map_channel(&json!({ "id": "c1", "name": "Projekt", "type": "group", "unread_count": 3, "last_message_at": 1_700_000_000_000_000_000i64 }));
         assert_eq!(c["unread"], 3);
         let hist: Vec<Value> = (0..20).map(|i| json!({ "name": format!("P{i}"), "text": format!("Nachricht {i}"), "ask": i == 19 })).collect();

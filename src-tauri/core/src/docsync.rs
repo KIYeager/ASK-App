@@ -1014,6 +1014,11 @@ pub fn join_note(project: &str, note: &str, title: &str, name: &str) -> Result<S
     Ok(rel)
 }
 
+/// Ist die Note in irgendeinem Projekt schon geöffnet (dann nicht ein zweites Mal anlegen)?
+pub fn note_path_any(note: &str) -> bool {
+    !note.is_empty() && links().iter().any(|l| str_of(l, "note") == note)
+}
+
 /// Pfad des Dokuments einer Gruppe im Projekt, falls es schon geöffnet ist
 pub fn note_path(project: &str, note: &str) -> Option<String> {
     links().iter().find(|l| str_of(l, "note") == note && same_path(&str_of(l, "projekt"), project)).map(|l| str_of(l, "pfad"))

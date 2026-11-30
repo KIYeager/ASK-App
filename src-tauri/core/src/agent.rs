@@ -961,6 +961,8 @@ pub struct Agent {
     approval_text: Mutex<HashMap<String, (String, String)>>,
     /// Gemeinsame Bremse der Subagents bei Überlast (E108)
     throttle: Arc<crate::helpers::Throttle>,
+    /// Eigenes Modell dieses Agenten statt des gewählten (Gruppen, E111); leer: das gewählte
+    model_override: Mutex<String>,
     questions: Mutex<HashMap<String, oneshot::Sender<String>>>,
     /// Ereignisse offener Fragen und Rückfragen (Kennung → Ereignis). Wer in einen Chat wechselt, der im Hintergrund
     /// auf eine Antwort wartet, bekommt sie mit dem Verlauf nochmals (`pending_events`), sonst sähe man die Frage nicht
@@ -1024,6 +1026,7 @@ impl Agent {
             approvals: Mutex::new(HashMap::new()),
             approval_text: Mutex::new(HashMap::new()),
             throttle: Arc::new(crate::helpers::Throttle::default()),
+            model_override: Mutex::new(String::new()),
             questions: Mutex::new(HashMap::new()),
             open_events: Mutex::new(Vec::new()),
             compacting: AtomicBool::new(false),
@@ -1107,23 +1110,23 @@ impl Agent {
     /// Bilder und Werkzeugliste lehnt ein bestimmtes Modell ab, nicht ASK als Ganzes: Nach einem Wechsel
     /// des Modells gilt wieder der normale Weg.
     pub fn text_mode(&self) -> bool {
-        let model = (self.o.get_model)();
+        let model = self.model();
         self.inner.lock().text_mode_for.contains(&model)
     }
 
     pub fn set_text_mode(&self, on: bool) {
-        let model = (self.o.get_model)();
+        let model = self.model();
         let mut g = self.inner.lock();
         if on { g.text_mode_for.insert(model); } else { g.text_mode_for.remove(&model); }
     }
 
     pub fn no_images(&self) -> bool {
-        let model = (self.o.get_model)();
+        let model = self.model();
         self.inner.lock().no_images_for.contains(&model)
     }
 
     pub fn set_no_images(&self, on: bool) {
-        let model = (self.o.get_model)();
+        let model = self.model();
         let mut g = self.inner.lock();
         if on { g.no_images_for.insert(model); } else { g.no_images_for.remove(&model); }
     }
@@ -1160,7 +1163,7 @@ impl Agent {
     pub fn state(&self) -> Value {
         let context = self.context();
         let g = self.inner.lock();
-        let model = (self.o.get_model)();
+        let model = self.model();
         json!({
             "id": g.chat["id"], "title": g.chat["title"], "running": self.running(), "undoing": self.undoing(),
             "textMode": g.text_mode_for.contains(&model),
@@ -1177,7 +1180,7 @@ impl Agent {
     /// Wie voll ist das Kontextfenster? Aus den Tokenzahlen der letzten Antwort (Eingabe und Ausgabe); liefert ASK
     /// keine, grob aus der Länge des Verlaufs geschätzt. limit 0: Die App kennt die Grösse des Fensters nicht.
     pub fn context(&self) -> Value {
-        let limit = (self.o.get_context_limit)(&(self.o.get_model)());
+        let limit = (self.o.get_context_limit)(&self.model());
         let mut g = self.inner.lock();
         let cut = summary_index(arr(&g.chat["messages"]));
         // Seit der letzten Antwort zusammengefasst? Dann stimmen deren Tokenzahlen nicht mehr: schätzen
@@ -1252,7 +1255,7 @@ impl Agent {
     }
 
     async fn compact_inner(&self, keep: usize, signal: Option<&Signal>) -> bool {
-        let model = (self.o.get_model)();
+        let model = self.model();
         let limit = (self.o.get_context_limit)(&model);
         let (chat_id, text, marker) = {
             let g = self.inner.lock();
@@ -1351,6 +1354,17 @@ impl Agent {
     }
 
     /// Code-Sitzung (ASK Code, E102)? Gesetzt bei der ersten Eingabe, bleibt für den Chat
+    /// Modell für die nächste Anfrage: das eigene dieses Agenten (Gruppe, E111) oder das gewählte
+    pub fn model(&self) -> String {
+        let own = self.model_override.lock().clone();
+        if own.is_empty() { (self.o.get_model)() } else { own }
+    }
+
+    /// Eigenes Modell setzen (leer: wieder das gewählte)
+    pub fn set_model_override(&self, model: &str) {
+        *self.model_override.lock() = model.trim().to_string();
+    }
+
     pub fn is_code(&self) -> bool {
         truthy(&self.inner.lock().chat["code"])
     }
@@ -2220,7 +2234,7 @@ impl Agent {
             return;
         }
         let helper = (self.o.get_helper_model)();
-        let model = if helper.is_empty() { (self.o.get_model)() } else { helper };
+        let model = if helper.is_empty() { self.model() } else { helper };
         if model.is_empty() {
             return;
         }
@@ -2262,7 +2276,7 @@ impl Agent {
 
     /// Eine Antwort des Modells und die verlangten Werkzeuge. true, wenn das Modell fertig ist.
     async fn step(self: &Arc<Self>, signal: &Signal, web_search: bool) -> Result<bool> {
-        let model = (self.o.get_model)();
+        let model = self.model();
         if model.is_empty() {
             bail!("Kein Modell gewählt.");
         }
@@ -3487,7 +3501,7 @@ impl Agent {
         let (sources, strict) = (self.o.get_sources)();
         HelperDeps {
             ask: self.o.ask.clone(),
-            model: if helper_model.is_empty() { (self.o.get_model)() } else { helper_model },
+            model: if helper_model.is_empty() { self.model() } else { helper_model },
             thinking: self.thinking(),
             terminal: self.o.terminal.clone(),
             web: self.o.web.clone(),
@@ -3508,7 +3522,7 @@ impl Agent {
             exec: None,
             max_steps: 0,
             throttle: Some(self.throttle.clone()),
-            context_limit: (self.o.get_context_limit)(&{ let h = (self.o.get_helper_model)(); if h.is_empty() { (self.o.get_model)() } else { h } }),
+            context_limit: (self.o.get_context_limit)(&{ let h = (self.o.get_helper_model)(); if h.is_empty() { self.model() } else { h } }),
         }
     }
 
@@ -4045,7 +4059,7 @@ impl Agent {
         if self.o.free {
             return json!({ "ok": false, "reason": "/review prüft geänderte Dateien und geht darum nur in einem Projekt." });
         }
-        if (self.o.get_model)().is_empty() {
+        if self.model().is_empty() {
             return json!({ "ok": false, "reason": "Kein Modell gewählt." });
         }
         let (request, answer, changes, after) = {
@@ -4093,7 +4107,7 @@ impl Agent {
         if question.is_empty() {
             return json!({ "ok": false, "reason": "Nach /btw fehlt die Frage." });
         }
-        if (self.o.get_model)().is_empty() {
+        if self.model().is_empty() {
             return json!({ "ok": false, "reason": "Kein Modell gewählt." });
         }
         // Zu welchem Auftrag die Nebenfrage gehört: Zeit der letzten Eingabe der Person (so steht sie auch nach dem
@@ -4140,7 +4154,7 @@ impl Agent {
             }
         });
         let req = ChatRequest {
-            model: (self.o.get_model)(),
+            model: self.model(),
             messages: self.btw_messages(&question, time),
             tools: None,
             web_search: false,
@@ -5711,6 +5725,17 @@ mod tests {
         o.get_system_prompt = Arc::new(|_| "sys".into());
         o.get_code_mode = Arc::new(|| "alles".into());
         (Agent::new(o), slow, dir)
+    }
+
+    #[tokio::test]
+    async fn eigenes_modell_fuer_einen_agenten() {
+        let t = make(Fake::new(vec![text("Hallo.")]), |_| {});
+        t.agent.set_model_override("gruppen-modell");
+        assert_eq!(t.agent.model(), "gruppen-modell");
+        t.agent.run_turn("Hi", vec![], json!({})).await;
+        assert_eq!(t.ask.requests.lock()[0].model, "gruppen-modell", "Anfrage mit dem Modell der Gruppe");
+        t.agent.set_model_override("");
+        assert_eq!(t.agent.model(), "m", "leer: wieder das gewählte");
     }
 
     #[tokio::test]
