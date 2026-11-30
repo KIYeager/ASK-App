@@ -479,3 +479,23 @@ test('Robuste Subagents: zweiter Versuch in derselben Bahn, Prüfer vom Typ umse
   assert.equal(wf.lanes[0].checks[0].role, 'Prüfer');
   assert.ok(wf.log.some((x) => x.from === 'App' && x.text === 'zweiter Versuch nach Abbruch' && x.state === 'live'), JSON.stringify(wf.log));
 });
+
+test('Mindmap der Agents: Orchestrator in der Mitte, Äste, Zweige, Seiten (E108)', async () => {
+  const { agentMap, edgeLabel } = await import('../src/renderer/src/lib/agentmap.mjs');
+  const lane = (k, checks = []) => ({ key: k, worker: { id: k, role: 'Worker', titel: `Teil ${k}`, status: 'fertig', korrekturen: 0 }, checks });
+  const check = (id, state, text) => ({ id, role: 'Security', titel: 'Prüfen', status: 'fertig', runden: 2, link: { state, text } });
+  const wf = { orchestrator: { text: 'fertig', live: false }, lanes: [lane('a', [check('s', 'ok', 'abgesprochen nach 2 Runden')]), lane('b'), lane('c', [check('t', 'live', '«Teil c» bessert nach: Befunde von Security')])] };
+  const one = agentMap(wf);
+  assert.equal(one.nodes[0].kind, 'root');
+  assert.equal(one.nodes.filter((n) => n.kind === 'worker').length, 3);
+  assert.ok(one.nodes.filter((n) => n.kind !== 'root').every((n) => n.x > 0), 'schmal: alles nach rechts');
+  assert.equal(one.edges.length, 5, 'drei Äste, zwei Zweige');
+  assert.ok(one.edges.every((e) => e.d.startsWith('M ') && e.d.includes(' C ')), 'Kurven');
+  assert.deepEqual(one.nodes.filter((n) => n.kind === 'check').map((n) => [n.badge, n.badgeState]), [['✓ 2 R.', 'ok'], ['behebt', 'live']]);
+  assert.equal(one.edges.find((e) => e.to.startsWith('c:c')).state, 'live');
+  const two = agentMap(wf, { twoSided: true });
+  assert.ok(two.nodes.some((n) => n.x < 0) && two.nodes.some((n) => n.x > 0), 'breit: beide Seiten');
+  assert.ok(two.box.w > 0 && two.box.h > 0);
+  assert.equal(edgeLabel({ state: 'befunde', text: 'Befunde offen' }), 'Befunde');
+  assert.equal(edgeLabel({ state: 'wartet', text: 'wartet auf «x»' }), 'wartet');
+});

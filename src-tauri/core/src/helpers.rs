@@ -337,7 +337,29 @@ pub type StepFn = Arc<dyn Fn(Value) + Send + Sync>;
 pub type ExecFn = Arc<dyn Fn(String, String) -> futures::future::BoxFuture<'static, ToolResult> + Send + Sync>;
 
 /// Wartezeiten bei Überlast von ASK (429, 502, 503, 504), in Sekunden
-pub const BUSY_WAITS: [f64; 4] = [2.0, 5.0, 10.0, 20.0];
+pub const BUSY_WAITS: [f64; 7] = [2.0, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0];
+
+/// Gemeinsame Bremse der Subagents eines Chats (E108): Meldet ASK Überlast (429 …), warten alle Subagents bis zu diesem
+/// Zeitpunkt, statt mit weiteren Anfragen gleich wieder an die Grenze zu stossen.
+#[derive(Default)]
+pub struct Throttle {
+    until: parking_lot::Mutex<Option<std::time::Instant>>,
+}
+
+impl Throttle {
+    pub fn hold(&self, seconds: f64) {
+        let t = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds.max(0.0));
+        let mut g = self.until.lock();
+        if g.is_none_or(|u| u < t) {
+            *g = Some(t);
+        }
+    }
+
+    /// Wie lange noch warten (0: frei)
+    pub fn left(&self) -> f64 {
+        self.until.lock().map(|u| u.saturating_duration_since(std::time::Instant::now()).as_secs_f64()).unwrap_or(0.0)
+    }
+}
 
 /// `apiMessages(system, messages, textMode)` aus agent.js: die Nachrichten für ASK
 pub type ApiMessagesFn = Arc<dyn Fn(&str, &[Value], bool) -> Vec<Value> + Send + Sync>;
@@ -376,6 +398,8 @@ pub struct HelperDeps {
     pub exec: Option<ExecFn>,
     /// Höchstzahl Schritte (Standard MAX_STEPS, Schreibende WRITER_STEPS)
     pub max_steps: usize,
+    /// Gemeinsame Bremse bei Überlast (E108); None: jeder Subagent für sich
+    pub throttle: Option<Arc<Throttle>>,
 }
 
 impl HelperDeps {
@@ -464,11 +488,31 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
         let mut attempt = 0;
         let mut errors = 0;
         let result = loop {
+            // Hat ein anderer Subagent Überlast gemeldet, zuerst warten (E108)
+            if let Some(t) = &deps.throttle {
+                let left = t.left();
+                if left > 0.0 {
+                    if let Some(f) = &deps.on_progress {
+                        f(&format!("{title}\nASK ist ausgelastet, wartet {} s …", left.ceil()));
+                    }
+                    let pause = tokio::time::sleep(std::time::Duration::from_secs_f64(left));
+                    match deps.signal.as_ref() {
+                        Some(sig) => tokio::select! { _ = sig.cancelled() => {}, _ = pause => {} },
+                        None => pause.await,
+                    }
+                    if cancelled() {
+                        return ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen");
+                    }
+                }
+            }
             let r = deps.ask.chat(request.clone()).await;
             match &r {
                 Err(e) if attempt < deps.busy_waits.len() && !cancelled() && crate::askapi::status_of(e).is_some_and(|s| [429, 502, 503, 504].contains(&s)) => {
                     let wait = deps.busy_waits[attempt];
                     attempt += 1;
+                    if let Some(t) = &deps.throttle {
+                        t.hold(wait); // die anderen Subagents warten mit
+                    }
                     if let Some(f) = &deps.on_progress {
                         f(&format!("{title}\nASK ist ausgelastet, nächster Versuch in {wait} s …"));
                     }
@@ -809,6 +853,41 @@ mod tests {
         assert_eq!(t.reqs.lock().len(), 2, "einmal nachgefragt");
     }
 
+    #[tokio::test]
+    async fn ueberlast_bremst_alle_subagents_gemeinsam() {
+        let t = Arc::new(Throttle::default());
+        assert_eq!(t.left(), 0.0);
+        t.hold(0.2);
+        t.hold(0.05); // kürzer: ändert nichts
+        assert!(t.left() > 0.1);
+        // Ein anderer Subagent wartet, bevor er fragt
+        struct Once;
+        #[async_trait]
+        impl ChatApi for Once {
+            async fn chat(&self, _req: ChatRequest) -> Result<Completion> { let mut c = Completion::new(); c.content = "ok".into(); Ok(c) }
+        }
+        let mut d = deps(Arc::new(Once));
+        d.throttle = Some(t.clone());
+        let started = std::time::Instant::now();
+        assert!(run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &d).await.ok);
+        assert!(started.elapsed().as_secs_f64() > 0.1, "hat auf die Bremse gewartet");
+        // 429 zieht die Bremse für alle
+        struct Busy { n: AtomicUsize }
+        #[async_trait]
+        impl ChatApi for Busy {
+            async fn chat(&self, _req: ChatRequest) -> Result<Completion> {
+                if self.n.fetch_add(1, Ordering::SeqCst) == 0 { return Err(crate::askapi::AskError::new("Too many requests").with_status(429).into()); }
+                let mut c = Completion::new(); c.content = "ok".into(); Ok(c)
+            }
+        }
+        let shared = Arc::new(Throttle::default());
+        let mut d = deps(Arc::new(Busy { n: AtomicUsize::new(0) }));
+        d.busy_waits = vec![0.05];
+        d.throttle = Some(shared.clone());
+        assert!(run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &d).await.ok);
+        assert!(shared.until.lock().is_some(), "Bremse gesetzt");
+    }
+
     #[test]
     fn nur_aus_quellen_gilt_auch_fuer_hilfsagenten() {
         let mut d = deps(Arc::new(Script { answers: Mutex::new(vec![]), requests: Mutex::new(vec![]) }));
@@ -841,6 +920,7 @@ mod tests {
             report: false,
             busy_waits: Vec::new(),
             max_steps: 0,
+            throttle: None,
             exec: None,
         }
     }

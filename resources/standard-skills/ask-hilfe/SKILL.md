@@ -273,7 +273,8 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - **Orchestrator (ASK Code)**: ASK verteilt die Arbeit so oft wie möglich an Rollen.
   - Rollen: Worker (umsetzen), Explorer (erkunden), Security (liest, sucht Lücken und Zugangsdaten), Reviewer (liest, prüft Code), Tester (Tests, nur Testdateien), Doku (README).
   - Security und Reviewer mit `prueft` = Titel eines Workers sprechen sich direkt mit ihm ab: Befunde → Korrektur → nochmals prüfen, höchstens 2 Runden.
-  - Reiter «Agents» zeigt das als Workflow: Orchestrator, Bahn pro Worker mit Prüfern und Stand der Absprache, Verlauf «wer → wem: was». Klick auf einen Knoten öffnet die Karte.
+  - Reiter «Agents» zeigt das als Mindmap: Orchestrator in der Mitte, Worker als Äste, Prüfer als Zweige mit dem Stand der Absprache im Knoten (prüft, behebt, ✓ 2 R., Befunde). Laufende Verbindungen sind animiert, bei breiter Seitenleiste gehen die Äste nach beiden Seiten. Darüber «Jetzt», darunter der Verlauf «wer → wem: was». Klick auf einen Knoten öffnet die Karte.
+  - Überlast bei ASK: Alle Subagents eines Chats warten gemeinsam (bis zu 7 Pausen, 2 s bis 60 s).
   - Wie oft ASK aufteilt: Einstellungen → Modelle → «Aufteilen in ASK Code».
   - Robust: Bricht ein Agent ab, startet ASK selbst einen «2. Versuch». Tester mit `prueft` geben rote Tests als Befunde an den Worker zurück. Auch abgebrochene Arbeit wird geprüft. Pro Teilaufgabe gehen 4 Korrekturen.
 - **Vorlagen der TF Bern**: Gibt es `C:\Vorlagen` (Schullaptops), kennt ASK die Vorlagen darin und arbeitet in einer Kopie im Projekt; in `C:\Vorlagen` schreibt es nie.

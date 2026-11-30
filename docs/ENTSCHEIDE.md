@@ -1367,3 +1367,32 @@ Tests:
   - Tester an einen Worker gekoppelt: roter Test, Korrektur, grün
   - vier Korrekturen, die fünfte abgelehnt
 - `tests/chatmodel.test.js`: zweiter Versuch in derselben Bahn, Rolle «Prüfer»
+
+## E108 Mindmap der Agents, gemeinsame Bremse bei Überlast
+
+Wunsch aus der Beta: Der Ablauf der Agents soll so robust wie möglich laufen. Der Reiter «Agents» soll wie eine Mindmap aussehen, nicht wie eine Ordnerliste.
+
+**Mindmap** (`lib/agentmap.mjs`, `AgentMap` in `AgentsPane.jsx`, SVG):
+- Der Orchestrator steht in der Mitte als Pille, mit seinem Stand.
+- Die Worker sind Äste, ihre Prüfer Zweige daran. Ein zweiter Versuch und Korrekturen bleiben im Knoten ihres Workers («↺ n»).
+- Die Verbindungen sind Kurven:
+  - grau: wartet
+  - grün: fertig
+  - rot: Fehler oder Befunde
+  - blau gestrichelt und laufend: es wird gerade gearbeitet oder abgesprochen
+- Der Stand der Absprache steht im Knoten des Prüfers: «prüft», «prüft R2», «behebt», «✓ ok», «✓ 2 R.», «Befunde», «wartet». Auf den kurzen Zweigen fände er keinen Platz.
+- Der volle Text steht beim Darüberfahren und oben unter «Jetzt», zum Beispiel ««Login» bessert nach: Befunde von Security».
+- **Schmal** (Seitenleiste unter 600 px): Alle Äste gehen nach rechts. Die Karte verkleinert sich höchstens auf 80 %, sonst lässt sie sich seitlich scrollen.
+- **Breit:** Die Äste verteilen sich so auf beide Seiten, dass beide etwa gleich hoch sind.
+- Knoten lassen sich anklicken (auch mit Enter) und öffnen die Karte des Agents. Der Verlauf ist eingeklappt und zeigt die Zahl der Einträge.
+- Bei «Bewegung reduzieren» laufen keine Animationen.
+
+**Gemeinsame Bremse bei Überlast** (`Throttle` in `helpers.rs`, eine pro Chat):
+- Meldet ASK einem Subagent Überlast (429, 502, 503, 504), setzt er die Bremse für die Dauer seiner Pause. Alle anderen Subagents des Chats warten vor ihrer nächsten Anfrage ebenso lange und zeigen «ASK ist ausgelastet, wartet n s …».
+- Damit laufen nicht drei Subagents gleichzeitig weiter in die Grenze.
+- Die Pausen sind länger geworden: 2, 5, 10, 20, 30, 45 und 60 s, zusammen fast drei Minuten (vorher vier Pausen, 37 s).
+
+Tests:
+- `tests/chatmodel.test.js`: Mindmap mit Ästen, Zweigen, Kurven, Beschriftung im Knoten, eine und beide Seiten
+- `helpers.rs`: Bremse wartet und wird bei 429 gesetzt
+- `tests/ui/code.test.mjs`: Mindmap mit Rollen, laufendem Zweig, «Jetzt», «✓ 2 R.», Verlauf, Klick auf einen Knoten

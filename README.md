@@ -280,13 +280,16 @@ Die Befehle laufen wie `run_command` im Terminal, mit denselben Rückfragen («H
   - `doku`: schreibt README und Anleitungen
   Eine eigene Datei `.ask/agents/<name>.md` mit demselben Namen ersetzt eine Rolle.
 - **Absprache:** Ein lesender Prüfer mit `prueft` (Titel eines Workers im selben Schritt) wartet, bis der Worker fertig ist, und bekommt dessen Bericht und Dateien. Meldet er «Ergebnis: Befunde», bessert der Worker nach, als Korrektur mit den Befunden; danach prüft der Prüfer nochmals. Das geht höchstens zwei Runden, ohne Umweg über den Orchestrator. Rechte und Rückfragen bleiben wie bei jedem Subagent.
-- **Reiter «Agents»:** Er zeigt das als Workflow:
-  - oben der Orchestrator mit seinem Stand («verteilt Aufgaben», «führt die Ergebnisse zusammen»)
-  - darunter pro Worker eine Bahn mit seinen Prüfern und der Absprache dazwischen, etwa «Security prüft «Login»», ««Login» bessert nach: Befunde von Security» oder «abgesprochen nach 2 Runden»
-  - unten der Verlauf, wer wem was gegeben hat
+- **Reiter «Agents»:** Er zeigt das als Mindmap (E108):
+  - in der Mitte der Orchestrator mit seinem Stand («verteilt Aufgaben», «führt die Ergebnisse zusammen»)
+  - die Worker als Äste, ihre Prüfer als Zweige daran. Im Knoten des Prüfers steht der Stand der Absprache («prüft», «behebt», «✓ 2 R.», «Befunde»).
+  - Verbindungen, über die gerade gearbeitet oder abgesprochen wird, laufen animiert.
+  - Ist die Seitenleiste breit, gehen die Äste nach beiden Seiten.
+  - Darüber steht «Jetzt», etwa ««Login» bessert nach: Befunde von Security». Darunter der Verlauf, wer wem was gegeben hat.
   Ein Klick auf einen Knoten öffnet die Karte des Agents.
 - **Robust** (E107):
   - Bricht ein Subagent ab (Fehler bei ASK, leere Antwort, kein Bericht), startet die App selbst einen zweiten Versuch, der dort weitermacht («2. Versuch»).
+  - Meldet ASK Überlast, warten alle Subagents eines Chats gemeinsam, bis zu sieben Mal mit länger werdenden Pausen (2 s bis 60 s, E108).
   - Andere Fehler von ASK als Überlast versucht ein Subagent bis zu zweimal nochmals. Eine leere Antwort fragt er einmal nach; bleibt sie leer, gelten die Gedanken als Ergebnis.
   - Jede Rolle kann mit `prueft` prüfen, auch `tester` (rote Tests sind Befunde) und `umsetzen` (heisst dann «Prüfer»).
   - Auch eine abgebrochene Arbeit wird geprüft und geht als Korrektur zurück.
