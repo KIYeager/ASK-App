@@ -2129,7 +2129,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:send" => self.chat_send(&agent, &sarg(a, 0), &arg(a, 1), &arg(a, 2), &arg(a, 3)),
             "chat:undo" => agent.undo(&sarg(a, 0)).await,
             "chat:redo" => agent.redo(&sarg(a, 0)).await,
-            "chat:rewind" => agent.rewind().await,
+            "chat:rewind" => agent.rewind_at(arg(a, 0).as_i64()).await,
             // Läuft der Chat (auch im Hintergrund), ändert sein eigener Agent ihn: sonst überschriebe dessen nächstes
             // Speichern den neuen Titel wieder
             "chat:rename" => { let o = self.chat_owner(&sarg(a, 0), &sarg(a, 1)); json!(o.rename(&sarg(a, 0), &sarg(a, 1), &sarg(a, 2))) }
@@ -2191,6 +2191,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:compact" => { let r = agent.compact_now().await; self.push_state(); r }
             "chat:goal" => { agent.set_goal(&sarg(a, 0)); Value::Null }
             "chat:learn" => json!(agent.set_learn(truthy(&arg(a, 0)))),
+            "chat:steer" => json!(agent.steer(&sarg(a, 0))),
             "chat:review" => agent.review(&sarg(a, 0)),
             "github:status" => {
                 let folder = js_string(&settings::get("folder"));

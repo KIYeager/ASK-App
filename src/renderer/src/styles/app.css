@@ -1465,3 +1465,4 @@ button.docs-quote:hover { filter: brightness(.97); }
 .question.multi .q-nav { margin-top: 6px; }
 .option.on { outline: 2px solid var(--accent, #0082B4); }
 .learn-bar { border-color: var(--accent, #0082B4); }
+.msg.steer { font-size: 13px; padding: 4px 8px; border-left: 3px solid var(--accent, #0082B4); margin: 4px 0; }

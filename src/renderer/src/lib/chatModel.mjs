@@ -140,7 +140,7 @@ export function fromTranscript(items, running = false) {
   let m = emptyChat();
   let turn = null;
   for (const item of items || []) {
-    if (item.role === 'auto') m = add(m, { k: 'auto' });
+    if (item.role === 'auto') m = add(m, item.steer ? { k: 'auto', steer: item.steer } : { k: 'auto' });
     else if (item.role === 'undo') m = add(m, { k: 'notice', icon: 'undo', text: item.text, redo: item.redo || null, redone: !!item.redone });
     else if (item.role === 'redo') m = add(m, { k: 'notice', icon: 'redo', redoNote: true, text: item.text });
     // Gespeicherte Hinweise und Fehler eines Auftrags (auch «ab hier zusammengefasst»): Wer den Chat später öffnet,
@@ -185,8 +185,8 @@ export function loadChat(items, running = false, pending = []) {
 export function applyEvent(model, ev) {
   switch (ev.type) {
     case 'user':
-      if (ev.auto) return add(model, { k: 'auto' });
-      return add({ ...model, turnStats: [] }, { k: 'user', text: ev.text || '', attachments: ev.attachments || [], time: Date.now() });
+      if (ev.auto) return add(model, ev.steer ? { k: 'auto', steer: ev.text || '' } : { k: 'auto' });
+      return add({ ...model, turnStats: [] }, { k: 'user', text: ev.text || '', attachments: ev.attachments || [], time: ev.time || Date.now() });
     case 'assistant-start':
       return { ...model, webSearch: !!ev.webSearch };
     case 'reasoning': {

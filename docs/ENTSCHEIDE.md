@@ -215,6 +215,8 @@ Nicht geschlossen: Die Kennzeichnung «Low» bleibt an jedem Ordner, der einmal 
 
 ## E34 Enter während eines Auftrags reiht ein
 
+*Geändert mit E93: Enter steuert jetzt, Alt+Enter reiht ein.*
+
 Bisher stoppte Enter einen laufenden Auftrag; wer eine Folgefrage tippte und Enter drückte, brach die Arbeit ab und schickte nichts. Jetzt reiht Enter eine Nachricht ein, die nach dem Auftrag von selbst hinausgeht. Gestoppt wird nur mit Esc oder ■; dann, nach einem Fehler und beim Wechsel des Chats steht die wartende Nachricht wieder im Eingabefeld, damit nichts ungewollt abgeschickt wird.
 
 Ordnerwechsel während eines Auftrags lehnt die App ab: Der laufende Auftrag schrieb seinen Chat sonst in den neuen Ordner. Mehrere Starts des Terminals kurz hintereinander laufen nacheinander, und nur der letzte startet wirklich; eine einzelne verpasste Probe gilt nicht mehr als Ausfall.
@@ -885,3 +887,10 @@ Tests: `modes.rs` (Urteil, Auftrag), `agent.rs` (Lernmodus, Abgabe nur für eine
 - **Mehrere Fragen:** `frage_stellen` nimmt mit `fragen` bis zu sechs Fragen auf einmal. Die Karte zeigt sie nacheinander (Weiter, Zurück, Überspringen); die Antworten gehen als ein nummerierter Text an das Modell, damit es nicht für jede Entscheidung einen eigenen Schritt braucht. Andere Chats lassen sich währenddessen weiter benutzen (E46).
 
 Tests: `diff.rs`, `agent.rs` (Vorschau, alle im Auftrag, Hinweis), `tests/chatmodel.test.js`.
+
+## E93 Steuern während der Arbeit, frühere Nachricht bearbeiten (aus der Fork)
+
+- **Steuern:** Enter während eines Auftrags hält ihn nicht an und reiht auch nicht mehr ein (E34). Die Nachricht geht beim nächsten Schritt an das Modell (`Agent::steer`), wie in Claude Code. Im Verlauf steht sie als Nachricht `auto` mit `note: steer`: Sie gehört zum laufenden Auftrag, ist also keine neue Eingabe (kein eigenes Rückgängig, kein Zeitstempel als Eingabe). War das Modell gerade fertig, geht der Auftrag mit der Nachricht weiter. Kommt sie nicht mehr an (Stopp, Fehler), steht sie wieder im Eingabefeld (`steerLeft` im Ereignis `done`). Einreihen wie bisher mit Alt+Enter und immer, wenn Anhänge dabei sind.
+- **Frühere Nachricht bearbeiten:** «Bearbeiten» und «Neu erzeugen» stehen unter jeder Eingabe, nicht nur der letzten (E36). `chat:rewind` nimmt die Zeit der Eingabe; alles danach fällt weg. Die Dateien kommen nach Rückfrage auf den Stand vor dieser Eingabe (die Sicherung dieser Eingabe). Hat sich an den Dateien nichts geändert, fragt ASK trotzdem, sobald spätere Aufträge wegfallen. «Neu erzeugen» sendet die Nachricht mit dem gerade gewählten Modell und Denkaufwand neu.
+
+Tests: `agent.rs` (Steuern während eines Werkzeugs und nach der Schlussantwort, frühere Nachricht mit und ohne Ja).

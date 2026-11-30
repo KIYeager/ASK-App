@@ -298,7 +298,10 @@ export default function App() {
         doneSeen.current = false;
         if (!ev.auto) { followRef.current = true; setFollow(true); setAutoEffort(''); emitMod('gesendet', { text: ev.text || '' }); }
         break;
-      case 'done': doneSeen.current = true; setTimeout(() => {
+      case 'done': doneSeen.current = true;
+        // Nachrichten zum Steuern, die nicht mehr angekommen sind: zurück ins Eingabefeld
+        if (ev.steerLeft?.length) setTimeout(() => composer.current?.restore({ text: ev.steerLeft.join('\n') }), 0);
+        setTimeout(() => {
         const last = [...(modelRef.current?.entries || [])].reverse().find((e) => e.k === 'assistant' && e.text);
         emitMod('antwort', { text: last?.text || '' });
         emitMod('fertig', { gestoppt: !!ev.stopped, fehler: !!ev.failed });
@@ -543,10 +546,18 @@ export default function App() {
     return res;
   };
 
-  // Letzte Eingabe zurücknehmen: ändern (zurück ins Eingabefeld) oder gleich neu senden (ENTSCHEIDE E36)
-  const editLast = async (resend) => {
+  // Steuern während der Arbeit (E93): false, wenn der Auftrag schon fertig war (dann sendet das Eingabefeld normal)
+  const steer = async (text) => {
+    let ok = false;
+    try { ok = await api().chatSteer(text); } catch { ok = false; }
+    return ok;
+  };
+
+  // Eingabe zurücknehmen: ändern (zurück ins Eingabefeld) oder gleich neu senden (ENTSCHEIDE E36). Mit `time` eine
+  // frühere Nachricht (aus der Fork): Alles danach fällt weg, die Dateien kommen nach Rückfrage auf den Stand davor.
+  const editLast = async (resend, time) => {
     if (runningRef.current) return;
-    const res = await api().chatRewind();
+    const res = await api().chatRewind(time ?? null);
     if (!res || res.cancelled) return;
     if (!res.ok) { setDialog({ name: 'terminal', text: res.reason || 'Die Nachricht lässt sich nicht zurücknehmen.' }); return; }
     await loadTranscript();
@@ -805,7 +816,7 @@ export default function App() {
   const redoId = useMemo(() => redoable(model), [model]);
   const ctx = useMemo(() => ({
     verbose, running, activity, blocker,
-    editLast: (resend) => acts.current.editLast(resend),
+    editLast: (resend, time) => acts.current.editLast(resend, time),
     isFile: (t) => !!findFile(t),
     openFile,
     openFileByName: (t) => { const f = findFile(t); if (f) openFile(f.path); },
@@ -1007,7 +1018,7 @@ export default function App() {
               context={state.chat?.context} todoCollapsed={state.prefs?.todoCollapsed ?? true}
               activity={(tasksLive && tasks?.find((t) => t.status === 'in_arbeit')?.titel) ? `${tasks.find((t) => t.status === 'in_arbeit').titel} · ${activity}` : activity}
               runStarted={runStarted} commands={commands} pendingQuestion={pendingQuestion} pendingApproval={pendingApproval}
-              onSend={send} onStop={() => api().chatStop()} onAnswer={(id, t) => api().chatAnswer(id, t)} onGoal={handleGoal} onBtw={askBtw} onArgCommand={argCommand}
+              onSend={send} onStop={() => api().chatStop()} onAnswer={(id, t) => api().chatAnswer(id, t)} onGoal={handleGoal} onBtw={askBtw} onArgCommand={argCommand} onSteer={steer}
               onGoalClear={() => api().chatGoal('')} setModel={(id) => api().setModel(id)} setThinking={(l) => api().setThinking(l)} autoEffort={running ? autoEffort || 'mittel' : ''}
               setWeb={(on) => api().setWebSearch(on)} notice={notice}
               mode={state.mode || 'auto'} setMode={(mode) => api().setSettings({ mode })} />

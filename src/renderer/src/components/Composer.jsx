@@ -514,7 +514,7 @@ const Composer = forwardRef(function Composer(props, ref) {
     c.run();
   }
 
-  async function submit() {
+  async function submit(queueNext = false) {
     // Nebenfrage (E86): geht neben dem Auftrag an ASK, auch während einer offenen Frage oder Rückfrage
     const btwCmd = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim());
     if (btwCmd) {
@@ -554,7 +554,17 @@ const Composer = forwardRef(function Composer(props, ref) {
     // Chat ohne Projekt: Dateien (ausser Bildern) liest ASK über das Terminal; läuft es noch nicht, scheiterte das Lesen ohne Erklärung
     if (fileBlock && [...pending, ...kept].some((f) => !(f.url || f.image))) { notice(fileBlock); return; }
     if (running) {
-      // Enter während eines Auftrags reiht ein, statt zu stoppen (stoppen: Esc oder ■)
+      // Enter während eines Auftrags steuert (ENTSCHEIDE E93): Die Nachricht geht beim nächsten Schritt an das Modell,
+      // ohne anzuhalten. Alt+Enter (oder Anhänge) reiht wie bisher ein (E34). Stoppen: Esc oder ■.
+      if (!queueNext && !pending.length && !kept.length && props.onSteer) {
+        const typed = t;
+        setText('');
+        Promise.resolve(props.onSteer(typed)).then((ok) => {
+          // Der Auftrag war gerade zu Ende: dann normal senden
+          if (ok === false) sendNow(typed);
+        });
+        return;
+      }
       if (queued) { notice('Es wartet schon eine Nachricht. Mit × entfernen oder den Auftrag abwarten.'); return; }
       setQueued({ chat: chatId, text: t, files: pending, kept });
       setText(''); setPending([]); setKept([]);
@@ -600,7 +610,7 @@ const Composer = forwardRef(function Composer(props, ref) {
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      submit();
+      submit(e.altKey);
       return;
     }
     const s = sent.current;
@@ -642,7 +652,7 @@ const Composer = forwardRef(function Composer(props, ref) {
   const placeholder = dropping ? 'Loslassen, um die Dateien anzuhängen'
     : answering ? 'Antworte auf die Frage von ASK …'
     : pendingApproval ? 'ASK wartet oben auf deine Entscheidung …'
-    : running ? 'Folgenachricht (wird nach dem Auftrag gesendet) · Esc stoppt'
+    : running ? 'Enter: ASK beim nächsten Schritt Bescheid geben · Alt+Enter: nach dem Auftrag senden · Esc stoppt'
     : (block || (free ? 'Frag ASK etwas …' : mode === 'plan' ? 'Was soll ASK planen? …' : 'Auftrag beschreiben · @ für Dateien'));
   const sendDisabled = answering ? !text.trim() : (!running && !!block);
   const ctxKnown = context?.limit > 0;

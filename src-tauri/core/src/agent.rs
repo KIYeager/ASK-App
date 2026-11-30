@@ -837,6 +837,8 @@ struct Inner {
     no_images_for: HashSet<String>,
     tight_for: HashSet<String>,
     last_skipped: String,
+    /// Nachrichten der Person während des Auftrags (Steuern, aus der Fork): gehen beim nächsten Schritt an das Modell
+    steer: Vec<String>,
     turn_sources: Option<TurnSources>,
     /// Grösse des Verlaufs: (Chat, Anzahl Nachrichten, Token), nur für die Schätzung in `context`
     /// Schätzung der Token: (Chat, Anzahl Nachrichten, Stelle der Zusammenfassung, Token)
@@ -913,6 +915,7 @@ impl Agent {
                 no_images_for: HashSet::new(),
                 tight_for: HashSet::new(),
                 last_skipped: String::new(),
+                steer: Vec::new(),
                 turn_sources: None,
                 sized: None,
                 summaries: HashMap::new(),
@@ -1393,7 +1396,14 @@ impl Agent {
 
     /// Letzte Eingabe zurücknehmen, um sie zu ändern oder neu zu schicken: Der Chat endet wieder davor, und der
     /// Ordner geht (nach Rückfrage) auf den Stand vor diesem Auftrag. Liefert Text und Anhänge für das Eingabefeld.
+    /// Eingabe zurücknehmen: ohne `at` die letzte, sonst die Eingabe der Person mit dieser Zeit (aus der Fork:
+    /// «Bearbeiten» unter jeder Nachricht). Alles danach fällt weg; die Dateien kommen nach Rückfrage auf den Stand
+    /// vor dieser Eingabe.
     pub async fn rewind(&self) -> Value {
+        self.rewind_at(None).await
+    }
+
+    pub async fn rewind_at(&self, at: Option<i64>) -> Value {
         if self.running() {
             return json!({ "ok": false, "reason": "Es läuft gerade ein Auftrag." });
         }
@@ -1402,7 +1412,7 @@ impl Agent {
             return json!({ "ok": false, "busy": true, "reason": "Es wird schon zurückgesetzt." });
         }
         self.emit_changed();
-        let result = match self.rewind_now().await {
+        let result = match self.rewind_now(at).await {
             Ok(v) => v,
             Err(err) => json!({ "ok": false, "reason": format!("Zurücknehmen nicht möglich: {err}") }),
         };
@@ -1415,15 +1425,21 @@ impl Agent {
         self.o.confirm.clone().unwrap_or_else(|| fixed_confirm(Confirmed::default()))
     }
 
-    async fn rewind_now(&self) -> Result<Value> {
-        let (index, message) = {
+    async fn rewind_now(&self, at: Option<i64>) -> Result<Value> {
+        let input = |m: &Value| m["role"] == "user" && !truthy(&m["auto"]);
+        let (index, message, later) = {
             let g = self.inner.lock();
             let list = arr(&g.chat["messages"]);
-            match list.iter().rposition(|m| m["role"] == "user" && !truthy(&m["auto"])) {
-                Some(i) => (i, list[i].clone()),
-                None => return Ok(json!({ "ok": false, "reason": "In diesem Chat gibt es keine Eingabe." })),
+            let found = match at {
+                Some(t) => list.iter().rposition(|m| input(m) && m["time"].as_i64() == Some(t)),
+                None => list.iter().rposition(input),
+            };
+            match found {
+                Some(i) => (i, list[i].clone(), list[i + 1..].iter().filter(|m| input(m)).count()),
+                None => return Ok(json!({ "ok": false, "reason": if at.is_some() { "Diese Nachricht gibt es im Chat nicht mehr." } else { "In diesem Chat gibt es keine Eingabe." } })),
             }
         };
+        let mut asked = false;
         let snapshots = (self.o.get_snapshots)();
         let mut failed: Vec<String> = Vec::new();
         if let (true, Some(snapshots), false) = (truthy(&message["snapshot"]), &snapshots, truthy(&message["undone"])) {
@@ -1446,7 +1462,20 @@ impl Agent {
                 if !answer.ok {
                     return Ok(json!({ "ok": false, "cancelled": true }));
                 }
+                asked = true;
                 failed = snapshots.restore(&snap).await?.failed;
+            }
+        }
+        // Eine frühere Nachricht: Die späteren Aufträge fallen weg; ohne Rückfrage zu den Dateien eigens fragen
+        if later > 0 && !asked {
+            let answer = (self.confirm_fn())(
+                "Diese Nachricht bearbeiten?".to_string(),
+                format!("Die {} späteren Aufträge dieses Chats fallen dabei weg.", later),
+                ConfirmOptions::default(),
+            )
+            .await;
+            if !answer.ok {
+                return Ok(json!({ "ok": false, "cancelled": true }));
             }
         }
         {
@@ -1677,6 +1706,28 @@ impl Agent {
 
     // ---------- Auftrag ----------
 
+    /// Steuern während der Arbeit (aus der Fork, ENTSCHEIDE E93): Die Nachricht geht beim nächsten Schritt an das
+    /// Modell, ohne den Auftrag anzuhalten. false: Es läuft kein Auftrag (dann normal senden).
+    pub fn steer(&self, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() || !self.running() {
+            return false;
+        }
+        self.inner.lock().steer.push(take_chars(text, 20_000));
+        true
+    }
+
+    /// Wartende Nachrichten zum Steuern in den Verlauf. true, wenn welche da waren.
+    fn take_steer(&self) -> bool {
+        let list = std::mem::take(&mut self.inner.lock().steer);
+        for text in &list {
+            self.push(json!({ "role": "user", "auto": true, "note": "steer", "steer": text, "time": now_ms(),
+                "content": format!("[Nachricht der Person, während du arbeitest] {text}\nBerücksichtige das ab jetzt und arbeite am Auftrag weiter.") }));
+            self.event(json!({ "type": "user", "auto": true, "steer": true, "text": text }));
+        }
+        !list.is_empty()
+    }
+
     /// Startet einen Auftrag in einer eigenen Aufgabe und kehrt sofort zurück (main.js wartet nicht darauf).
     /// attachments: bereits in .ask/anhaenge/<Chat>/ gespeicherte Anhänge (siehe attachments.rs);
     /// extra.skill: `{ name, text }` eines mit /name aufgerufenen Skills.
@@ -1724,9 +1775,10 @@ impl Agent {
         if truthy(&extra["skill"]["text"]) {
             message["skill"] = json!({ "name": js_string(&extra["skill"]["name"]), "text": js_string(&extra["skill"]["text"]) });
         }
+        let message_time = message["time"].clone();
         self.push(message);
         let index = self.messages().len() - 1;
-        self.event(json!({ "type": "user", "text": text, "attachments": attachments }));
+        self.event(json!({ "type": "user", "text": text, "attachments": attachments, "time": message_time }));
         {
             let mut g = self.inner.lock();
             g.turn_sources = Some(TurnSources::default()); // web_fetch und web_search in diesem Auftrag
@@ -1784,6 +1836,12 @@ impl Agent {
                 }
             };
             self.save();
+            // Steuern: Nachricht der Person während der Arbeit; auch wenn das Modell gerade fertig war, geht es weiter
+            let steered = !signal.is_cancelled() && self.take_steer();
+            if done && steered {
+                idle = 0;
+                continue;
+            }
             if done {
                 // Ziel-Modus: aufgehört, ohne das Ziel als erreicht zu melden? Dann anstossen, höchstens
                 // zweimal ohne Arbeitsschritt dazwischen; danach wartet das Modell offenbar auf die Person.
@@ -1822,8 +1880,10 @@ impl Agent {
         // beginnt, sein eigenes Signal verlieren, und «Stoppen» täte nichts
         *self.controller.lock() = None;
         self.running.store(false, Ordering::SeqCst);
+        // Nicht mehr angekommene Nachrichten zum Steuern gehen zurück ins Eingabefeld
+        let steer_left = std::mem::take(&mut self.inner.lock().steer);
         self.save();
-        self.event(json!({ "type": "done", "stopped": signal.is_cancelled(), "failed": failed })); // main.js: danach im Hintergrund merken (memory.rs)
+        self.event(json!({ "type": "done", "stopped": signal.is_cancelled(), "failed": failed, "steerLeft": steer_left })); // main.js: danach im Hintergrund merken (memory.rs)
         self.emit_changed();
         let (title_auto, turns) = {
             let g = self.inner.lock();
@@ -3064,6 +3124,9 @@ impl Agent {
             }
             if m["note"] == "redo" {
                 return json!({ "role": "redo", "text": m["summary"] });
+            }
+            if m["note"] == "steer" {
+                return json!({ "role": "auto", "steer": m["steer"], "time": m["time"] });
             }
             if m["role"] == "btw" {
                 return json!({ "role": "btw", "id": m["id"], "question": m["question"], "answer": m["answer"], "error": m["error"], "time": m["time"], "after": m["after"], "kind": m.get("kind").cloned().unwrap_or(Value::Null) });
@@ -4648,5 +4711,53 @@ mod tests {
         assert_eq!(q["fragen"][0]["optionen"], json!(["Blau", "Grün"]));
         let tool = t.ask.requests()[1].messages.iter().find(|m| m["role"] == "tool").cloned().unwrap();
         assert!(js_string(&tool["content"]).contains("→ Blau"));
+    }
+
+    #[tokio::test]
+    async fn steuern_waehrend_der_arbeit_geht_beim_naechsten_schritt_an_das_modell() {
+        let ask = Fake::new(vec![calls(vec![call("a", "list_files", json!({}))]), text("fertig mit Blau"), text("auch rot erledigt")]);
+        let t = make(ask, |_| {});
+        let agent = t.agent.clone();
+        let once = Arc::new(AtomicBool::new(false));
+        let o2 = once.clone();
+        let a2 = agent.clone();
+        // während des ersten Werkzeugs: Kurs ändern; nach der Schlussantwort nochmals
+        agent.events.on("event", move |ev| {
+            if ev["type"] == "tool-start" { assert!(a2.steer("Nimm Blau statt Grün")); }
+            if ev["type"] == "assistant-end" && ev["content"] == "fertig mit Blau" && !o2.swap(true, Ordering::SeqCst) { a2.steer("und auch rot"); }
+        });
+        t.send("Mach es grün").await;
+        let requests = t.ask.requests();
+        assert_eq!(requests.len(), 3, "eine Nachricht nach der Schlussantwort startet einen weiteren Schritt");
+        let second = serde_json::to_string(&requests[1].messages).unwrap();
+        assert!(second.contains("Nimm Blau statt Grün"), "{second}");
+        assert!(serde_json::to_string(&requests[2].messages).unwrap().contains("und auch rot"));
+        assert!(!agent.steer("zu spät"), "ohne laufenden Auftrag kein Steuern");
+        let items = agent.transcript();
+        let steer: Vec<&Value> = items.as_array().unwrap().iter().filter(|i| i["steer"].is_string()).collect();
+        assert_eq!(steer.len(), 2);
+        assert_eq!(t.events_of("done")[0]["steerLeft"], json!([]));
+        // Steuern gehört zum Auftrag: nur eine Eingabe der Person
+        assert_eq!(agent.messages().iter().filter(|m| turn_start(m)).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn fruehere_nachricht_bearbeiten_spaetere_auftraege_fallen_nach_rueckfrage_weg() {
+        let t = make(Fake::new(vec![text("eins"), text("zwei"), text("drei")]), |o| o.confirm = Some(fixed_confirm(Confirmed { ok: true, checked: false })));
+        t.send("erste").await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        t.send("zweite").await;
+        let first = t.agent.messages().iter().find(|m| m["content"] == "erste").unwrap()["time"].as_i64().unwrap();
+        let r = t.agent.rewind_at(Some(first)).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["text"], "erste");
+        assert!(t.agent.messages().is_empty());
+        let t2 = make(Fake::new(vec![text("eins"), text("zwei")]), |_| {});
+        t2.send("erste").await;
+        t2.send("zweite").await;
+        let first = t2.agent.messages()[0]["time"].as_i64().unwrap();
+        assert_eq!(t2.agent.rewind_at(Some(first)).await["cancelled"], true, "ohne Ja bleibt alles");
+        assert_eq!(t2.agent.messages().len(), 4);
+        assert_eq!(t2.agent.rewind_at(Some(1)).await["ok"], false);
     }
 }

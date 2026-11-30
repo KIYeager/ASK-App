@@ -25,7 +25,7 @@ function Attachments({ list, ctx }) {
   );
 }
 
-function UserMessage({ entry, ctx, editable }) {
+function UserMessage({ entry, ctx, editable, last }) {
   return (
     <div className="msg user">
       <div className="bubble">
@@ -33,13 +33,14 @@ function UserMessage({ entry, ctx, editable }) {
         <Attachments list={entry.attachments} ctx={ctx} />
       </div>
       {editable ? (
-        // Nur die letzte Eingabe, nur ohne laufenden Auftrag (ENTSCHEIDE E36)
+        // Jede Eingabe, nur ohne laufenden Auftrag (E36; frühere Nachrichten aus der Fork). Bei einer früheren
+        // Nachricht fallen die späteren Aufträge weg; ASK fragt vorher.
         <div className="user-actions">
-          <button type="button" className="ghost-btn user-edit" title="Die Nachricht zurücknehmen und im Eingabefeld ändern" onClick={() => ctx.editLast(false)}>
+          <button type="button" className="ghost-btn user-edit" title={last ? 'Die Nachricht zurücknehmen und im Eingabefeld ändern' : 'Ab hier neu beginnen: Die Nachricht kommt ins Eingabefeld, spätere Aufträge fallen weg'} onClick={() => ctx.editLast(false, last ? undefined : entry.time)}>
             <Icon name="pen" size={13} /> Bearbeiten
           </button>
-          <button type="button" className="ghost-btn user-resend" title="Die Nachricht zurücknehmen und gleich nochmals senden" disabled={!!ctx.blocker} onClick={() => ctx.editLast(true)}>
-            <Icon name="reload" size={13} /> Neu senden
+          <button type="button" className="ghost-btn user-resend" title="Nochmals erzeugen, mit dem Modell und Denkaufwand, die unten gewählt sind" disabled={!!ctx.blocker} onClick={() => ctx.editLast(true, last ? undefined : entry.time)}>
+            <Icon name="reload" size={13} /> Neu erzeugen
           </button>
         </div>
       ) : null}
@@ -214,6 +215,7 @@ function WorkCard({ turn, ctx }) {
             if (s.type === 'group') return <GroupRow key={s.key} step={s} ctx={ctx} />;
             if (s.type === 'approval') return <Approval key={s.entry.key} entry={s.entry} ctx={ctx} />;
             if (s.type === 'question') return <Question key={s.entry.key} entry={s.entry} ctx={ctx} />;
+            if (s.type === 'auto' && s.entry.steer) return <div key={s.entry.key} className="msg steer"><Icon name="chat" size={13} /> <span className="muted">Du, während ASK arbeitet:</span> {s.entry.steer}</div>;
             if (s.type === 'auto') return <div key={s.entry.key} className="msg notice auto"><Icon name="reload" size={13} /> Weiter am Ziel …</div>;
             return <Thought key={s.entry.key} entry={s.entry} ctx={ctx} />;
           })}
@@ -554,7 +556,7 @@ export const Turn = memo(function Turn({ turn, ctx, last }) {
   const streaming = turn.running && last && turn.answer && !turn.answer.done;
   return (
     <section className="turn">
-      {turn.user ? <UserMessage entry={turn.user} ctx={ctx} editable={last && !ctx.running} /> : null}
+      {turn.user ? <UserMessage entry={turn.user} ctx={ctx} editable={!ctx.running && (last || !!turn.user.time)} last={last} /> : null}
       {turn.steps.length ? <WorkCard turn={turn} ctx={ctx} /> : null}
       {turn.running && !turn.steps.length && !turn.answer ? (
         <div className="work running"><div className="work-head"><span className="state run"><span className="spin" aria-hidden="true" /></span><span className="title">{ctx.activity}</span></div></div>
