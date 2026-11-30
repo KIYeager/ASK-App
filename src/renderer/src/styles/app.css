@@ -1500,3 +1500,21 @@ button.docs-quote:hover { filter: brightness(.97); }
 .weekdays { display: flex; gap: 6px; flex-wrap: wrap; }
 .schedule-list .off { opacity: .6; }
 .loop-bar { border-color: var(--accent, #0082B4); }
+
+/* Darstellung aus der Fork (E97): Schriftgrösse im Chat, breiter Chat, Akzentfarbe */
+html[data-font="klein"] .transcript { font-size: 13px; }
+html[data-font="klein"] .msg.assistant { font-size: 13.5px; }
+html[data-font="gross"] .transcript { font-size: 16px; }
+html[data-font="gross"] .msg.assistant { font-size: 16.5px; }
+html[data-font="gross"] .composer textarea { font-size: 16px; }
+html[data-width="breit"] .column { max-width: 1100px; }
+html[data-accent="violett"] { --acc: #7c4dcc; --acc-text: #6a3cb8; --acc-soft: #f1ebfb; --acc-line: #c6b2ec; }
+html[data-accent="blau"] { --acc: #2f6fe0; --acc-text: #2459bd; --acc-soft: #e9f0fd; --acc-line: #a9c4f3; }
+html[data-accent="gruen"] { --acc: #2e9f6b; --acc-text: #23805a; --acc-soft: #e7f5ee; --acc-line: #a6d9c0; }
+html[data-accent="orange"] { --acc: #e0782f; --acc-text: #b85d1e; --acc-soft: #fcefe5; --acc-line: #f1c29f; }
+html[data-accent="pink"] { --acc: #d6458c; --acc-text: #b52f72; --acc-soft: #fbe9f2; --acc-line: #efb0cf; }
+html[data-theme="dark"][data-accent="violett"] { --acc-soft: #2c2440; --acc-text: #b79df0; }
+html[data-theme="dark"][data-accent="blau"] { --acc-soft: #1e2a40; --acc-text: #8fb3f5; }
+html[data-theme="dark"][data-accent="gruen"] { --acc-soft: #1b3229; --acc-text: #7fd0aa; }
+html[data-theme="dark"][data-accent="orange"] { --acc-soft: #3a2a1d; --acc-text: #f3a56d; }
+html[data-theme="dark"][data-accent="pink"] { --acc-soft: #3b2130; --acc-text: #f08fbd; }

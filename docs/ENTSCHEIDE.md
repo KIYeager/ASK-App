@@ -920,3 +920,13 @@ Tests: `trash.rs`, `tests/switcher.test.js`.
 - Läuft Mod-Code, bestätigt Windows das Speichern oder Ausführen einer geplanten Aufgabe, /loop und den Autostart (E72).
 
 Tests: `schedule.rs` (Termine, verpasst, Eingaben, Takt), `agent.rs` (/loop mit angehaltener Zeit), `autostart.rs`.
+
+## E97 Eigene Anweisungen, Modellaufruf für Mods, Skills als Ordner, weitere Einstellungen (aus der Fork)
+
+- **Eigene Anweisungen** (/anweisungen, Einstellungen → Chat): ein Text für alle Projekte (Einstellung `instructions`) und einer pro Projekt (`.ask/anweisungen.md`), je höchstens 8000 Zeichen. Beide stehen bei jeder Anfrage gleich nach dem Systemprompt der App, vor den Projektnotizen. Anders als die Projektnotizen schreibt das Modell sie nicht selbst. Läuft Mod-Code, bestätigt Windows das Ändern (E72): Ein Mod könnte sonst dem Modell Anweisungen unterschieben.
+- **`ASK.modell.fragen(frage, { system, mitChat })`** für Mods: eine eigene Anfrage an das gewählte Modell (`mods:ask`), ohne Werkzeuge, nicht im Verlauf, nur für eingeschaltete Mods, höchstens 20 pro Minute für alle Mods zusammen. Damit lassen sich KI-Funktionen als Mod bauen (Tutor, Zusammenfassung in einem Panel). Ändern, senden oder ausführen kann ein Mod damit nichts.
+- **Skills als Ordner:** Ein Skill darf neben `SKILL.md` Zusatzdateien haben (Vorlagen, Skripte, Beispiele; höchstens 200 Dateien und 20 MB), wie in Claude. Sie kommen mit aus Katalogen (der ganze Ordner) und mit «Ordner importieren …». Liest das Modell den Skill (`skill_lesen`), kopiert ASK sie nach `.ask/skill-dateien/<name>/` im Projekt und nennt die Pfade; so funktionieren Skills mit Skripten (etwa aus anthropics/skills) ohne Änderung. Einen Skill im Editor zu speichern lässt die Zusatzdateien, wie sie sind.
+- **Einstellungen:** Schrift im Chat (klein, normal, gross), Breite des Chats (normal, breit), Akzentfarbe (TF Blau, Violett, Blau, Grün, Orange, Pink), Senden mit Enter oder Ctrl+Enter, Schritte offen zeigen, Sicherungen 7, 14 oder 30 Tage behalten (bisher fest 14), automatisch nach Updates suchen (abschaltbar; «Nach Updates suchen» geht immer). Alle in `prefs`, nur bekannte Werte.
+- Die neuen Befehle (`lernen abgabe review loop geplant anweisungen btw quellen`) sind für Skills und Mods gesperrt.
+
+Tests: `skills.rs` (Zusatzdateien), `tests/mods.test.js` (Anleitung).

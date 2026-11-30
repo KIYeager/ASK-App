@@ -616,7 +616,9 @@ const Composer = forwardRef(function Composer(props, ref) {
       e.preventDefault();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // «Senden mit Ctrl+Enter» (E97): dann macht Enter eine neue Zeile
+    const ctrlSend = state?.prefs?.sendKey === 'ctrl';
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!ctrlSend || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       submit(e.altKey);
       return;

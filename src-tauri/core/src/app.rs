@@ -470,6 +470,52 @@ impl App {
         });
     }
 
+    /// Eigene Anfrage eines eingeschalteten Mods an das Modell: ohne Werkzeuge, nicht im Verlauf, höchstens 20 pro
+    /// Minute (alle Mods zusammen). `chat`: der Chat, wie ihn `ASK.chat()` liefert, wenn der Mod ihn mitschickt.
+    async fn mod_ask(&self, id: &str, question: &str, system: &str, chat: &Value) -> Value {
+        static CALLS: parking_lot::Mutex<Vec<i64>> = parking_lot::Mutex::new(Vec::new());
+        let Some(info) = self.knowledge.mods.info(id) else { return fail("Diesen Mod gibt es nicht.") };
+        if !info.aktiv {
+            return fail("Der Mod ist nicht eingeschaltet.");
+        }
+        let question = crate::util::take_chars(question.trim(), 20_000);
+        if question.is_empty() {
+            return fail("Die Frage fehlt.");
+        }
+        let now = crate::util::now_ms();
+        {
+            let mut calls = CALLS.lock();
+            calls.retain(|t| now - t < 60_000);
+            if calls.len() >= 20 {
+                return fail("Zu viele Anfragen von Mods in der letzten Minute. Warte kurz.");
+            }
+            calls.push(now);
+        }
+        let model = self.current_model();
+        if model.is_empty() {
+            return fail("Kein Modell gewählt.");
+        }
+        let mut messages = vec![json!({ "role": "system", "content": format!("{}\n\n(Anfrage des Mods «{}» in ASK Desktop. Antworte auf Deutsch, Schweizer Rechtschreibung.)",
+            if system.trim().is_empty() { "Du bist ein hilfreicher Assistent." } else { system.trim() }, info.manifest.name) })];
+        if let Some(list) = chat["nachrichten"].as_array() {
+            let mut text = String::new();
+            for m in list.iter().rev().take(40).collect::<Vec<_>>().into_iter().rev() {
+                text.push_str(&format!("{}: {}\n\n", if str_of(m, "rolle") == "person" { "Person" } else { "ASK" }, crate::util::take_chars(&str_of(m, "text"), 4000)));
+            }
+            if !text.is_empty() {
+                messages.push(json!({ "role": "user", "content": format!("Der Chat bisher (nur zur Information):\n\n{}", crate::util::take_chars(&text, 60_000)) }));
+                messages.push(json!({ "role": "assistant", "content": "Verstanden." }));
+            }
+        }
+        messages.push(json!({ "role": "user", "content": question }));
+        let req = crate::askapi::ChatRequest { model, messages, tools: None, web_search: false, thinking: "standard".into(), ..Default::default() };
+        match tokio::time::timeout(Duration::from_secs(120), self.ask.chat(req)).await {
+            Ok(Ok(c)) => json!({ "ok": true, "text": c.content.trim() }),
+            Ok(Err(e)) => fail(format!("ASK: {e}")),
+            Err(_) => fail("ASK hat nicht innert 2 Minuten geantwortet."),
+        }
+    }
+
     /// Geplante Aufgaben (aus der Fork, ENTSCHEIDE E96): alle 30 Sekunden prüfen, was fällig ist
     fn start_scheduler(self: &Arc<Self>) {
         let me = Arc::downgrade(self);
@@ -772,7 +818,9 @@ impl App {
 
     fn prefs(&self) -> Value {
         // tourDone: Einführung gesehen (ENTSCHEIDE E49); notify: Benachrichtigungen (E52)
-        let defaults = json!({ "verbose": false, "todoCollapsed": true, "notify": true, "tourDone": false });
+        // Aus der Fork (E97): Schriftgrösse, Chatbreite, Senden-Taste, Akzentfarbe, Schritte offen, Updates, Sicherungen
+        let defaults = json!({ "verbose": false, "todoCollapsed": true, "notify": true, "tourDone": false,
+            "fontSize": "normal", "chatWidth": "normal", "sendKey": "enter", "accent": "", "stepsOpen": false, "autoUpdate": true, "backupDays": 14 });
         let stored = settings::get("prefs");
         let mut out = Map::new();
         for (k, v) in defaults.as_object().expect("Objekt") {
@@ -1111,7 +1159,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 // Quellen (E84): Unterlagen im Ordner «Quellen», nur in Projekten
                 let quellen = if free { String::new() } else { let p = Path::new(&f); crate::sources::prompt(p, crate::sources::strict(p)) };
                 // Docs (offenes Doc, Kommentare) und Datum (E85) am Schluss: Sie ändern sich oft, der Anfang davor bleibt gleich
-                format!("{}{}{}{}{}{}{}{}{}{}", read_instruction("systemprompt.md", &f, chat), notes, quellen, templates, a.knowledge.system_prompt(&f), a.app_facts(), history, a.thinking_switch(), crate::docs::system_prompt(&f), crate::agent::date_prompt(chrono::Local::now()))
+                format!("{}{}{}{}{}{}{}{}{}{}{}", read_instruction("systemprompt.md", &f, chat), custom_instructions(&f, free), notes, quellen, templates, a.knowledge.system_prompt(&f), a.app_facts(), history, a.thinking_switch(), crate::docs::system_prompt(&f), crate::agent::date_prompt(chrono::Local::now()))
             }
         });
         o.get_command_hint = Arc::new({ let f = f.clone(); move |chat: &str| read_instruction("befehle.md", &f, chat) });
@@ -1507,7 +1555,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 // Nicht während ein Auftrag dort gerade sichert: Aufräumen könnte ihm eine Fassung wegnehmen
                 if same_path(&js_string(&settings::get("folder")), &p) && !crate::snapshot::busy(Path::new(&p)) {
                     if let Some(s) = a.snapshots_for(&p) {
-                        let _ = s.prune_now();
+                        let _ = s.prune_now_days(settings::get("prefs")["backupDays"].as_i64().unwrap_or(crate::snapshot::KEEP_DAYS));
                     }
                 }
             }
@@ -2012,6 +2060,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         Some(match channel {
             "chat:revert-file" => ("Datei auf den Stand vor dem Auftrag zurücksetzen?".into(), sarg(a, 1)),
             "file:rename" => ("Datei umbenennen?".into(), format!("{} → {}", sarg(a, 0), sarg(a, 1))),
+            "instructions:set" => ("Eigene Anweisungen für ASK ändern?".into(), crate::util::take_chars(&format!("{} {}", str_of(&arg(a, 0), "global"), str_of(&arg(a, 0), "project")), 300)),
             "schedule:save" => ("Geplante Aufgabe speichern?".into(), crate::util::take_chars(&str_of(&arg(a, 0), "auftrag"), 300)),
             "schedule:run" => ("Geplante Aufgabe jetzt ausführen?".into(), sarg(a, 0)),
             "chat:loop" => ("Auftrag wiederholen?".into(), crate::util::take_chars(&sarg(a, 1), 300)),
@@ -2295,8 +2344,15 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 let mut next = self.prefs();
                 if let Some(m) = arg(a, 0).as_object() {
                     for (k, v) in m {
-                        if next.get(k).is_some_and(|d| d.is_boolean() == v.is_boolean()) { next[k] = v.clone(); }
+                        if next.get(k).is_some_and(|d| d.is_boolean() == v.is_boolean() && d.is_string() == v.is_string() && d.is_number() == v.is_number()) { next[k] = v.clone(); }
                     }
+                    // Nur bekannte Werte (aus der Fork, E97)
+                    let pick = |v: &Value, allowed: &[&str], d: &str| { let v = js_string(v); json!(if allowed.contains(&v.as_str()) { v } else { d.to_string() }) };
+                    next["fontSize"] = pick(&next["fontSize"], &["klein", "normal", "gross"], "normal");
+                    next["chatWidth"] = pick(&next["chatWidth"], &["normal", "breit"], "normal");
+                    next["sendKey"] = pick(&next["sendKey"], &["enter", "ctrl"], "enter");
+                    next["accent"] = pick(&next["accent"], &["", "violett", "blau", "gruen", "orange", "pink"], "");
+                    next["backupDays"] = json!(match next["backupDays"].as_i64() { Some(7) => 7, Some(30) => 30, _ => 14 });
                 }
                 settings::set(json!({ "prefs": next }));
                 self.push_state();
@@ -2310,6 +2366,28 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:goal" => { agent.set_goal(&sarg(a, 0)); Value::Null }
             "chat:learn" => json!(agent.set_learn(truthy(&arg(a, 0)))),
             "chat:steer" => json!(agent.steer(&sarg(a, 0))),
+            // Modellaufruf für Mods (aus der Fork, ENTSCHEIDE E97): ASK.modell.fragen(frage, { system, mitChat })
+            "instructions:get" => {
+                let f = js_string(&settings::get("folder"));
+                let free = paths::is_free_dir(&f);
+                json!({ "global": settings::get("instructions"), "project": if free { Value::Null } else { json!(std::fs::read_to_string(Path::new(&f).join(INSTRUCTIONS_FILE)).unwrap_or_default()) }, "free": free })
+            }
+            "instructions:set" => {
+                let v = arg(a, 0);
+                if let Some(g) = v.get("global").and_then(Value::as_str) { settings::set(json!({ "instructions": crate::util::take_chars(g, INSTRUCTIONS_MAX) })); }
+                if let Some(p) = v.get("project").and_then(Value::as_str) {
+                    let f = js_string(&settings::get("folder"));
+                    if !f.is_empty() && !paths::is_free_dir(&f) {
+                        let file = Path::new(&f).join(INSTRUCTIONS_FILE);
+                        if p.trim().is_empty() { let _ = std::fs::remove_file(&file); } else {
+                            if let Some(d) = file.parent() { let _ = std::fs::create_dir_all(d); }
+                            if let Err(e) = std::fs::write(&file, crate::util::take_chars(p, INSTRUCTIONS_MAX)) { return Ok(fail(format!("Nicht gespeichert: {e}"))); }
+                        }
+                    }
+                }
+                json!({ "ok": true })
+            }
+            "mods:ask" => self.mod_ask(&sarg(a, 0), &sarg(a, 1), &sarg(a, 2), &arg(a, 3)).await,
             "chat:file-diff" => agent.file_diff(&sarg(a, 0), &sarg(a, 1)).await,
             "chat:revert-file" => agent.revert_file(&sarg(a, 0), &sarg(a, 1)).await,
             "chat:review" => agent.review(&sarg(a, 0)),
@@ -2644,6 +2722,27 @@ pub fn read_instruction(name: &str, folder: &str, chat: &str) -> String {
 
 /// Projektnotizen (.ask/projekt.md): was jeder Chat in diesem Ordner wissen soll, wie CLAUDE.md in Claude Code.
 /// Das Modell pflegt sie selbst, die Person kann sie im Editor ändern.
+/// Eigene Anweisungen (aus der Fork, ENTSCHEIDE E97): für alle Projekte (Einstellung «instructions») und pro Projekt
+/// (.ask/anweisungen.md); beide gehen bei jeder Anfrage in den Systemprompt
+pub const INSTRUCTIONS_FILE: &str = ".ask/anweisungen.md";
+pub const INSTRUCTIONS_MAX: usize = 8000;
+
+pub fn custom_instructions(folder: &str, free: bool) -> String {
+    let global = js_string(&settings::get("instructions"));
+    let global = crate::util::take_chars(global.trim(), INSTRUCTIONS_MAX);
+    let project = if free || folder.is_empty() { String::new() } else {
+        std::fs::read_to_string(Path::new(folder).join(INSTRUCTIONS_FILE)).map(|t| crate::util::take_chars(t.trim(), INSTRUCTIONS_MAX)).unwrap_or_default()
+    };
+    let mut out = String::new();
+    if !global.is_empty() {
+        out.push_str(&format!("\n\n# Eigene Anweisungen der Person (gelten immer)\n{global}"));
+    }
+    if !project.is_empty() {
+        out.push_str(&format!("\n\n# Anweisungen der Person für dieses Projekt (.ask/anweisungen.md)\n{project}"));
+    }
+    out
+}
+
 pub fn project_notes(folder: &str) -> String {
     if folder.is_empty() {
         return String::new();

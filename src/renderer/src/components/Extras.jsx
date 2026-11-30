@@ -169,3 +169,34 @@ export function ScheduleDialog({ state, onClose }) {
     </SubDialog>
   );
 }
+
+// Eigene Anweisungen (aus der Fork): für alle Projekte und für dieses Projekt (.ask/anweisungen.md)
+export function InstructionsDialog({ onClose }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api().instructionsGet().then((d) => setData({ global: d?.global || '', project: d?.project ?? null, free: !!d?.free })).catch(() => setData({ global: '', project: null, free: true })); }, []);
+  const save = async () => {
+    const res = await api().instructionsSet({ global: data.global, ...(data.project !== null ? { project: data.project } : {}) });
+    if (!res?.ok) { setError(res?.reason || 'Nicht gespeichert.'); return; }
+    onClose();
+  };
+  return (
+    <SubDialog id="dlg-instructions" title="Eigene Anweisungen" onClose={onClose}
+      actions={<><button type="button" className="btn" onClick={onClose}>Abbrechen</button><button type="button" id="instructions-save" className="btn primary" disabled={!data} onClick={save}>Speichern</button></>}>
+      <p className="muted">ASK liest das bei jeder Anfrage mit, zum Beispiel: «Antworte kurz und auf Deutsch», «Ich lerne Informatik im 2. Lehrjahr», «Benutze in Python immer Typangaben».</p>
+      {error ? <div className="btw-error">{error}</div> : null}
+      {data ? (
+        <div className="form-grid">
+          <label className="wide">Für alle Projekte und Chats
+            <textarea id="instructions-global" rows={6} maxLength={8000} value={data.global} onChange={(e) => setData({ ...data, global: e.target.value })} />
+          </label>
+          {data.project !== null ? (
+            <label className="wide">Nur für dieses Projekt (liegt in .ask/anweisungen.md)
+              <textarea id="instructions-project" rows={6} maxLength={8000} value={data.project} onChange={(e) => setData({ ...data, project: e.target.value })} />
+            </label>
+          ) : <p className="muted wide">Anweisungen für ein Projekt gibt es, wenn ein Projekt offen ist.</p>}
+        </div>
+      ) : <div className="muted">Lädt …</div>}
+    </SubDialog>
+  );
+}

@@ -23,9 +23,16 @@ pub const MAX_NAME: usize = 40;
 pub const PROMPT_MAX: usize = 4600; // Liste im Systemprompt (dazu die 17 mitgelieferten Skills und der Hilfe-Skill, E70, E78, E80)
 pub const PROMPT_DESCRIPTION: usize = 160;
 pub const MAX_SKILLS: usize = 100;
+/// Zusatzdateien eines Skills (aus der Fork): Vorlagen, Skripte, Beispiele neben SKILL.md, wie in Claude
+pub const MAX_EXTRA_FILES: usize = 200;
+pub const MAX_EXTRA_TOTAL: usize = 20 * 1024 * 1024;
+/// Hier liegen die Zusatzdateien im Projekt, wenn das Modell den Skill liest
+pub const PROJECT_DIR: &str = "skill-dateien";
 /// Befehle der App: ein Skill mit diesem Namen liesse sich mit /name nicht aufrufen
 pub const RESERVED: &[&str] = &["neu", "projekt", "goal", "suchen", "ordner", "explorer", "dateien", "github", "modell", "denken", "web", "chats",
-    "einstellungen", "update", "beta", "neustart", "abmelden", "gedaechtnis", "skills", "hilfe", "mods", "plan", "auto", "nachfragen", "nutzung", "zusammenfassen", "finden"];
+    "einstellungen", "update", "beta", "neustart", "abmelden", "gedaechtnis", "skills", "hilfe", "mods", "plan", "auto", "nachfragen", "nutzung", "zusammenfassen", "finden",
+    // aus der Fork (E91–E97)
+    "lernen", "abgabe", "review", "loop", "geplant", "anweisungen", "btw", "quellen"];
 
 fn is_reserved(slug: &str) -> bool {
     RESERVED.contains(&slug)
@@ -253,6 +260,90 @@ impl Skills {
 
     fn file_of(&self, slug: &str) -> PathBuf {
         self.dir.join(slug).join("SKILL.md")
+    }
+
+    /// Ordner eines Skills (eigen oder mitgeliefert)
+    fn dir_of(&self, s: &Skill) -> Option<PathBuf> {
+        if s.source == "standard" { self.standard.as_ref().map(|d| d.join(&s.slug)) } else { Some(self.dir.join(&s.slug)) }
+    }
+
+    /// Pfad einer Zusatzdatei prüfen: relativ, ohne «..», ohne versteckte Teile, nicht SKILL.md selbst
+    pub fn check_extra_path(path: &str) -> Result<String> {
+        let p = path.replace('\\', "/");
+        let p = p.trim_start_matches("./").to_string();
+        if p.is_empty() || p.starts_with('/') || p.contains(':') || p.split('/').any(|s| s.is_empty() || s == "." || s == ".." || s.starts_with('.')) {
+            bail!("Ungültiger Dateiname im Skill: «{path}».");
+        }
+        if p.eq_ignore_ascii_case("SKILL.md") {
+            bail!("SKILL.md ist keine Zusatzdatei.");
+        }
+        Ok(p)
+    }
+
+    /// Zusatzdateien eines Skills (relativ zu seinem Ordner, mit «/»)
+    pub fn extra_files(&self, s: &Skill) -> Vec<String> {
+        let Some(dir) = self.dir_of(s) else { return vec![] };
+        let mut out: Vec<String> = walkdir::WalkDir::new(&dir)
+            .max_depth(6)
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .filter_map(|e| e.path().strip_prefix(&dir).ok().map(|r| r.to_string_lossy().replace('\\', "/")))
+            .filter(|r| !r.eq_ignore_ascii_case("SKILL.md") && !r.ends_with(".tmp"))
+            .take(MAX_EXTRA_FILES)
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Zusatzdateien eines eigenen Skills setzen (ersetzt die bisherigen). Liefert ihre Zahl.
+    pub fn set_files(&self, name: &str, files: &[(String, Vec<u8>)]) -> Result<usize> {
+        let slug = slugify(name);
+        let dir = self.dir.join(&slug);
+        if !self.file_of(&slug).exists() {
+            bail!("Den Skill «{slug}» gibt es nicht.");
+        }
+        let files: Vec<(String, &Vec<u8>)> = files.iter().filter(|(p, _)| !p.replace('\\', "/").eq_ignore_ascii_case("SKILL.md"))
+            .map(|(p, d)| Self::check_extra_path(p).map(|p| (p, d))).collect::<Result<_>>()?;
+        if files.len() > MAX_EXTRA_FILES {
+            bail!("Höchstens {MAX_EXTRA_FILES} Zusatzdateien pro Skill.");
+        }
+        if files.iter().map(|(_, d)| d.len()).sum::<usize>() > MAX_EXTRA_TOTAL {
+            bail!("Die Zusatzdateien sind zusammen grösser als 20 MB.");
+        }
+        for e in std::fs::read_dir(&dir)?.flatten() {
+            if e.file_name().to_string_lossy() != "SKILL.md" {
+                let p = e.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+            }
+        }
+        for (rel, data) in &files {
+            let target = dir.join(rel);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(target, data)?;
+        }
+        Ok(files.len())
+    }
+
+    /// Zusatzdateien für das Modell ins Projekt kopieren (`<Ordner>/.ask/skill-dateien/<slug>/`). Liefert die Liste.
+    pub fn copy_extras(&self, s: &Skill, folder: &str) -> Result<Vec<String>> {
+        let list = self.extra_files(s);
+        if list.is_empty() || folder.is_empty() {
+            return Ok(list);
+        }
+        let (Some(src), target) = (self.dir_of(s), std::path::Path::new(folder).join(".ask").join(PROJECT_DIR).join(&s.slug)) else { return Ok(list) };
+        let _ = std::fs::remove_dir_all(&target);
+        for rel in &list {
+            let to = target.join(rel);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(src.join(rel), to)?;
+        }
+        Ok(list)
     }
 
     /// Eigene Skills, nach Name. Kaputte Dateien fallen weg.
@@ -563,5 +654,24 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert!(l.iter().any(|x| x.source == "standard" && x.replaced));
         assert_eq!(s.list_own().len(), 1);
+    }
+
+    #[test]
+    fn zusatzdateien_setzen_auflisten_und_ins_projekt_kopieren() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Skills::new(t.path().join("skills"));
+        s.save(&SkillInput { name: "bericht".into(), description: "Berichte".into(), body: "Nimm vorlage.docx".into() }, &SaveOptions { previous: String::new(), overwrite: false }).unwrap();
+        let files = vec![("vorlage.docx".to_string(), b"x".to_vec()), ("scripts/pruefen.py".to_string(), b"print(1)".to_vec()), ("SKILL.md".to_string(), b"ignoriert".to_vec())];
+        assert_eq!(s.set_files("bericht", &files).unwrap(), 2);
+        let skill = s.get("bericht").unwrap();
+        assert_eq!(s.extra_files(&skill), ["scripts/pruefen.py", "vorlage.docx"]);
+        assert!(skill.body.contains("vorlage.docx"), "SKILL.md bleibt");
+        let project = tempfile::tempdir().unwrap();
+        s.copy_extras(&skill, &project.path().to_string_lossy()).unwrap();
+        assert!(project.path().join(".ask").join(PROJECT_DIR).join("bericht").join("scripts").join("pruefen.py").exists());
+        assert!(s.set_files("bericht", &[("../boese.txt".to_string(), vec![])]).is_err());
+        assert!(s.set_files("bericht", &[(".git/x".to_string(), vec![])]).is_err());
+        assert_eq!(s.set_files("bericht", &[]).unwrap(), 0);
+        assert!(s.extra_files(&s.get("bericht").unwrap()).is_empty());
     }
 }

@@ -193,7 +193,7 @@ function Reasoning({ text, verbose }) {
 function WorkCard({ turn, ctx }) {
   const [userOpen, setUserOpen] = useState(null);
   // Eingeklappt ab vier Schritten, sobald der Auftrag fertig ist; Ctrl+O klappt alles auf
-  const auto = turn.running || turn.toolCount < 4 || turn.pending || ctx.verbose;
+  const auto = turn.running || turn.toolCount < 4 || turn.pending || ctx.verbose || !!ctx.state?.prefs?.stepsOpen; // «Schritte offen zeigen» (E97)
   const open = userOpen ?? auto;
   const parts = [];
   if (turn.toolCount) parts.push(`${turn.toolCount} ${turn.toolCount === 1 ? 'Arbeitsschritt' : 'Arbeitsschritte'}`);

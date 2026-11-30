@@ -464,9 +464,18 @@ impl Snapshots {
         self.prune(now_ms())
     }
 
+    /// Mit eigener Aufbewahrung in Tagen (Einstellung «Sicherungen behalten», 7 bis 30, aus der Fork)
+    pub fn prune_now_days(&self, days: i64) -> Result<usize> {
+        self.prune_days(now_ms(), days.clamp(7, 30))
+    }
+
     /// Wie `prune_now`, mit einer vorgegebenen Zeit (Millisekunden seit 1970). Liefert die Zahl gelöschter Dateifassungen.
     pub fn prune(&self, now: i64) -> Result<usize> {
-        let limit = now - KEEP_DAYS * 24 * 60 * 60 * 1000;
+        self.prune_days(now, KEEP_DAYS)
+    }
+
+    pub fn prune_days(&self, now: i64, days: i64) -> Result<usize> {
+        let limit = now - days * 24 * 60 * 60 * 1000;
         let stand_dir = self.dir.join("staende");
         let mut used: HashSet<String> = HashSet::new();
         let Ok(names) = std::fs::read_dir(&stand_dir) else { return Ok(0) };

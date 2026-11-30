@@ -216,7 +216,19 @@ impl Catalog {
         let (branch, tree) = self.tree(src).await?;
         let join = |f: &str| if dir.is_empty() { f.to_string() } else { format!("{dir}/{f}") };
         if kind == "skill" {
-            return Ok(vec![("SKILL.md".into(), self.raw(src, &branch, &join("SKILL.md"), crate::skills::MAX_FILE).await?)]);
+            // SKILL.md zuerst, danach die Zusatzdateien des Ordners (Vorlagen, Skripte, Beispiele; aus der Fork)
+            let mut out = vec![("SKILL.md".to_string(), self.raw(src, &branch, &join("SKILL.md"), crate::skills::MAX_FILE).await?)];
+            let extra: Vec<(String, u64)> = files_under(&tree, dir).into_iter().filter(|(r, _)| crate::skills::Skills::check_extra_path(r).is_ok()).collect();
+            if extra.len() > crate::skills::MAX_EXTRA_FILES {
+                bail!("Der Skill hat zu viele Zusatzdateien (höchstens {}).", crate::skills::MAX_EXTRA_FILES);
+            }
+            if extra.iter().map(|(_, s)| *s as usize).sum::<usize>() > crate::skills::MAX_EXTRA_TOTAL {
+                bail!("Die Zusatzdateien des Skills sind zusammen grösser als 20 MB.");
+            }
+            for (rel, _) in extra {
+                out.push((rel.clone(), self.raw(src, &branch, &join(&rel), crate::skills::MAX_EXTRA_TOTAL).await?));
+            }
+            return Ok(out);
         }
         let list = files_under(&tree, dir);
         if list.len() > crate::mods::MAX_FILES {
@@ -246,7 +258,7 @@ impl Catalog {
 
 /// Was ein Eintrag mitbringt, bevor er gespeichert wird (für die Rückfrage)
 pub enum Prepared {
-    Skill { parsed: crate::skills::Parsed, origin: String },
+    Skill { parsed: crate::skills::Parsed, origin: String, extra: Vec<(String, Vec<u8>)> },
     Mod { manifest: crate::mods::Manifest, files: Vec<(String, Vec<u8>)> },
 }
 
@@ -256,7 +268,7 @@ pub async fn prepare(catalog: &Catalog, src: &Source, kind: &str, path: &str) ->
     let origin = format!("https://github.com/{}{}", src.repo_name(), if path.is_empty() { String::new() } else { format!("/tree/HEAD/{path}") });
     if kind == "skill" {
         let parsed = crate::skills::Skills::read_import(&files[0].1)?;
-        return Ok(Prepared::Skill { parsed, origin });
+        return Ok(Prepared::Skill { parsed, origin, extra: files.into_iter().skip(1).collect() });
     }
     let manifest = crate::mods::Mods::check_files(&files)?;
     Ok(Prepared::Mod { manifest, files })
@@ -268,12 +280,13 @@ pub async fn install(prepared: Prepared, skills: &crate::skills::Skills, mods: &
     use crate::host::ConfirmOptions;
     let canceled = || serde_json::json!({ "ok": false, "canceled": true });
     match prepared {
-        Prepared::Skill { parsed, origin } => {
+        Prepared::Skill { parsed, origin, extra } => {
             let exists = skills.own(&parsed.name).is_some();
             if ask_first || exists {
                 let message = if exists { format!("Skill «/{}» aus {repo} ersetzen?", parsed.name) } else { format!("Skill «/{}» aus {repo} hinzufügen?", parsed.name) };
                 let preview = crate::util::take_chars(&parsed.body, 1500);
-                let detail = format!("{}\n\n{preview}{}\n\nQuelle: {origin}{}", parsed.description,
+                let files = if extra.is_empty() { String::new() } else { format!("\n\nZusatzdateien: {}", extra.iter().map(|(p, _)| p.as_str()).take(20).collect::<Vec<_>>().join(", ")) };
+                let detail = format!("{}\n\n{preview}{}{files}\n\nQuelle: {origin}{}", parsed.description,
                     if parsed.body.chars().count() > 1500 { "\n…" } else { "" },
                     if exists { "\n\nEs gibt schon einen eigenen Skill mit diesem Namen; er wird ersetzt." } else { "" });
                 if !confirm(message, detail, ConfirmOptions::default()).await.ok {
@@ -283,7 +296,8 @@ pub async fn install(prepared: Prepared, skills: &crate::skills::Skills, mods: &
             let body = format!("{}\n\n<!-- Quelle: {origin} -->", parsed.body);
             let skill = skills.save(&crate::skills::SkillInput { name: parsed.name, description: parsed.description, body },
                 &crate::skills::SaveOptions { previous: String::new(), overwrite: true })?;
-            Ok(serde_json::json!({ "ok": true, "kind": "skill", "skill": skill }))
+            skills.set_files(&skill.slug, &extra)?;
+            Ok(serde_json::json!({ "ok": true, "kind": "skill", "skill": skill, "files": extra.len() }))
         }
         Prepared::Mod { manifest, files } => {
             let exists = mods.info(&manifest.id).is_some();

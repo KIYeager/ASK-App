@@ -193,6 +193,10 @@ export function install() {
   skillsRemove: (name) => call('skills:remove', name),
   skillsExport: (name) => call('skills:export', name),
   skillsImport: () => call('skills:import'),
+  skillsImportFolder: () => call('skills:import-folder'),
+  modAsk: (id, question, system, chat) => call('mods:ask', id, question, system, chat),
+  instructionsGet: () => call('instructions:get'),
+  instructionsSet: (v) => call('instructions:set', v),
   // ASK Docs (ENTSCHEIDE E81): immer im sichtbaren Projekt
   docsList: () => call('docs:list'),
   docsRead: (path) => call('docs:read', path),

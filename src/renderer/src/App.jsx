@@ -666,6 +666,7 @@ export default function App() {
     ...(!free ? [{ cmd: '/abgabe', text: 'Arbeit vor der Abgabe prüfen lassen: /abgabe <Datei> (ändert nichts)', run: () => composer.current?.setText('/abgabe @') },
       { cmd: '/review', text: 'Letzten Auftrag unabhängig prüfen lassen: /review [worauf achten]', run: () => argCommand('review', '') }] : []),
     { cmd: '/loop', text: 'Auftrag wiederholen: /loop <Takt> <Auftrag>, z. B. /loop 10m …; /loop aus beendet', run: () => composer.current?.setText('/loop ') },
+    { cmd: '/anweisungen', text: 'Eigene Anweisungen: was ASK immer beachten soll', run: () => setDialog({ name: 'instructions' }) },
     { cmd: '/geplant', text: 'Geplante Aufgaben: Aufträge zu festen Zeiten, jeder Lauf in einem neuen Chat', run: () => setDialog({ name: 'schedule' }) },
     { cmd: '/zusammenfassen', text: 'Ältere Aufträge für das Modell zusammenfassen (macht Platz im Kontext)', run: async () => {
       if (runningRef.current) { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
@@ -709,6 +710,15 @@ export default function App() {
     chat: () => ({ id: stateRef.current?.chat?.id || '', titel: stateRef.current?.chat?.title || '',
       nachrichten: (modelRef.current?.entries || []).filter((e) => e.k === 'user' || e.k === 'assistant').map((e) => ({ rolle: e.k === 'user' ? 'person' : 'ask', text: e.text || '' })) }),
   });
+
+  // Darstellung aus der Fork (E97): Schriftgrösse, Chatbreite, Akzentfarbe als Attribute am Wurzelelement
+  const prefsNow = state?.prefs;
+  useEffect(() => {
+    const d = document.documentElement.dataset;
+    d.font = prefsNow?.fontSize || 'normal';
+    d.width = prefsNow?.chatWidth || 'normal';
+    if (prefsNow?.accent) d.accent = prefsNow.accent; else delete d.accent;
+  }, [prefsNow?.fontSize, prefsNow?.chatWidth, prefsNow?.accent]);
 
   // ---------- Tastatur ----------
 
