@@ -161,6 +161,15 @@ async function main() {
       check('Subagents: Schlussantwort vom Haupt-Agenten', /passen zusammen/.test(await lastAssistant()));
     });
 
+    await run('Subagents umsetzen', async () => {
+      await newChat();
+      await api('chatSend("Umsetzen test")');
+      await idle();
+      const sub = ((await transcript()).items || []).find((i) => i.role === 'tool' && i.sub);
+      check('Umsetzen: eigene Datei geschrieben, fremde abgelehnt, Bericht mit echter Datei',
+        fs.existsSync(path.join(workdir, 'teil.txt')) && !fs.existsSync(path.join(workdir, 'fremd.txt')) && /## Geänderte Dateien\n- teil\.txt/.test(sub?.output || ''), JSON.stringify(sub));
+    });
+
     await run('Lernmodus', async () => {
       await newChat();
       if (!(await api('chatLearn(true)'))) throw new Error('chatLearn abgelehnt');

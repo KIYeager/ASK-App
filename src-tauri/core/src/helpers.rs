@@ -27,6 +27,11 @@ pub const HELPER: &str = "hilfsagent";
 pub const SUBTASK: &str = "teilaufgabe";
 /// Typ, der nur liest
 pub const EXPLORE: &str = "erkunden";
+/// Typ, der Dateien ändern darf (nur die in `dateien`, E101)
+pub const IMPLEMENT: &str = "umsetzen";
+/// Werkzeuge, die zum Lesen dazukommen, wenn ein Subagent umsetzt. Sie laufen über den Haupt-Agenten (`ExecFn`):
+/// dieselbe Freigabe, dieselbe Sicherung für Rückgängig, Sperre pro Datei, Befehle nacheinander.
+pub const WRITE_TOOLS: [&str; 4] = ["write_file", "edit_file", "run_command", "command_status"];
 /// Ordner im Projekt mit eigenen Typen (wie .claude/agents in Claude Code)
 pub const TYPES_DIR: &str = ".ask/agents";
 /// Ist das ein Aufruf eines Subagents (neu oder alt)?
@@ -79,7 +84,7 @@ pub fn parse_agent_type(text: &str, file_stem: &str) -> Option<AgentType> {
     let field = |key: &str| head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(key)).map(|(_, v)| v.trim().trim_matches('"').to_string())).unwrap_or_default();
     let raw = { let n = field("name"); if n.is_empty() { file_stem.to_string() } else { n } };
     let name: String = raw.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect::<String>().trim_matches('-').to_string();
-    if name.is_empty() || name == EXPLORE || name == "umsetzen" {
+    if name.is_empty() || name == EXPLORE || name == IMPLEMENT {
         return None; // feste Typen lassen sich nicht ersetzen
     }
     let werkzeuge = field("werkzeuge").split([',', ' ']).map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect();
@@ -89,7 +94,7 @@ pub fn parse_agent_type(text: &str, file_stem: &str) -> Option<AgentType> {
 
 /// Werkzeug des Chats für Subagents (E100). Kurz und eindeutig, damit auch kleine Modelle und der Textmodus es richtig nutzen.
 pub fn subtask_tool(types: &[AgentType]) -> Value {
-    let mut typen = vec![EXPLORE.to_string()];
+    let mut typen = vec![EXPLORE.to_string(), IMPLEMENT.to_string()];
     typen.extend(types.iter().map(|t| t.name.clone()));
     let eigene = if types.is_empty() { String::new() } else {
         format!(" Eigene Typen: {}.", types.iter().map(|t| if t.beschreibung.is_empty() { t.name.clone() } else { format!("{} ({})", t.name, t.beschreibung) }).collect::<Vec<_>>().join("; "))
@@ -101,15 +106,19 @@ pub fn subtask_tool(types: &[AgentType]) -> Value {
             "description": format!(
                 "Gibt einen Teil eines grossen Auftrags an einen Subagent, der ihn selbständig erledigt und einen Bericht zurückgibt. \
 Lohnt sich nur bei mehreren unabhängigen Teilen, vielen Dateien oder viel Recherche; Kleines machst du selbst. Der Subagent \
-sieht diesen Chat nicht: beschreibe Ziel, Ort und gewünschte Antwort vollständig. Typ «erkunden» liest nur (Dateien, Suche, \
-Web). Mehrere Aufrufe im selben Schritt laufen gleichzeitig (höchstens {PARALLEL}).{eigene}"
+sieht diesen Chat nicht: beschreibe Ziel, Vorgaben und Schnittstellen (Namen, Dateien, Klassen) vollständig. Typ «erkunden» \
+liest nur (Dateien, Suche, Web). Typ «umsetzen» darf genau die Dateien in «dateien» ändern und Befehle zum Testen ausführen; \
+zwei Teilaufgaben im selben Schritt sollen verschiedene Dateien haben. Mehrere Aufrufe im selben Schritt laufen gleichzeitig \
+(höchstens {PARALLEL}). Passt ein Teil nicht, gib ihn mit «korrektur_von» und Begründung zurück (höchstens zweimal).{eigene}"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "titel": { "type": "string", "description": "Kurzer Titel für die Anzeige" },
                     "auftrag": { "type": "string", "description": "Vollständiger Auftrag: Ziel, wo suchen, was zurückmelden" },
-                    "typ": { "type": "string", "enum": typen, "description": "erkunden oder ein eigener Typ" },
+                    "typ": { "type": "string", "enum": typen, "description": "erkunden, umsetzen oder ein eigener Typ" },
+                    "dateien": { "type": "array", "items": { "type": "string" }, "description": "Nur bei umsetzen: Pfade oder Muster wie src/galerie/*, die der Subagent ändern darf" },
+                    "korrektur_von": { "type": "string", "description": "Titel einer früheren Teilaufgabe, die nachgebessert werden soll" },
                 },
                 "required": ["titel", "auftrag"],
             },
@@ -142,6 +151,14 @@ pub fn helper_tool() -> Value {
             },
         },
     })
+}
+
+/// Zusatz im Systemprompt eines umsetzenden Subagents
+pub fn implement_prompt(files: &[String]) -> String {
+    format!("\n\n# Umsetzen\nDu darfst Dateien ändern, aber nur diese: {}. Andere Dateien schreibt ein anderer Agent; \
+brauchst du dort eine Änderung, nenne sie im Bericht unter «Offen». Lies zuerst, was es schon gibt, und ändere gezielt mit \
+edit_file; write_file für neue Dateien. Befehle (run_command) nur zum Testen und Bauen, nicht zum Schreiben von Dateien. \
+Prüfe dein Ergebnis, wo es geht.", files.join(", "))
 }
 
 pub fn helper_prompt(folder: &str) -> String {
@@ -191,6 +208,9 @@ was du herausgefunden hast und was offen bleibt.";
 /// Ein Schritt eines Subagents für die Oberfläche: `{ i, name, label, detail, ok?, summary? }` (ok fehlt, solange er läuft)
 pub type StepFn = Arc<dyn Fn(Value) + Send + Sync>;
 
+/// Werkzeug eines umsetzenden Subagents über den Haupt-Agenten ausführen: (Name, Argumente als JSON-Text) → Ergebnis
+pub type ExecFn = Arc<dyn Fn(String, String) -> futures::future::BoxFuture<'static, ToolResult> + Send + Sync>;
+
 /// Wartezeiten bei Überlast von ASK (429, 502, 503, 504), in Sekunden
 pub const BUSY_WAITS: [f64; 4] = [2.0, 5.0, 10.0, 20.0];
 
@@ -227,12 +247,14 @@ pub struct HelperDeps {
     pub report: bool,
     /// Wartezeiten bei Überlast; leer: keine Wiederholung
     pub busy_waits: Vec<f64>,
+    /// Umsetzen (E101): schreibende Werkzeuge über den Haupt-Agenten; None: nur lesen
+    pub exec: Option<ExecFn>,
 }
 
 impl HelperDeps {
     /// Darf der Hilfsagent dieses Werkzeug benutzen?
     fn allowed(&self, name: &str) -> bool {
-        HELPER_TOOLS.contains(&name)
+        (HELPER_TOOLS.contains(&name) || (self.exec.is_some() && WRITE_TOOLS.contains(&name)))
             && self.tools.as_ref().is_none_or(|t| t.is_empty() || t.iter().any(|x| x == name))
             && (self.sources || !matches!(name, "quellen_suchen" | "quelle_lesen"))
             && !(self.strict && matches!(name, "web_search" | "web_fetch"))
@@ -279,6 +301,8 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
     let mut messages: Vec<Value> = vec![json!({ "role": "user", "content": task, "helper": true, "time": now_ms() })];
     let mut steps: Vec<String> = Vec::new();
     let mut tokens: i64 = 0;
+    // Dateien, die dieser Subagent wirklich geändert hat (für den Bericht, nicht vom Modell)
+    let mut changed: Vec<String> = Vec::new();
     let progress = |steps: &[String]| {
         if let Some(f) = &deps.on_progress {
             f(&format!("{title}\n{}", steps.join("\n")));
@@ -347,7 +371,7 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
         }
         if last || calls.is_empty() {
             let text = if content.trim().is_empty() { "Der Hilfsagent hat kein Ergebnis geschrieben.".to_string() } else { content.trim().to_string() };
-            let text = if deps.report { normalize_report(&text, &[]) } else { text };
+            let text = if deps.report { normalize_report(&text, &changed) } else { text };
             let summary = format!(
                 "{} {}{}",
                 steps.len(),
@@ -379,7 +403,17 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
             if let Some(f) = &deps.on_step {
                 f(json!({ "i": step_no, "name": name, "label": d0.label, "detail": clip(&d0.detail, 120) }));
             }
-            let result = if deps.allowed(&name) {
+            let result = if deps.allowed(&name) && WRITE_TOOLS.contains(&name.as_str()) {
+                let exec = deps.exec.clone().expect("exec bei schreibenden Werkzeugen");
+                let r = exec(name.clone(), arguments.clone()).await;
+                if r.ok && matches!(name.as_str(), "write_file" | "edit_file") {
+                    let p = js_string(&parsed["path"]).replace('\\', "/").trim_start_matches("./").to_string();
+                    if !p.is_empty() && !changed.contains(&p) {
+                        changed.push(p);
+                    }
+                }
+                r
+            } else if deps.allowed(&name) {
                 let ctx = ToolCtx { signal: deps.signal.clone(), web: deps.web.clone(), folder: deps.folder.clone(), chat: deps.chat.clone(), ..Default::default() };
                 run_tool(deps.terminal.as_deref(), &name, &Value::String(arguments), &ctx).await
             } else {
@@ -404,6 +438,54 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
         }
     }
     ToolResult::new(false, "Der Hilfsagent ist ohne Ergebnis zu Ende gegangen.", "ohne Ergebnis")
+}
+
+/// Pfad im Projekt einheitlich: Schrägstriche, ohne «./» am Anfang
+pub fn norm_path(p: &str) -> String {
+    let p = p.trim().replace('\\', "/");
+    let p = p.trim_start_matches("./").trim_start_matches('/');
+    p.to_string()
+}
+
+/// Gültiges Muster für `dateien`: relativ, ohne «..», nicht leer
+pub fn valid_pattern(p: &str) -> bool {
+    let n = norm_path(p);
+    !n.is_empty() && !n.split('/').any(|s| s == "..") && !p.trim().starts_with('/') && !p.contains(':')
+}
+
+/// Gehört der Pfad zu einem Muster? `*` innerhalb eines Ordners, `**` über Ordner, ein Ordner mit «/» am Ende umfasst alles darin
+pub fn path_matches(pattern: &str, path: &str) -> bool {
+    let (pat, path) = (norm_path(pattern).to_lowercase(), norm_path(path).to_lowercase());
+    if pat.ends_with('/') {
+        return path.starts_with(&pat);
+    }
+    let mut re = String::from("^");
+    let chars: Vec<char> = pat.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '*' if chars.get(i + 1) == Some(&'*') => { re.push_str(".*"); i += 1; }
+            '*' => re.push_str("[^/]*"),
+            '?' => re.push_str("[^/]"),
+            c => re.push_str(&regex::escape(&c.to_string())),
+        }
+        i += 1;
+    }
+    re.push('$');
+    regex::Regex::new(&re).is_ok_and(|r| r.is_match(&path))
+}
+
+/// Können sich zwei Muster überschneiden? Vorsichtig: der feste Teil vor dem ersten Platzhalter ist Vorsilbe des anderen
+pub fn patterns_overlap(a: &str, b: &str) -> bool {
+    let fixed = |p: &str| { let n = norm_path(p).to_lowercase(); n.split(['*', '?']).next().unwrap_or("").to_string() };
+    let (fa, fb) = (fixed(a), fixed(b));
+    let wild = |p: &str| p.contains(['*', '?']) || p.ends_with('/');
+    match (wild(a), wild(b)) {
+        (false, false) => fa == fb,
+        (true, false) => path_matches(a, b),
+        (false, true) => path_matches(b, a),
+        (true, true) => fa.starts_with(&fb) || fb.starts_with(&fa),
+    }
 }
 
 /// Führt die Aufgaben mit höchstens `limit` gleichzeitig aus; Ergebnisse in derselben Reihenfolge
@@ -456,6 +538,20 @@ mod tests {
     }
 
     #[test]
+    fn muster_fuer_dateien() {
+        assert!(path_matches("src/galerie/*", "src/galerie/a.js") && !path_matches("src/galerie/*", "src/galerie/x/a.js"));
+        assert!(path_matches("src/**", "src/a/b/c.js") && path_matches("bilder/", "bilder/x.png"));
+        assert!(path_matches("Index.HTML", "./index.html"), "Gross/klein und ./ egal (Windows)");
+        assert!(path_matches("src\\app.js", "src/app.js"));
+        assert!(patterns_overlap("galerie/*", "galerie/b.html") && patterns_overlap("src/**", "src/a/*") && !patterns_overlap("a.html", "b.html"));
+        assert!(!patterns_overlap("styles/start.css", "styles/kontakt.css") && patterns_overlap("styles/", "styles/start.css"));
+        for bad in ["../x", "/etc/x", "C:/x", "", "a/../../b"] {
+            assert!(!valid_pattern(bad), "{bad}");
+        }
+        assert!(valid_pattern("src/galerie/*") && valid_pattern("index.html"));
+    }
+
+    #[test]
     fn eigene_typen_und_bericht() {
         let t = parse_agent_type("---\nname: Link Prüfer\nbeschreibung: Findet Links\nwerkzeuge: read_file, search_text\nanweisungen: kurz\n---\nLang.", "x").unwrap();
         assert_eq!(t.name, "link-pr-fer");
@@ -469,7 +565,7 @@ mod tests {
         let r = normalize_report("## Gemacht\nx\n## Geänderte Dateien\n- erfunden.js", &["a.html".into()]);
         assert!(r.contains("## Geänderte Dateien\n- a.html") && !r.contains("erfunden"), "geänderte Dateien kommen von der App");
         let spec = subtask_tool(&[t]);
-        assert_eq!(spec["function"]["parameters"]["properties"]["typ"]["enum"], json!(["erkunden", "link-pr-fer"]));
+        assert_eq!(spec["function"]["parameters"]["properties"]["typ"]["enum"], json!(["erkunden", "umsetzen", "link-pr-fer"]));
     }
 
     #[tokio::test]
@@ -538,6 +634,7 @@ mod tests {
             on_step: None,
             report: false,
             busy_waits: Vec::new(),
+            exec: None,
         }
     }
 

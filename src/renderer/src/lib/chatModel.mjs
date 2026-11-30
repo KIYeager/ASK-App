@@ -224,9 +224,11 @@ export function applyEvent(model, ev) {
     case 'sub-start': {
       const i = findIndex(model, (e) => e.k === 'tool' && e.id === ev.id);
       if (i < 0) return model;
-      return update(model, i, { sub: { nr: ev.nr || 0, titel: ev.titel || '', typ: ev.typ || 'erkunden', status: ev.status || 'wartet', steps: [], start: 0, ms: 0 } });
+      return update(model, i, { sub: { nr: ev.nr || 0, titel: ev.titel || '', typ: ev.typ || 'erkunden', status: ev.status || 'wartet', steps: [], start: 0, ms: 0, dateien: ev.dateien || [] } });
     }
-    case 'sub-status': return updateSub(model, ev.id, (sub) => ({ status: ev.status, ...(ev.status === 'arbeitet' ? { start: ev.time || Date.now() } : {}) }));
+    case 'sub-status': return updateSub(model, ev.id, (sub) => ({ status: ev.status, wartetAuf: ev.status === 'wartet' ? ev.wartetAuf || sub.wartetAuf || '' : '',
+      ...(ev.korrektur ? { korrektur: ev.korrektur, korrekturVon: ev.korrekturVon || '' } : {}),
+      ...(ev.status === 'arbeitet' && !sub.start ? { start: ev.time || Date.now() } : {}) }));
     case 'sub-step': return updateSub(model, ev.id, (sub) => {
       const steps = sub.steps.slice();
       const k = steps.findIndex((x) => x.i === ev.step?.i);
@@ -335,7 +337,7 @@ export function agentsOf(model, running = false) {
     const live = steps.findLast ? steps.findLast((x) => x.ok === undefined) : [...steps].reverse().find((x) => x.ok === undefined);
     const current = live || steps[steps.length - 1] || null;
     return { id: e.id, nr: e.sub.nr, titel: e.sub.titel || e.detail, typ: e.sub.typ, status: e.sub.status, current, steps, ms: e.sub.ms || 0, start: e.sub.start || 0,
-      bericht: e.output || '' };
+      bericht: e.output || '', dateien: e.sub.dateien || [], korrektur: e.sub.korrektur || 0, wartetAuf: e.sub.wartetAuf || '' };
   });
   let tasks = [];
   for (let i = turn.length - 1; i >= 0; i--) if (turn[i].k === 'tool' && turn[i].tasks?.length) { tasks = turn[i].tasks; break; }

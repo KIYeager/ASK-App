@@ -39,11 +39,11 @@ function AgentCard({ a, open, onToggle, now }) {
   return (
     <div className={`agent-card st-${a.status}${open ? ' open' : ''}`} data-agent={a.nr}>
       <button type="button" className="agent-head" onClick={onToggle} aria-expanded={open}>
-        <span className="agent-name">Agent {a.nr} · {a.titel}</span>
+        <span className="agent-name">Agent {a.nr} · {a.titel}{a.korrektur ? <span className="agent-fix" title="Teilaufgabe zur Korrektur zurückgegeben">↺ Korrektur {a.korrektur}</span> : null}</span>
         <span className="agent-typ">{a.typ}</span>
       </button>
       <div className="agent-meta">
-        <span className={`agent-status s-${a.status}`}><Icon name={st.icon} size={12} /> {st.text}</span>
+        <span className={`agent-status s-${a.status}`}><Icon name={st.icon} size={12} /> {st.text}{a.status === 'wartet' && a.wartetAuf ? ` auf ${a.wartetAuf}` : ''}</span>
         {ms > 0 ? <span>{dauer(ms)}</span> : null}
         <span>{done} {done === 1 ? 'Schritt' : 'Schritte'}</span>
       </div>
@@ -54,6 +54,7 @@ function AgentCard({ a, open, onToggle, now }) {
       ) : null}
       {open ? (
         <div className="agent-detail">
+          {a.dateien.length ? <p className="agent-files muted">Dateien: {a.dateien.join(', ')}</p> : null}
           {a.steps.length ? (
             <ul className="agent-steps">
               {a.steps.map((s) => (

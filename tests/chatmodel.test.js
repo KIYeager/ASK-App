@@ -370,3 +370,26 @@ test('Subagents: Stand am Werkzeug, Ansicht «Agents» mit Aufgaben und Phase (E
   assert.equal(v.agents[0].steps[0].label, 'Suchen');
   assert.deepEqual(m.agentsOf(m.emptyChat()), { phase: null, tasks: [], agents: [] });
 });
+
+test('Subagents umsetzen: Dateien, «wartet auf», Korrektur (E101)', async () => {
+  const m = await load();
+  const apply = (model, evs) => evs.reduce((acc, ev) => m.applyEvent(acc, ev), model);
+  const model = apply(m.emptyChat(), [
+    { type: 'user', text: 'Bau' },
+    { type: 'tool-start', id: 'a', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Galerie' },
+    { type: 'sub-start', id: 'a', nr: 1, titel: 'Galerie', typ: 'umsetzen', status: 'wartet', dateien: ['galerie/*'] },
+    { type: 'tool-start', id: 'b', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Bild' },
+    { type: 'sub-start', id: 'b', nr: 2, titel: 'Bild', typ: 'umsetzen', status: 'wartet', dateien: ['galerie/b.html'] },
+    { type: 'sub-status', id: 'b', status: 'wartet', wartetAuf: 'Agent 1 · Galerie' },
+    { type: 'sub-status', id: 'a', status: 'zurückgewiesen' },
+    { type: 'tool-start', id: 'c', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Galerie' },
+    { type: 'sub-start', id: 'c', nr: 3, titel: 'Galerie', typ: 'umsetzen', status: 'wartet', dateien: ['galerie/*'] },
+    { type: 'sub-status', id: 'c', status: 'wartet', korrektur: 1, korrekturVon: 'Galerie' },
+    { type: 'sub-status', id: 'b', status: 'arbeitet' },
+  ]);
+  const v = m.agentsOf(model, true);
+  assert.deepEqual(v.agents[0].dateien, ['galerie/*']);
+  assert.equal(v.agents[0].status, 'zurückgewiesen');
+  assert.equal(v.agents[1].wartetAuf, '', '«wartet auf» gilt nur, solange er wartet');
+  assert.equal(v.agents[2].korrektur, 1);
+});

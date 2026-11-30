@@ -1051,3 +1051,58 @@ Tests:
 - `tests/e2e`: Ablauf «Teilaufgaben test» im Nachbau von ASK.
 
 In der Attrappe (`npm run dev:ui`) zeigt ein Auftrag mit «Webseite», «aufteilen» oder «Subagent» drei Subagents, Aufgaben und Zusammenführen.
+
+## E101 Subagents «umsetzen»: Sperren, Zusammenführen
+
+Zweiter Teil nach E100: Subagents ändern Dateien, und der Haupt-Agent führt die Teile zusammen.
+
+**Typ «umsetzen»** (`teilaufgabe` mit `typ: "umsetzen"` und `dateien`).
+- **Werkzeuge:** Der Subagent hat zusätzlich `write_file`, `edit_file`, `run_command` und `command_status`.
+- **Ausführung:** Diese Werkzeuge führt nicht der Subagent aus, sondern der Haupt-Agent (`sub_exec`), genau wie seine eigenen Schritte:
+  - dieselbe Rückfrage (`approve_as`): Modus, Stufe, Prüfer im Modus «Auto», «immer in diesem Chat», Mod-Regeln und Vorschau mit + und − (E92)
+  - dieselbe Ausführung im Low-Integrity-Terminal mit Ordnersperre (`run_plain_tool`)
+  - dieselbe Sicherung
+- **Rückgängig:** Die Sicherung macht der Auftrag einmal zu Beginn. Ein Rückgängig setzt darum den ganzen Auftrag zurück, auch alles, was Subagents geschrieben haben.
+- **Rückfragen:** Sie stehen mit «Agent 2 · Galerie:» vor dem Titel im Chat und kommen eine nach der anderen. Fragen an die Person stellt nur der Haupt-Agent.
+- **Eigene Typen:** Ein Typ aus `.ask/agents`, dessen `werkzeuge` ein schreibendes enthalten, gilt als umsetzend und braucht ebenso `dateien`.
+- **Plan- und Lernmodus:** Dort gibt es nur «erkunden». Ein «umsetzen» lehnt die App mit Begründung ab.
+
+**Dateien und Sperre.**
+- **Muster:** `dateien` sind Pfade oder Muster relativ zum Projekt: `*` innerhalb eines Ordners, `**` über Ordner, `ordner/` für alles darin. Gross- und Kleinschreibung und `./` sind egal, ohne `..`, ohne Laufwerk, höchstens 30.
+- **Schreiben ausserhalb:** Schreibt ein Subagent eine Datei ausserhalb seiner Liste, lehnt die App ab mit «Nicht in deinen Dateien: …». Der Subagent soll die nötige Änderung im Bericht unter «Offen» nennen.
+- **Sperre pro Subagent:** Ein Subagent sperrt seine Muster, bis er fertig ist. Überschneidet sich ein anderer damit (vorsichtig geprüft: fester Teil vor dem ersten Platzhalter), wartet dieser. Auf seiner Karte steht dann «wartet auf Agent 2 · Galerie». Gesperrt wird alles auf einmal, darum gibt es kein gegenseitiges Warten.
+- **Haupt-Agent:** Er wartet, bis alle Teilaufgaben seines Schritts fertig sind. Eine gesperrte Datei kann er darum nicht gleichzeitig schreiben.
+
+**Befehle nacheinander.** `run_command` der Subagents läuft einer nach dem anderen (`cmd_gate`); zwei `npm install` gleichzeitig im selben Ordner gehen kaputt. Während des Befehls steht der Subagent auf «prüft».
+
+Was ein Befehl an Dateien schreibt, sieht die Sperre nicht. Dagegen helfen zwei Dinge:
+- Der Prompt sagt: «Befehle nur zum Testen und Bauen».
+- Die Liste «Dateien» unter dem Auftrag (E94) zeigt alles, was sich geändert hat.
+
+**Bericht.** «Geänderte Dateien» füllt die App mit den Dateien, die der Subagent wirklich mit `write_file` und `edit_file` geschrieben hat, nicht mit der Angabe des Modells. Sie zählen für die Rückfragen wie Dateien, die der Haupt-Agent in diesem Auftrag selbst angelegt hat (`made_this_turn`).
+
+**Zusammenführen.** Der Systemprompt verlangt vom Haupt-Agenten:
+1. Vor dem Aufteilen legt er die Schnittstellen fest (Dateinamen, Funktionen, CSS-Klassen) und schreibt Gemeinsames selbst. Zwei Teilaufgaben bekommen nie dieselben Dateien.
+2. Nach den Berichten prüft er, ob die Teile zusammenpassen (Namen, Imports, Links, doppelte oder widersprüchliche Änderungen), und führt das Ganze aus oder testet es.
+3. Fehler behebt er selbst oder gibt die Teilaufgabe mit `korrektur_von` (Titel) und Begründung zurück.
+4. Erst dann meldet er fertig, mit einem Ergebnis aus einem Guss.
+
+Korrekturen zählt die App pro Titel und Auftrag, höchstens zwei. Eine dritte lehnt sie ab mit «Korrigiere es selbst oder nenne, was offen bleibt». Die frühere Karte steht danach auf «zurückgewiesen», die neue trägt «↺ Korrektur 1». Die Phasen «abarbeiten» und «zusammenführen» wechseln entsprechend.
+
+**Ansicht.** Die Karten zeigen zusätzlich:
+- die Dateien des Subagents (aufgeklappt)
+- «wartet auf …»
+- die Korrektur
+- den Status «prüft» während eines Befehls
+
+In der Attrappe zeigt ein Auftrag mit «bau» oder «umsetzen» und «Webseite» das Umsetzen mit einer Korrektur und einem Rückgängig für den ganzen Auftrag.
+
+Tests:
+- `helpers.rs`: Muster, Überschneidung, gültige Pfade.
+- `agent.rs`:
+  - nur eigene Dateien, Sperre mit Warten, Befehle nacheinander, «prüft», Bericht mit echten Dateien
+  - Rückfrage mit Namen, Rückgängig über alles
+  - höchstens zwei Korrekturen, ohne Dateien, Planmodus
+- `tests/chatmodel.test.js`.
+- `tests/ui/agents.test.mjs`: Umsetzen mit Korrektur.
+- `tests/e2e`: «Umsetzen test», eigene Datei geschrieben, fremde abgelehnt.
