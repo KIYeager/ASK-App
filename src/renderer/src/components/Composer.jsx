@@ -290,7 +290,17 @@ export const MODES = [
   { id: 'plan', name: 'Plan', icon: 'map', text: 'Schaut sich nur um und legt einen Plan vor.' },
 ];
 
-function ModePicker({ mode, onChange }) {
+// Modi in ASK Code (ENTSCHEIDE E102), wie in Claude Code; «Alles erlauben» gilt nur bis zum Neustart der App
+export const CODE_MODES = [
+  { id: 'nachfragen', name: 'Nachfragen', icon: 'hand', text: 'Fragt vor jedem Befehl und jeder Änderung.' },
+  { id: 'dateien', name: 'Änderungen erlauben', icon: 'pen', text: 'Ändert Dateien im Projekt ohne Rückfrage, fragt vor heiklen Befehlen.' },
+  { id: 'plan', name: 'Planmodus', icon: 'map', text: 'Schaut sich nur um und legt einen Plan vor.' },
+  { id: 'auto', name: 'Auto (ASK prüft)', icon: 'bolt', text: 'Ein Modell in ASK prüft jeden Befehl und fragt nur bei Gefährlichem.' },
+  { id: 'alles', name: 'Alles erlauben', icon: 'alert', text: 'Fragt nie. Ordnersperre und Schutz des Terminals gelten weiter. Nur bis zum Neustart.' },
+];
+
+function ModePicker({ mode, onChange, modes = MODES }) {
+  const MODES = modes;
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -342,7 +352,7 @@ function loopEvery(ms) {
 const Composer = forwardRef(function Composer(props, ref) {
   const { state, chatId, free, running, block, fileBlock, goal, tasks, tasksLive, activity, runStarted, commands, pendingQuestion, pendingApproval,
     onSend, onStop, onAnswer, onGoalClear, setModel, setThinking, setWeb, notice, context, todoCollapsed, mode, setMode, autoEffort,
-    sources, setStrictSources } = props;
+    sources, setStrictSources, codeView = false } = props;
   const [text, setText] = useState('');
   const [pending, setPending] = useState([]); // neue Anhänge { name, type, size, data, url }
   const [kept, setKept] = useState([]); // schon gespeicherte Anhänge einer zurückgenommenen Eingabe { path, name, image }
@@ -484,8 +494,9 @@ const Composer = forwardRef(function Composer(props, ref) {
   }
 
   function cycleMode() {
-    const i = MODES.findIndex((m) => m.id === mode);
-    setMode(MODES[(i + 1) % MODES.length].id);
+    const list = codeView ? CODE_MODES : MODES;
+    const i = list.findIndex((m) => m.id === mode);
+    setMode(list[(i + 1) % list.length].id);
   }
 
   function autosize() {
@@ -768,7 +779,7 @@ const Composer = forwardRef(function Composer(props, ref) {
               aria-label="Anhängen" onClick={() => fileInput.current?.click()}><Icon name="clip" size={15} /></button>
             <input ref={fileInput} id="attach-file" type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
             {/* Quellen (E84): nur in Projekten mit Unterlagen; an heisst «Nur aus Quellen», dann ohne Web */}
-            {!free && sources?.count > 0 ? (
+            {!free && !codeView && sources?.count > 0 ? (
               <button type="button" id="sources-btn" className={`chip${sources.strict ? ' on' : ''}`} aria-pressed={!!sources.strict}
                 onClick={() => setStrictSources?.(!sources.strict)}
                 title={sources.strict ? `Nur aus Quellen an: ASK antwortet nur aus den ${sources.count === 1 ? 'Unterlage' : `${sources.count} Unterlagen`} im Ordner Quellen, ohne Web (/quellen)`
@@ -790,7 +801,7 @@ const Composer = forwardRef(function Composer(props, ref) {
             ) : null}
             <ThinkPicker level={state.thinking || 'standard'} autoLevel={autoEffort} onChange={setThinking} />
             {/* Ohne Projekt ändert ASK nichts: kein Modus zu wählen */}
-            {free ? null : <ModePicker mode={mode} onChange={setMode} />}
+            {free ? null : <ModePicker mode={mode} onChange={setMode} modes={codeView ? CODE_MODES : MODES} />}
             {/* Kontext, Modell und Senden bleiben zusammen: Reicht der Platz nicht, wird zuerst der Modellname gekürzt,
                 erst dann rutscht die ganze Gruppe rechtsbündig in die nächste Zeile (nie der Senden-Knopf allein) */}
             <div className="input-tools-end">

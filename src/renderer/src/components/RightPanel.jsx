@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import AgentsPane from './AgentsPane.jsx';
+import { ChangesPane, TerminalPane } from './CodePanes.jsx';
 import GithubPane from './GithubPane.jsx';
 import DocsPane from './DocsPane.jsx';
 import { api } from '../api.js';
@@ -393,7 +394,7 @@ function ModPanel({ el }) {
 
 // ---------- Panel ----------
 
-export default function RightPanel({ tab, setTab, agents, root, free, files, marks, removed, selected, onSelect, onBig, browser, browserActive, onBrowserClose, onBrowserBig, browserBig, onMention, notice,
+export default function RightPanel({ tab, setTab, agents, codeView = false, changes, commands, root, free, files, marks, removed, selected, onSelect, onBig, browser, browserActive, onBrowserClose, onBrowserBig, browserBig, onMention, notice,
   servers = [], running, dialogOpen, onGithub, modPanels = [], docs = {} }) {
   const serversUp = servers.some((s) => s.state === 'läuft' || s.state === 'startet');
   // Seite und Zeitpunkt des Öffnens (Verweis auf eine Unterlage, E84) bleiben, auch wenn die Datei in «recent» steht
@@ -402,13 +403,27 @@ export default function RightPanel({ tab, setTab, agents, root, free, files, mar
     <aside id="sidebar" className="sidebar">
       <div className="rt" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'dateien'} className={tab === 'dateien' ? 'on' : ''} onClick={() => setTab('dateien')}><Icon name="folder" size={15} /> Dateien</button>
-        <button type="button" role="tab" aria-selected={tab === 'vorschau'} className={tab === 'vorschau' ? 'on' : ''} onClick={() => setTab('vorschau')}><Icon name="eye" size={15} /> Vorschau</button>
-        <button id="tab-docs" type="button" role="tab" aria-selected={tab === 'docs'} className={tab === 'docs' ? 'on' : ''} onClick={() => setTab('docs')}><Icon name="doc" size={15} /> Docs</button>
-        <button type="button" role="tab" aria-selected={tab === 'browser'} className={tab === 'browser' ? 'on' : ''} onClick={() => setTab('browser')}>
-          <Icon name="browser" size={15} /> Browser{browser.running ? <span className="live-dot" aria-hidden="true" />
-            : serversUp ? <span className="srv-dot up" title="Ein Server läuft" aria-hidden="true" /> : null}
-        </button>
-        {agents?.agents?.length || tab === 'agents' ? (
+        {/* ASK Code (E102): Dateien, Änderungen, Terminal, GitHub, Agents; Vorschau, Docs und Browser nur im normalen ASK */}
+        {codeView ? (
+          <>
+            <button id="tab-changes" type="button" role="tab" aria-selected={tab === 'aenderungen'} className={tab === 'aenderungen' ? 'on' : ''} onClick={() => setTab('aenderungen')}>
+              <Icon name="branch" size={15} /> Änderungen{changes?.files?.length ? <span className="tab-count">{changes.files.length}</span> : null}
+            </button>
+            <button id="tab-terminal" type="button" role="tab" aria-selected={tab === 'terminal'} className={tab === 'terminal' ? 'on' : ''} onClick={() => setTab('terminal')}>
+              <Icon name="term" size={15} /> Terminal{serversUp ? <span className="srv-dot up" title="Ein Server läuft" aria-hidden="true" /> : null}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" role="tab" aria-selected={tab === 'vorschau'} className={tab === 'vorschau' ? 'on' : ''} onClick={() => setTab('vorschau')}><Icon name="eye" size={15} /> Vorschau</button>
+            <button id="tab-docs" type="button" role="tab" aria-selected={tab === 'docs'} className={tab === 'docs' ? 'on' : ''} onClick={() => setTab('docs')}><Icon name="doc" size={15} /> Docs</button>
+            <button type="button" role="tab" aria-selected={tab === 'browser'} className={tab === 'browser' ? 'on' : ''} onClick={() => setTab('browser')}>
+              <Icon name="browser" size={15} /> Browser{browser.running ? <span className="live-dot" aria-hidden="true" />
+                : serversUp ? <span className="srv-dot up" title="Ein Server läuft" aria-hidden="true" /> : null}
+            </button>
+          </>
+        )}
+        {agents?.agents?.length || tab === 'agents' || codeView ? (
           <button id="tab-agents" type="button" role="tab" aria-selected={tab === 'agents'} className={tab === 'agents' ? 'on' : ''} onClick={() => setTab('agents')}>
             <Icon name="spark" size={15} /> Agents{agents?.agents?.some((a) => a.status === 'arbeitet' || a.status === 'wartet') ? <span className="tab-dot" aria-label="arbeitet" /> : null}
           </button>
@@ -445,6 +460,8 @@ export default function RightPanel({ tab, setTab, agents, root, free, files, mar
         {tab === 'browser' ? <BrowserTab browser={browser} active={browserActive} onClose={onBrowserClose} onBig={onBrowserBig} big={browserBig}
           servers={servers} root={free ? '' : root} notice={notice} /> : null}
         {tab === 'agents' ? <AgentsPane data={agents} running={running} /> : null}
+        {tab === 'aenderungen' ? <ChangesPane data={changes} notice={notice} /> : null}
+        {tab === 'terminal' ? <TerminalPane commands={commands || []} servers={servers} notice={notice} /> : null}
         {tab === 'docs' ? <DocsPane root={root} free={free} files={files} running={running} notice={notice} {...docs} /> : null}
         {tab === 'github' && !free ? <GithubPane root={root} files={files} running={running} dialogOpen={dialogOpen} onConnect={onGithub} /> : null}
         {modPanels.filter((p) => tab === `mod:${p.key}`).map((p) => <ModPanel key={p.key} el={p.el} />)}

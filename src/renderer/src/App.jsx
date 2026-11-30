@@ -13,7 +13,7 @@ import { useSkillCommands } from './components/Knowledge.jsx';
 import { Turn } from './components/Chat.jsx';
 import Guard from './components/Crash.jsx';
 import { QuickSwitcher } from './components/Extras.jsx';
-import { agentsOf, applyEvent, buildTurns, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
+import { agentsOf, applyEvent, buildTurns, changesOf, commandsOf, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
 import { emitMod, fillTemplate, loadMods, modCommandFor, modsChanged, setModHost, takeDialogAfterReload, useMods } from './lib/mods.js';
@@ -435,6 +435,8 @@ export default function App() {
   const turns = useMemo(() => { prevTurns.current = reuseTurns(prevTurns.current, buildTurns(model, running)); return prevTurns.current; }, [model, running]);
   const tasksAll = useMemo(() => lastTasks(model), [model]);
   const agentsData = useMemo(() => agentsOf(model, running), [model, running]);
+  const changesData = useMemo(() => changesOf(model), [model]);
+  const commandsData = useMemo(() => commandsOf(model), [model]);
   const lastTurn = turns[turns.length - 1];
   const tasksLive = running && !!lastTurn && lastTurn.steps.some((s) => s.type === 'tool' && s.entry.tasks?.length);
   const tasks = tasksAll && (tasksLive || tasksAll.some((t) => t.status !== 'erledigt')) ? tasksAll : null;
@@ -485,6 +487,8 @@ export default function App() {
     return () => clearTimeout(t);
   }, [waiting]);
   const free = !!state?.free; // sichtbar ist ein Chat ohne Projekt
+  // ASK Code (E102): Ansicht dieses Fensters; ein Chat gehört zu der Ansicht, in der er begonnen wurde (chat.code)
+  const codeView = state?.prefs?.view === 'code';
   const leftOpen = state?.chatbarOpen !== false;
   const rightOpen = state?.sidebarOpen !== false;
   const browserActive = rightOpen && tab === 'browser' && !dialogName && !needsLogin && !uiMenu; // Menüs lägen sonst unter der Browser-Ansicht
@@ -539,7 +543,7 @@ export default function App() {
     setAct('Denkt nach …');
     let res;
     try {
-      res = await api().chatSend(text, fileList.map(({ name, type, data }) => ({ name, type, data })), kept, options);
+      res = await api().chatSend(text, fileList.map(({ name, type, data }) => ({ name, type, data })), kept, codeView ? { ...options, code: true } : options);
     } catch (err) {
       res = { ok: false, reason: err?.message || String(err) };
     }
@@ -595,6 +599,22 @@ export default function App() {
     : !state.model ? 'ASK bietet kein Modell an.' : '';
 
   // Geht auch, während ein Chat arbeitet: Der läuft im Hintergrund weiter (parallele Chats, ENTSCHEIDE E46)
+  // Umschalten «ASK | ASK Code»: gemerkt für das Fenster. Passt der offene Chat nicht zur Ansicht, beginnt ein neuer:
+  // in ASK Code im Projekt (ohne Projekt gibt es dort nichts zu programmieren), sonst wo man gerade ist.
+  const switchView = async (view) => {
+    if ((view === 'code') === codeView) return;
+    await api().setPrefs?.({ view });
+    setTabRaw('dateien');
+    const hasMessages = model.entries.some((e) => e.k === 'user');
+    const fits = !!state?.chat?.code === (view === 'code');
+    if (view === 'code' && free) {
+      const p = groups.find((g) => !g.free && !g.missing);
+      if (p) await newChat(p.folder);
+    } else if (hasMessages && !fits) {
+      await newChat(state?.folder);
+    }
+  };
+
   const newChat = async (folder) => {
     const res = await api().chatNew(folder);
     if (res && res.ok === false && res.reason) setDialog({ name: 'terminal', text: res.reason });
@@ -707,6 +727,9 @@ export default function App() {
     ...skillCommands,
     ...modState.commands.map((c) => ({ cmd: c.cmd, text: c.text, skill: true, run: () => composer.current?.setText(`${c.cmd} `) })),
   ].filter((c) => !free || !PROJECT_COMMANDS.has(c.cmd));
+  // ASK Code (E102): Lernmodus, Abgabe-Check und Quellen gibt es nur im normalen ASK
+  const CODE_HIDDEN = new Set(['/lernen', '/abgabe', '/quellen']);
+  const shownCommands = codeView ? commands.filter((c) => !CODE_HIDDEN.has(c.cmd)) : commands;
 
   // Was Mods von der Oberfläche benutzen dürfen (immer die aktuelle Fassung)
   setModHost({
@@ -924,13 +947,17 @@ export default function App() {
     rightOpen ? '5px' : '0px', rightOpen ? `${clampWidth('sidebar', widths.sidebar || PANELS.sidebar.def)}px` : '0px'];
 
   return (
-    <div className={`app${browserBig && rightOpen && tab === 'browser' ? ' browser-big' : ''}${verbose ? ' verbose' : ''}`} style={{ '--left-w': leftOpen ? cols[0] : '324px' }}>
+    <div className={`app${browserBig && rightOpen && tab === 'browser' ? ' browser-big' : ''}${verbose ? ' verbose' : ''}${codeView ? ' code-view' : ''}`} style={{ '--left-w': leftOpen ? cols[0] : '324px' }}>
       <header className="topbar" onMouseDown={onBarMouseDown}>
         <div className="brand" style={{ width: leftOpen ? `calc(${cols[0]} - 8px)` : 'auto' }}>
           <button type="button" id="chatbar-btn" className="icon-btn" title="Projekte ein- oder ausblenden" aria-label="Projekte ein- oder ausblenden"
             onClick={() => api().setChatbar(!leftOpen)}><Icon name="sidebar" size={17} /></button>
           <img src="./tf-mark.png" alt="" className="logo-mark" />
           <span className="wordmark">ASK</span>
+        </div>
+        <div className="view-switch" role="tablist" aria-label="Ansicht">
+          <button id="view-ask" type="button" role="tab" aria-selected={!codeView} className={!codeView ? 'on' : ''} onClick={() => switchView('ask')} title="ASK: Fragen, Texte, Docs, Bilder">ASK</button>
+          <button id="view-code" type="button" role="tab" aria-selected={codeView} className={codeView ? 'on' : ''} onClick={() => switchView('code')} title="ASK Code: Programmieren in einem Projekt">ASK Code</button>
         </div>
         <Tabs tabs={shownTabs} chatId={chatId} onNew={() => newChat()} onOpen={(t) => openChat(t.folder, t.id)}
           colorOf={(t) => groupOf(t)?.color || 'var(--dim)'} placeOf={(t) => (groupOf(t)?.free ? 'Chat ohne Projekt' : t.folder)}
@@ -967,7 +994,7 @@ export default function App() {
             onDeleteChat={async (folder, id, title) => { if (await api().chatDelete(folder, id, title)) { loadChats(); setTabs((all) => all.filter((x) => x.id !== id)); } }}
             onChatMoved={(id, to) => setTabs((all) => all.map((x) => (x.id === id ? { ...x, folder: to } : x)))}
             onNewProject={() => setDialog({ name: 'project' })} onProjectMenu={(folder) => api().projectMenu(folder)}
-            onNewInProject={(folder) => newChat(folder)} state={state}
+            onNewInProject={(folder) => newChat(folder)} state={state} codeView={codeView}
             onSettings={() => setDialog({ name: 'settings' })} onStatus={(name) => setDialog({ name })} onOpen={setDialog}
             update={state.update} onUpdate={() => api().updateAction()}
             onRefresh={loadChats} />
@@ -1055,11 +1082,12 @@ export default function App() {
                 : 'Angehängte Dateien kann ASK gerade nicht lesen, weil das Terminal nicht läuft (unten links auf «Terminal» klicken). Bilder und Text gehen trotzdem.') : ''} goal={state.chat?.goal} tasks={tasks} tasksLive={tasksLive}
               context={state.chat?.context} todoCollapsed={state.prefs?.todoCollapsed ?? true}
               activity={(tasksLive && tasks?.find((t) => t.status === 'in_arbeit')?.titel) ? `${tasks.find((t) => t.status === 'in_arbeit').titel} · ${activity}` : activity}
-              runStarted={runStarted} commands={commands} pendingQuestion={pendingQuestion} pendingApproval={pendingApproval}
+              runStarted={runStarted} commands={shownCommands} pendingQuestion={pendingQuestion} pendingApproval={pendingApproval}
               onSend={send} onStop={() => api().chatStop()} onAnswer={(id, t) => api().chatAnswer(id, t)} onGoal={handleGoal} onBtw={askBtw} onArgCommand={argCommand} onSteer={steer}
               onGoalClear={() => api().chatGoal('')} setModel={(id) => api().setModel(id)} setThinking={(l) => api().setThinking(l)} autoEffort={running ? autoEffort || 'mittel' : ''}
               setWeb={(on) => api().setWebSearch(on)} notice={notice}
-              mode={state.mode || 'auto'} setMode={(mode) => api().setSettings({ mode })} />
+              codeView={codeView}
+              mode={codeView ? state.codeMode || 'nachfragen' : state.mode || 'auto'} setMode={(mode) => api().setSettings(codeView ? { codeMode: mode } : { mode })} />
           )}
           {!turns.length && !needsLogin ? (
             // Leerer Chat: Eingabe in der Mitte, Vorschläge darunter (wie in Claude)
@@ -1076,7 +1104,7 @@ export default function App() {
         {rightOpen ? <div className="resizer" data-panel="sidebar" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Breite der Seitenleiste"
           title="Ziehen: Breite ändern · Doppelklick: Standardbreite" onPointerDown={startResize('sidebar')} onDoubleClick={resetWidth('sidebar')} onKeyDown={keyResize('sidebar')} /> : <span />}
         {rightOpen ? (
-          <Guard label="Die rechte Seite" appState={state} resetKey={`${tab}:${selected?.path || ''}:${docPath}`}><RightPanel tab={tab} setTab={setTab} agents={agentsData} root={state.folder} free={free} files={files} marks={marks} removed={removed} selected={selected}
+          <Guard label="Die rechte Seite" appState={state} resetKey={`${tab}:${selected?.path || ''}:${docPath}`}><RightPanel tab={tab} setTab={setTab} agents={agentsData} codeView={codeView} changes={changesData} commands={commandsData} root={state.folder} free={free} files={files} marks={marks} removed={removed} selected={selected}
             onSelect={setSelected} onBig={() => setDialog({ name: 'preview' })} browser={browser} browserActive={browserActive}
             onBrowserClose={() => { api().browserClose(); setBrowser(BROWSER0); setBrowserBig(false); setTab('dateien'); }}
             onBrowserBig={() => setBrowserBig(!browserBig)} browserBig={browserBig}

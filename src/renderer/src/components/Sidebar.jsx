@@ -8,7 +8,7 @@ const FREE_SHOWN = 8; // Chats ohne Projekt: so viele, bis man «Alle zeigen» w
 
 // Linke Leiste: oben die Chats ohne Projekt (ENTSCHEIDE E78), darunter die Projekte (ein Projekt = ein Arbeitsordner) mit ihren Chats
 export default function Sidebar({ groups, chatId, running, runningChats = [], query, setQuery, renaming, onRenameDone, onNewChat, onOpenChat, onDeleteChat,
-  onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved }) {
+  onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   const [allFree, setAllFree] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(() => new Set()); // Gruppen, deren «Archiv» offen ist
@@ -85,8 +85,10 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
     try { res = await api().chatExport(folder, id); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
     if (res && !res.ok && !res.canceled && res.reason) onOpen({ name: 'terminal', text: res.reason });
   };
-  const freeGroup = groups.find((g) => g.free);
-  const projectGroups = groups.filter((g) => !g.free);
+  // ASK Code (E102): nur Code-Sitzungen und nur Projekte; im normalen ASK nur die übrigen Chats
+  const ofView = (g) => ({ ...g, chats: (g.chats || []).filter((c) => !!c.code === codeView) });
+  const freeGroup = codeView ? null : groups.map(ofView).find((g) => g.free);
+  const projectGroups = groups.filter((g) => !g.free).map(ofView);
   const busyIn = (g) => runningChats.some((r) => r.folder && r.folder.toLowerCase() === g.folder.toLowerCase());
   // Chats einer Gruppe: der sichtbare, noch leere Chat steht als «Neuer Chat» zuoberst; die Suche filtert nach Titel
   // Archivierte Chats (aus der Fork) stehen nur unter «Archiv (n)»; die Suche findet sie trotzdem.

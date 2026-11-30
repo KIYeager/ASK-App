@@ -352,6 +352,29 @@ export function agentsOf(model, running = false) {
   return { phase, tasks: tasks.map((t) => ({ text: text(t), done: t.status === 'erledigt', status: t.status || 'offen', agent: owner(text(t)) })), agents };
 }
 
+// Reiter «Änderungen» in ASK Code (E102): alle Dateien, die sich seit der ersten Eingabe der Sitzung geändert haben.
+// Grundlage ist die Sicherung vor der ersten Eingabe; ein Vergleich damit zeigt die Änderung der ganzen Sitzung.
+export function changesOf(model) {
+  const first = model.entries.find((e) => e.k === 'user' && e.snapshot);
+  const files = new Map();
+  for (const e of model.entries) {
+    if (e.k !== 'changes' || e.undone || !e.changes) continue;
+    for (const p of e.changes.added || []) files.set(p, files.get(p) === 'gelöscht' ? 'geändert' : (files.get(p) || 'neu'));
+    for (const p of e.changes.changed || []) files.set(p, files.get(p) === 'neu' ? 'neu' : 'geändert');
+    for (const p of e.changes.removed || []) { if (files.get(p) === 'neu') files.delete(p); else files.set(p, 'gelöscht'); }
+    for (const p of e.changes.reverted || []) files.delete(p);
+  }
+  const firstChanges = model.entries.find((e) => e.k === 'changes' && e.snapshot);
+  return { snapshot: first?.snapshot || firstChanges?.snapshot || null, files: [...files].map(([path, status]) => ({ path, status })).sort((a, b) => a.path.localeCompare(b.path)) };
+}
+
+// Reiter «Terminal» in ASK Code (E102): Befehle der Sitzung, neueste zuerst
+const COMMANDS = new Set(['run_command', 'server_starten', 'command_status']);
+export function commandsOf(model) {
+  return model.entries.filter((e) => e.k === 'tool' && COMMANDS.has(e.name))
+    .map((e) => ({ key: e.key, detail: e.detail, ok: e.ok, summary: e.summary, output: e.output, progress: e.progress })).reverse();
+}
+
 // Letzte Aufgabenliste des Chats (update_tasks), solange noch etwas offen ist
 // Das Rückgängig, das sich noch zurücknehmen lässt: nur das letzte, und nur solange es nicht schon
 // zurückgenommen ist (sonst stimmten die Markierungen der Aufträge nicht mehr)

@@ -193,7 +193,8 @@ function Reasoning({ text, verbose }) {
 function WorkCard({ turn, ctx }) {
   const [userOpen, setUserOpen] = useState(null);
   // Eingeklappt ab vier Schritten, sobald der Auftrag fertig ist; Ctrl+O klappt alles auf
-  const auto = turn.running || turn.toolCount < 4 || turn.pending || ctx.verbose || !!ctx.state?.prefs?.stepsOpen; // «Schritte offen zeigen» (E97)
+  // «Schritte offen zeigen» (E97); in ASK Code (E102) immer offen, jeder Schritt eine Zeile wie in Claude Code
+  const auto = turn.running || turn.toolCount < 4 || turn.pending || ctx.verbose || !!ctx.state?.prefs?.stepsOpen || ctx.state?.prefs?.view === 'code';
   const open = userOpen ?? auto;
   const parts = [];
   if (turn.toolCount) parts.push(`${turn.toolCount} ${turn.toolCount === 1 ? 'Arbeitsschritt' : 'Arbeitsschritte'}`);

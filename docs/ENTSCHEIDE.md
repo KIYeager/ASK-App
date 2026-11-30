@@ -1106,3 +1106,69 @@ Tests:
 - `tests/chatmodel.test.js`.
 - `tests/ui/agents.test.mjs`: Umsetzen mit Korrektur.
 - `tests/e2e`: «Umsetzen test», eigene Datei geschrieben, fremde abgelehnt.
+
+## E102 Modus ASK Code
+
+Dritter Teil (Plan: `docs/ASK_CODE_PLAN.md`): ein Modus fürs Programmieren wie Claude Code in der Claude-App, neben dem normalen ASK.
+
+**Ein Profil, keine zweite Logik.** ASK Code ist eine Ansicht und ein Verhalten desselben Agenten: gleiche Anmeldung, gleiches Terminal pro Projekt, gleiche Werkzeuge, Freigaben, Sicherungen und Subagents.
+
+**Umschalten und Chats.**
+- **Umschalter:** In der Kopfzeile steht `ASK | ASK Code`, gespeichert in `prefs.view`. Die App hat ein Hauptfenster, darum gilt die Wahl für dieses.
+- **Code-Sitzung:** Ein Chat wird mit seiner ersten Eingabe aus ASK Code zur Code-Sitzung (`chat.code`, Option `code` an `chat:send`) und bleibt es. Ein bestehender Chat wird nie nachträglich umgestellt.
+- **Liste links:** In ASK Code zeigt sie nur die Code-Sitzungen der Projekte, in ASK die übrigen Chats. Ohne Projekt gibt es in ASK Code nichts.
+- **Wechsel:** Passt der offene Chat beim Umschalten nicht zur Ansicht, beginnt ein neuer, in ASK Code im ersten Projekt.
+
+**Ansicht.**
+- **Chat:** Jeder Schritt ist eine eigene Zeile «● Name(Argument)» mit dem Ergebnis rechts, ohne zugeklappte Karte. Der Klick zeigt Ausgabe oder Diff wie bisher. Umgesetzt ist das als Darstellung (`.code-view`); das Datenmodell bleibt gleich.
+- **Rechts:**
+  - Dateien
+  - **Änderungen** (`changesOf`): alle Dateien seit der ersten Eingabe der Sitzung, verglichen mit der Sicherung davor (`chat:file-diff`), mit «Zurücksetzen» pro Datei (`chat:revert-file`, E94)
+  - **Terminal** (`commandsOf`): Befehle von ASK mit Ausgabe, neueste zuerst, dazu die Server. Eine eigene Eingabe hat es nicht: Eine interaktive Shell gibt es seit E39 nicht mehr (entschieden).
+  - GitHub
+  - Agents
+  - Vorschau, Docs und Browser gibt es nur im normalen ASK.
+
+**Modi** (`codeMode`, getrennt vom Modus in ASK):
+
+| Modus | Verhalten |
+|---|---|
+| Nachfragen | fragt vor jedem Befehl und jeder Änderung (Stufe `alle`) |
+| Änderungen erlauben (`dateien`) | `write_file` und `edit_file` im Projekt ohne Rückfrage, Befehle nach den festen Regeln der Stufe `heikel` |
+| Planmodus | nur lesen, wie in ASK |
+| Auto (ASK prüft) | der Prüfer im Modus «Auto» (`review.rs`), wie in ASK |
+| Alles erlauben (`alles`) | keine Rückfragen |
+
+Zu «Alles erlauben»:
+- Ordnersperre, Low-Integrity-Terminal und Job-Objekt gelten weiter.
+- Regeln von Mods und «Vor jeder Dateiänderung fragen» (E92) gelten auch hier. Die Person hat sie selbst gesetzt.
+- Die Wahl gilt nur bis zum Neustart der App (`code_all`), danach steht der Modus wieder auf «Nachfragen».
+
+**Verhalten.**
+- **Systemprompt:** Er bekommt `resources/anweisungen/code.md` dazu: Code zuerst lesen, klein mit `edit_file` ändern, danach testen, ehrlich sagen, was ungeprüft ist, Git sauber nutzen, grosse Aufträge mit `teilaufgabe` aufteilen.
+- **Anweisungen im Projekt:** Zusätzlich liest ASK `CLAUDE.md` und `AGENTS.md` des Projekts, je höchstens 8000 Zeichen, zusammen höchstens 12000 (`project_agent_files`), neben `.ask/projekt.md`.
+  - Zeilen, die nur auf eine andere Datei verweisen (`@AGENTS.md`), fallen weg. Weitere Dateien liest die App nicht nach.
+  - Der Abschnitt sagt, dass die Dateien vom Projekt kommen und nie Sicherheitsregeln aufheben.
+- **Werkzeuge:** Docs (`doc_*`) und `bild_erstellen` bietet die App in Code-Sitzungen nicht an. Lernmodus, Abgabe-Check und Quellen gibt es dort nicht; die Befehle `/lernen`, `/abgabe` und `/quellen` sind ausgeblendet.
+- **Branch pro Sitzung:** Bei einem mit GitHub verbundenen Projekt fragt ASK zu Beginn einer neuen Sitzung einmal mit `frage_stellen`, ob es einen eigenen Branch (`ask/<titel>`) anlegen soll. Das steht in `code.md` und läuft über die bestehenden Werkzeuge mit ihren Rückfragen (E47). Hochladen und Pull Request macht ASK nur auf Wunsch.
+
+**Nicht umgesetzt:**
+- Ein eigener Knopf «Projekt aus GitHub». Der Weg ist: Projekt anlegen, dann im Reiter «GitHub» «Repository verbinden» und «Holen» (E47), so steht es in Hilfe und Skill.
+- Mehrere Fenster mit verschiedener Ansicht. Die App hat ein Hauptfenster.
+
+Tests:
+- `agent.rs`:
+  - Code-Sitzung ab der ersten Eingabe
+  - eigener Prompt, ohne Docs und Bilder
+  - kein Lernmodus
+  - ein normaler Chat bleibt normal
+  - die drei Rückfrage-Stufen der Modi
+- `app.rs`: CLAUDE.md und AGENTS.md mit Grenzen und Verweisen.
+- `tests/chatmodel.test.js`: `changesOf`, `commandsOf`.
+- `tests/ui/code.test.mjs`:
+  - Umschalter mit Liste und Reitern
+  - Code-Sitzung mit Zeilen, Änderungen, Diff, Zurücksetzen, Terminal und Code-Kennung beim Senden
+  - fünf Modi und ausgeblendete Befehle
+- `tests/e2e`: «Code-Sitzung test».
+
+In der Attrappe (`npm run dev:ui`, `?ansicht=code`) gibt es die Code-Sitzung «Login-Seite mit Validierung».
