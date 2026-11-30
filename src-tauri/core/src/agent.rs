@@ -64,7 +64,9 @@ macro_rules! re {
 const MAX_STEPS: usize = 500;
 const SAME_CALL_LIMIT: usize = 3; // derselbe Aufruf so oft hintereinander
 const FAIL_LIMIT: usize = 8; // so viele fehlgeschlagene Werkzeugaufrufe hintereinander
-const GOAL_IDLE_LIMIT: usize = 2; // Ziel-Modus: so oft ohne Arbeitsschritt anstossen
+const GOAL_IDLE_LIMIT: usize = 2;
+/// Ziel-Prüfer: so oft darf er pro Ziel «noch nicht» sagen
+const GOAL_JUDGE_LIMIT: u64 = 2; // Ziel-Modus: so oft ohne Arbeitsschritt anstossen
 const GOAL_NUDGE: &str = "Das Ziel ist noch nicht erreicht. Arbeite selbständig weiter. Ist es erreicht, rufe goal_done auf. Brauchst du wirklich eine Antwort der Person, frag mit frage_stellen.";
 
 /// Werkzeug goal_done (Ziel-Modus, /goal)
@@ -704,6 +706,10 @@ pub struct AgentOptions {
     pub get_compact_reserve: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// Quellen des Projekts (ENTSCHEIDE E84): (gibt es Unterlagen, «Nur aus Quellen»), bei jedem Schritt gelesen
     pub get_sources: Arc<dyn Fn() -> (bool, bool) + Send + Sync>,
+    /// Lernmodus (/lernen) erlaubt? In den Einstellungen abschaltbar
+    pub get_learn_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Ziel-Prüfer (/goal): ein eigener Aufruf prüft «Ziel erreicht», bevor es gilt
+    pub goal_judge: bool,
 }
 
 impl AgentOptions {
@@ -746,6 +752,8 @@ impl AgentOptions {
             free: false,
             get_compact_reserve: Arc::new(|| 0),
             get_sources: Arc::new(|| (false, false)),
+            get_learn_allowed: Arc::new(|| true),
+            goal_judge: false,
         }
     }
 }
@@ -1037,6 +1045,7 @@ impl Agent {
             "textMode": g.text_mode_for.contains(&model),
             "goal": if truthy(&g.chat["goal"]) { g.chat["goal"].clone() } else { Value::Null },
             "pinned": truthy(&g.chat["pinned"]), "context": context,
+            "learn": truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)(),
             "askTools": g.chat.get("askTools").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({})),
             // Beginn des laufenden Auftrags: Wer in einen Chat wechselt, der schon arbeitet, sieht die richtige Dauer
             "started": if self.running() { self.turn_started.load(Ordering::SeqCst) } else { 0 },
@@ -1162,6 +1171,37 @@ impl Agent {
         self.inner.lock().chat["goal"] = if text.is_empty() { Value::Null } else { json!({ "text": text, "done": false, "since": now_ms() }) };
         self.save();
         self.emit_changed();
+    }
+
+    /// Lernmodus dieses Chats ein- oder ausschalten (/lernen). false: in den Einstellungen abgeschaltet
+    pub fn set_learn(&self, on: bool) -> bool {
+        if on && !(self.o.get_learn_allowed)() {
+            return false;
+        }
+        {
+            let mut g = self.inner.lock();
+            if on {
+                g.chat["learn"] = json!(true);
+            } else if let Some(o) = g.chat.as_object_mut() {
+                o.remove("learn");
+            }
+        }
+        self.save();
+        self.emit_changed();
+        true
+    }
+
+    /// Lesemodus des laufenden Auftrags: «abgabe» (Abgabe-Check dieser Eingabe), «lernen» (Lernmodus des Chats)
+    fn read_only_mode(&self) -> Option<&'static str> {
+        let g = self.inner.lock();
+        let check = arr(&g.chat["messages"]).iter().rev().find(|m| m["role"] == "user" && !truthy(&m["auto"])).map(|m| js_string(&m["check"])).unwrap_or_default();
+        if check == "abgabe" {
+            return Some("abgabe");
+        }
+        if truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)() {
+            return Some("lernen");
+        }
+        None
     }
 
     fn chat_dir_of(folder: &str) -> PathBuf {
@@ -1663,6 +1703,9 @@ impl Agent {
         if !mentions.is_empty() {
             message["mentions"] = json!(mentions);
         }
+        if extra["check"] == "abgabe" {
+            message["check"] = json!("abgabe");
+        }
         if truthy(&extra["skill"]["text"]) {
             message["skill"] = json!({ "name": js_string(&extra["skill"]["name"]), "text": js_string(&extra["skill"]["text"]) });
         }
@@ -1878,6 +1921,10 @@ impl Agent {
         if free {
             specs.retain(|s| FREE_ALLOWED.contains(&name_of(s).as_str()) || name_of(s).starts_with(crate::asktools::PREFIX));
         }
+        let read_only = self.read_only_mode();
+        if read_only.is_some() {
+            specs.retain(|s| crate::modes::READ_ONLY.contains(&name_of(s).as_str()));
+        }
         let sent_images = AtomicBool::new(false);
         let request = |this: Arc<Agent>| {
             let (specs, goal, model, sent_images) = (&specs, &goal, &model, &sent_images);
@@ -2065,6 +2112,8 @@ impl Agent {
                 "plan".to_string()
             } else if free && !FREE_ALLOWED.contains(&name.as_str()) && !name.starts_with(crate::asktools::PREFIX) {
                 "frei".to_string()
+            } else if read_only.is_some() && !crate::modes::READ_ONLY.contains(&name.as_str()) {
+                "lesen".to_string()
             } else {
                 self.approve(call, signal).await
             };
@@ -2073,6 +2122,8 @@ impl Agent {
                 ToolResult::new(false, "Im Planmodus änderst du nichts. Lege mit plan_vorlegen einen Plan vor.", "im Planmodus nicht erlaubt")
             } else if verdict == "frei" {
                 ToolResult::new(false, "Das geht in einem Chat ohne Projekt nicht: Hier kannst du keine Dateien ändern und keine Befehle ausführen. Sag der Person, dass sie dafür links bei «Projekte» ein Projekt anlegt oder öffnet.", "ohne Projekt nicht möglich")
+            } else if verdict == "lesen" {
+                ToolResult::new(false, crate::modes::refused(read_only.unwrap_or("lernen")), "hier nur lesen")
             } else if name == "plan_vorlegen" {
                 propose_plan(&arguments)
             } else if verdict != "yes" {
@@ -2082,7 +2133,7 @@ impl Agent {
                     "abgelehnt",
                 )
             } else if name == "goal_done" {
-                self.finish_goal(&arguments)
+                self.finish_goal(&id, &arguments, signal).await
             } else if name == EFFORT_TOOL {
                 self.set_effort(&arguments)
             } else if name == "frage_stellen" {
@@ -2182,6 +2233,7 @@ impl Agent {
             + &goal.map(goal_prompt).unwrap_or_default()
             + if plan { PLAN_PROMPT } else { "" }
             + if self.o.free { FREE_PROMPT } else { "" }
+            + crate::modes::prompt(self.read_only_mode().unwrap_or(""))
             + &self.ask_tools_hint(model, specs)
             + &if text_mode { text_mode_prompt(specs) } else { String::new() };
         let image_url = if self.can_see() { self.o.get_image_url.clone() } else { None };
@@ -2272,14 +2324,41 @@ impl Agent {
         ToolResult::new(true, format!("Denkaufwand für die nächsten Schritte: {level}."), name)
     }
 
-    /// Werkzeug goal_done: Ziel als erreicht markieren
-    fn finish_goal(&self, raw_args: &str) -> ToolResult {
+    /// Werkzeug goal_done: Ziel als erreicht markieren. Mit Ziel-Prüfer (E95) prüft zuerst ein eigener Aufruf ohne den
+    /// Verlauf, ob das stimmt; er darf pro Ziel höchstens zweimal «noch nicht» sagen, danach gilt die Meldung.
+    async fn finish_goal(self: &Arc<Self>, id: &str, raw_args: &str, signal: &Signal) -> ToolResult {
         let summary = serde_json::from_str::<Value>(if raw_args.is_empty() { "{}" } else { raw_args }).ok().map(|a| js_string(&a["zusammenfassung"])).unwrap_or_default();
-        {
-            let mut g = self.inner.lock();
+        let (goal, rejected, answer) = {
+            let g = self.inner.lock();
             if !truthy(&g.chat["goal"]) {
                 return ToolResult::new(false, "Es ist kein Ziel gesetzt.", "kein Ziel");
             }
+            let answer = arr(&g.chat["messages"]).iter().rev().find(|m| m["role"] == "assistant" && truthy(&m["content"])).map(|m| js_string(&m["content"])).unwrap_or_default();
+            (js_string(&g.chat["goal"]["text"]), g.chat["goal"]["rejected"].as_u64().unwrap_or(0), answer)
+        };
+        if self.o.goal_judge && rejected < GOAL_JUDGE_LIMIT && !self.o.free {
+            self.event(json!({ "type": "tool-progress", "id": id, "output": "Ein unabhängiger Prüfer kontrolliert, ob das Ziel erreicht ist …" }));
+            let deps = self.helper_deps(id, signal, Some(crate::modes::with_folder(crate::modes::JUDGE_SYSTEM, &(self.o.get_folder)())));
+            let args = json!({ "titel": "Ziel prüfen", "auftrag": crate::modes::judge_task(&goal, &summary, &answer) }).to_string();
+            let result = run_helper(&args, &deps).await;
+            if signal.is_cancelled() {
+                return ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen");
+            }
+            // Prüfer kaputt oder ohne Ergebnis: die Meldung des Modells gilt
+            if result.ok {
+                let (reached, why) = crate::modes::judge_verdict(&Self::checker_text(&result));
+                if !reached {
+                    self.inner.lock().chat["goal"]["rejected"] = json!(rejected + 1);
+                    self.save();
+                    return ToolResult {
+                        display: Some(format!("Noch nicht erreicht:\n{why}")),
+                        ..ToolResult::new(false, format!("Ein unabhängiger Prüfer sagt: Das Ziel ist noch nicht erreicht.\n{why}\nBehebe das und rufe danach wieder goal_done auf."), "Prüfer: noch nicht erreicht")
+                    };
+                }
+            }
+        }
+        {
+            let mut g = self.inner.lock();
             g.chat["goal"]["done"] = json!(true);
             g.chat["goal"]["summary"] = json!(summary);
             g.chat["goal"]["doneAt"] = json!(now_ms());
@@ -2723,15 +2802,15 @@ impl Agent {
         )
     }
 
-    /// Einen Hilfsagenten ausführen (helpers.rs), mit eigenem Modell aus den Einstellungen
-    async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
+    /// Was ein Hilfsagent braucht: eigenes Modell aus den Einstellungen, Fortschritt als «tool-progress» zu `id`
+    fn helper_deps(self: &Arc<Self>, id: &str, signal: &Signal, system: Option<String>) -> HelperDeps {
         let helper_model = (self.o.get_helper_model)();
-        let id = js_string(&call["id"]);
+        let id = id.to_string();
         let me = self.clone();
         let api_messages_fn: ApiMessagesFn = Arc::new(|system, messages, text_mode| api_messages(system, messages, text_mode, None, &NORMAL));
         let prompt_fn: TextModePromptFn = Arc::new(text_mode_prompt);
         let (sources, strict) = (self.o.get_sources)();
-        let deps = HelperDeps {
+        HelperDeps {
             ask: self.o.ask.clone(),
             model: if helper_model.is_empty() { (self.o.get_model)() } else { helper_model },
             thinking: self.thinking(),
@@ -2746,8 +2825,69 @@ impl Agent {
             on_progress: Some(Arc::new(move |output| me.event(json!({ "type": "tool-progress", "id": id, "output": clip(output, 4000) })))),
             sources,
             strict,
-        };
+            system,
+        }
+    }
+
+    /// Einen Hilfsagenten ausführen (helpers.rs), mit eigenem Modell aus den Einstellungen
+    async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
+        let deps = self.helper_deps(&js_string(&call["id"]), signal, None);
         run_helper(&js_string(&call["function"]["arguments"]), &deps).await
+    }
+
+    /// Ergebnistext eines Prüfers ohne die Kopfzeile «Ergebnis des Hilfsagenten …»
+    fn checker_text(result: &ToolResult) -> String {
+        let out = result.output.as_str();
+        if out.starts_with("Ergebnis des Hilfsagenten") { out.split_once('\n').map(|x| x.1).unwrap_or("").trim().to_string() } else { out.trim().to_string() }
+    }
+
+    /// Unabhängige Prüfung (/review): Ein Prüfer ohne den Verlauf bekommt den letzten Auftrag, die Schlussantwort und
+    /// die geänderten Dateien, öffnet sie selbst und schreibt Urteil, Probleme und Vorschläge. Ändert nichts.
+    /// Ergebnis als Karte wie /btw (Rolle `btw`, `kind: review`).
+    pub fn review(self: &Arc<Self>, focus: &str) -> Value {
+        if self.running() {
+            return json!({ "ok": false, "reason": "/review geht, wenn der Auftrag fertig ist." });
+        }
+        if self.o.free {
+            return json!({ "ok": false, "reason": "/review prüft geänderte Dateien und geht darum nur in einem Projekt." });
+        }
+        if (self.o.get_model)().is_empty() {
+            return json!({ "ok": false, "reason": "Kein Modell gewählt." });
+        }
+        let (request, answer, changes, after) = {
+            let g = self.inner.lock();
+            let msgs = arr(&g.chat["messages"]);
+            let Some(i) = msgs.iter().rposition(|m| m["role"] == "user" && !truthy(&m["auto"]) && m.get("note").is_none_or(Value::is_null)) else {
+                return json!({ "ok": false, "reason": "Es gibt noch keinen Auftrag zum Prüfen." });
+            };
+            let answer = msgs[i..].iter().rev().find(|m| m["role"] == "assistant" && truthy(&m["content"])).map(|m| js_string(&m["content"])).unwrap_or_default();
+            (js_string(&msgs[i]["content"]), answer, msgs[i]["changes"].clone(), msgs[i]["time"].clone())
+        };
+        let focus = focus.trim().to_string();
+        let id = format!("review-{}", hex::encode(rand::random::<[u8; 4]>()));
+        let time = now_ms();
+        let question = if focus.is_empty() { "/review".to_string() } else { format!("/review {focus}") };
+        let chat = self.chat_id();
+        self.event(json!({ "type": "btw-start", "id": id, "question": question, "time": time, "kind": "review" }));
+        let me = self.clone();
+        let task = crate::modes::review_task(&request, &answer, &changes, &focus);
+        tokio::spawn(async move {
+            let signal = Signal::new();
+            let deps = me.helper_deps(&id, &signal, Some(crate::modes::with_folder(crate::modes::REVIEW_SYSTEM, &(me.o.get_folder)())));
+            let args = json!({ "titel": "Unabhängige Prüfung", "auftrag": task }).to_string();
+            let (answer, error) = match tokio::time::timeout(Duration::from_secs(600), run_helper(&args, &deps)).await {
+                Ok(r) if r.ok => (Self::checker_text(&r), String::new()),
+                Ok(r) => (String::new(), r.output),
+                Err(_) => (String::new(), "Der Prüfer ist nicht innert 10 Minuten fertig geworden.".to_string()),
+            };
+            if me.chat_id() != chat {
+                return;
+            }
+            me.push(json!({ "role": "btw", "kind": "review", "id": id, "question": question, "answer": answer, "error": error, "time": time, "after": after }));
+            me.save();
+            me.event(json!({ "type": "btw-end", "id": id, "question": question, "time": time, "text": answer, "error": error, "kind": "review" }));
+        });
+        json!({ "ok": true })
     }
 
     /// Für die Anzeige eines gespeicherten Chats.
@@ -2869,7 +3009,7 @@ impl Agent {
                 return json!({ "role": "redo", "text": m["summary"] });
             }
             if m["role"] == "btw" {
-                return json!({ "role": "btw", "id": m["id"], "question": m["question"], "answer": m["answer"], "error": m["error"], "time": m["time"], "after": m["after"] });
+                return json!({ "role": "btw", "id": m["id"], "question": m["question"], "answer": m["answer"], "error": m["error"], "time": m["time"], "after": m["after"], "kind": m.get("kind").cloned().unwrap_or(Value::Null) });
             }
             json!({ "role": if truthy(&m["auto"]) { json!("auto") } else { m["role"].clone() }, "content": m["content"], "time": m["time"],
                 "attachments": or(&m["attachments"], json!([])), "snapshot": or(&m["snapshot"], Value::Null), "changes": or(&m["changes"], Value::Null), "undone": truthy(&m["undone"]) })
@@ -4314,5 +4454,97 @@ mod tests {
         assert!(t.agent.remove(&folder, &id));
         assert_eq!(t.agent.messages().len(), 0);
         t.agent.open_latest(Some(NEW));
+    }
+
+    // ---------- Lernmodus, Abgabe-Check, /review, Ziel-Prüfer (aus der Fork) ----------
+
+    #[tokio::test]
+    async fn lernmodus_nur_lesen_und_eigener_abschnitt_im_systemprompt() {
+        let ask = Fake::new(vec![calls(vec![call("a", "write_file", json!({ "path": "x.py", "content": "print(1)" }))]), text("Tipp: Was gibt print aus?")]);
+        let t = make(ask, |_| {});
+        assert!(t.agent.set_learn(true));
+        assert_eq!(t.agent.state()["learn"], true);
+        t.send("Lös die Aufgabe für mich").await;
+        let requests = t.ask.requests();
+        let names = tool_names(&requests[0]);
+        assert!(names.contains(&"read_file".to_string()) && !names.contains(&"write_file".to_string()) && !names.contains(&"run_command".to_string()));
+        assert!(js_string(&requests[0].messages[0]["content"]).contains("# Lernmodus"));
+        let ends = t.events_of("tool-end");
+        assert_eq!(ends[0]["ok"], false, "Schreiben wird abgewiesen, auch wenn das Modell es trotzdem schickt");
+        assert!(!t.folder.path().join("x.py").exists());
+        assert!(t.agent.set_learn(false));
+        assert_eq!(t.agent.state()["learn"], false);
+    }
+
+    #[tokio::test]
+    async fn lernmodus_in_den_einstellungen_aus_laesst_sich_nicht_einschalten() {
+        let t = make(Fake::new(vec![text("ok")]), |o| o.get_learn_allowed = Arc::new(|| false));
+        assert!(!t.agent.set_learn(true));
+        t.send("hallo").await;
+        assert!(!js_string(&t.ask.requests()[0].messages[0]["content"]).contains("Lernmodus"));
+    }
+
+    #[tokio::test]
+    async fn abgabe_check_gilt_nur_fuer_diese_eingabe() {
+        let t = make(Fake::new(vec![text("1. Gesamteindruck …"), text("normal")]), |_| {});
+        t.agent.run_turn("Prüfe meine Arbeit @a.docx vor der Abgabe.", vec![], json!({ "check": "abgabe" })).await;
+        t.send("Danke, schreib jetzt die Einleitung").await;
+        let requests = t.ask.requests();
+        assert!(js_string(&requests[0].messages[0]["content"]).contains("# Abgabe-Check"));
+        assert!(!tool_names(&requests[0]).contains(&"edit_file".to_string()));
+        assert!(!js_string(&requests[1].messages[0]["content"]).contains("Abgabe-Check"), "nächste Eingabe wieder normal");
+        assert!(tool_names(&requests[1]).contains(&"write_file".to_string()));
+    }
+
+    async fn wait_for(t: &T, kind: &str) -> Value {
+        for _ in 0..200 {
+            if let Some(e) = t.events_of(kind).pop() {
+                return e;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("kein Ereignis {kind}");
+    }
+
+    #[tokio::test]
+    async fn review_ohne_verlauf_mit_auftrag_antwort_und_dateien_als_karte() {
+        let t = make(Fake::new(vec![text("Fertig: rechner.py geschrieben"), text("**Urteil:** in Ordnung\n**Probleme:** keine")]), |_| {});
+        assert_eq!(t.agent.review("")["ok"], false, "ohne Auftrag nichts zu prüfen");
+        t.send("Schreib einen Rechner").await;
+        assert_eq!(t.agent.review("Randfälle")["ok"], true);
+        let end = wait_for(&t, "btw-end").await;
+        assert_eq!(end["kind"], "review");
+        assert!(js_string(&end["text"]).starts_with("**Urteil:** in Ordnung"), "{end}");
+        let req = t.ask.requests().pop().unwrap();
+        let system = js_string(&req.messages[0]["content"]);
+        assert!(system.contains("unabhängiger Prüfer") && !system.contains("sys"), "eigener Systemprompt, nicht der des Chats");
+        let task = js_string(&req.messages[1]["content"]);
+        assert!(task.contains("Schreib einen Rechner") && task.contains("rechner.py geschrieben") && task.contains("Randfälle"));
+        assert!(!req.messages.iter().any(|m| m["role"] == "assistant"), "sieht den Chat nicht");
+        assert!(t.agent.transcript().as_array().unwrap().iter().any(|i| i["role"] == "btw" && i["kind"] == "review"));
+    }
+
+    #[tokio::test]
+    async fn ziel_pruefer_sagt_hoechstens_zweimal_noch_nicht() {
+        let ask = Fake::new(vec![
+            calls(vec![call("g1", "goal_done", json!({ "zusammenfassung": "fertig" }))]),
+            text("NOCH NICHT\n- Tests fehlen"),
+            calls(vec![call("g2", "goal_done", json!({ "zusammenfassung": "jetzt fertig" }))]),
+            text("NOCH NICHT\n- immer noch"),
+            calls(vec![call("g3", "goal_done", json!({ "zusammenfassung": "wirklich" }))]),
+            text("Ziel erreicht."),
+        ]);
+        let t = make(ask, |o| o.goal_judge = true);
+        t.agent.set_goal("Programm mit Tests");
+        t.send("Programm mit Tests").await;
+        let ends = t.events_of("tool-end");
+        assert_eq!(ends[0]["ok"], false);
+        assert!(js_string(&ends[0]["summary"]).contains("noch nicht"));
+        assert_eq!(ends[1]["ok"], false);
+        assert_eq!(ends[2]["ok"], true, "nach zwei Absagen gilt die Meldung ohne weitere Prüfung");
+        assert_eq!(t.agent.state()["goal"]["done"], true);
+        let tool_msgs: Vec<Value> = t.agent.messages().into_iter().filter(|m| m["role"] == "tool").collect();
+        assert!(js_string(&tool_msgs[0]["content"]).contains("Tests fehlen"), "Gründe gehen an das Modell");
+        assert_eq!(t.ask.requests().len(), 6);
     }
 }

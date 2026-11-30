@@ -45,6 +45,7 @@ pub mod sources;
 pub mod tools;
 pub mod bild;
 pub mod helpers;
+pub mod modes;
 pub mod knowledge;
 pub mod extensions;
 pub mod visual;

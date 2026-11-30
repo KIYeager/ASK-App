@@ -107,6 +107,12 @@ function rowsOf(state, go, onVerbose, close) {
     { pane: 'chat', title: 'Interaktive Antworten', text: 'ASK darf Antworten mit Diagrammen, Quiz, Rechnern, Auswahlknöpfen und kleinen Programmen ohne Internet zeigen. Aus: nur Text.',
       keywords: 'intelligent ui interaktiv diagramm quiz rechner widget bausteine html',
       control: <Toggle id="pref-interactive" label="Interaktive Antworten" checked={!!state.interactiveUi} onChange={(v) => api().setInteractiveUi(v)} /> },
+    { pane: 'chat', title: 'Lernmodus', text: 'Mit /lernen gibt ASK in einem Chat Hinweise und Leitfragen statt fertiger Lösungen und ändert keine Dateien. Aus: /lernen gibt es nicht.',
+      keywords: 'lernen schule hinweise tutor lösung',
+      control: <Toggle id="pref-learn" label="Lernmodus erlauben" checked={state.learnMode !== false} onChange={(v) => api().setSettings({ learnMode: v })} /> },
+    { pane: 'chat', title: 'Ziel prüfen lassen', text: 'Meldet ASK bei /goal das Ziel als erreicht, prüft ein unabhängiger Prüfer, ob das stimmt (höchstens zweimal «noch nicht» pro Ziel).',
+      keywords: 'goal ziel prüfer kontrolle',
+      control: <Toggle id="pref-goal-judge" label="Ziel prüfen lassen" checked={state.goalJudge !== false} onChange={(v) => api().setSettings({ goalJudge: v })} /> },
     { pane: 'chat', title: 'Werkzeuge aus ASK',
       text: (state.askToolList || []).length
         ? `Dieselben Werkzeuge wie auf der Webseite von ASK: ${state.askToolList.map((t) => t.name).join(', ')}. Sie laufen auf dem Server von ASK und sehen keine Dateien des Projekts. Die Vorgaben des Modells sind von selbst an; weitere schaltest du im Eingabefeld unter «Werkzeuge» pro Chat ein.`

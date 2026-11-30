@@ -813,6 +813,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "webSearch": truthy(&s["webSearch"]),
             "chatMemory": truthy(&s["chatMemory"]),
             "interactiveUi": truthy(&s["interactiveUi"]),
+            "learnMode": s["learnMode"] != json!(false),
+            "goalJudge": s["goalJudge"] != json!(false),
             "askTools": self.ask_tools.enabled(),
             "askToolList": self.ask_tools.ui_list(&self.current_model(), &self.agent().ask_tool_choice()),
             "memory": self.knowledge.memory_on(),
@@ -1016,6 +1018,9 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         o.get_command_hint = Arc::new({ let f = f.clone(); move |chat: &str| read_instruction("befehle.md", &f, chat) });
         // «Nur aus Quellen» (E84) schaltet die Websuche von ASK für dieses Projekt aus
         o.get_web_search = Arc::new({ let (me, f) = (me.clone(), f.clone()); move || me.upgrade().is_some_and(|a| a.ask.web_search()) && truthy(&settings::get("webSearch")) && (free || !crate::sources::strict(Path::new(&f))) });
+        // Lernmodus und Ziel-Prüfer (aus der Fork): in den Einstellungen abschaltbar, sonst an
+        o.get_learn_allowed = Arc::new(|| settings::get("learnMode") != json!(false));
+        o.goal_judge = settings::get("goalJudge") != json!(false);
         o.get_sources = Arc::new({ let f = f.clone(); move || if free { (false, false) } else { let p = Path::new(&f); (crate::sources::count(p) > 0, crate::sources::strict(p)) } });
         o.get_thinking = Arc::new({ let me = me.clone(); move || me.upgrade().map(|a| a.thinking_level()).unwrap_or_default() });
         o.github = Some(self.github.clone());
@@ -2013,6 +2018,10 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(m) = v.get("mode").and_then(Value::as_str).filter(|m| CHAT_MODES.contains(m)) { patch.insert("mode".into(), json!(m)); }
                 if let Some(m) = v.get("reviewModel").and_then(Value::as_str) { patch.insert("reviewModel".into(), json!(crate::util::take_chars(m, 200))); }
                 if let Some(m) = v.get("helperModel").and_then(Value::as_str) { patch.insert("helperModel".into(), json!(crate::util::take_chars(m, 200))); }
+                // Schalter aus der Fork: Lernmodus erlaubt, Ziel-Prüfer
+                for key in ["learnMode", "goalJudge"] {
+                    if let Some(b) = v.get(key).and_then(Value::as_bool) { patch.insert(key.into(), json!(b)); }
+                }
                 // Zahlen kommen aus einem Eingabefeld: auch als Text annehmen, immer in den erlaubten Bereich holen
                 let number = |key: &str| v.get(key).and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(|t| t.trim().parse::<f64>().ok()))).filter(|n| n.is_finite()).map(|n| n.round() as i64);
                 if let Some(n) = number("contextSize") { patch.insert("contextSize".into(), json!(n.clamp(CONTEXT_RANGE.0, CONTEXT_RANGE.1))); }
@@ -2115,7 +2124,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 self.push_state();
                 Value::Null
             }
-            "chat:send" => self.chat_send(&agent, &sarg(a, 0), &arg(a, 1), &arg(a, 2)),
+            "chat:send" => self.chat_send(&agent, &sarg(a, 0), &arg(a, 1), &arg(a, 2), &arg(a, 3)),
             "chat:undo" => agent.undo(&sarg(a, 0)).await,
             "chat:redo" => agent.redo(&sarg(a, 0)).await,
             "chat:rewind" => agent.rewind().await,
@@ -2179,6 +2188,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             // /zusammenfassen: ältere Aufträge jetzt zusammenfassen (E78)
             "chat:compact" => { let r = agent.compact_now().await; self.push_state(); r }
             "chat:goal" => { agent.set_goal(&sarg(a, 0)); Value::Null }
+            "chat:learn" => json!(agent.set_learn(truthy(&arg(a, 0)))),
+            "chat:review" => agent.review(&sarg(a, 0)),
             "github:status" => {
                 let folder = js_string(&settings::get("folder"));
                 let res: anyhow::Result<Value> = if folder.is_empty() || paths::is_free_dir(&folder) {
@@ -2367,7 +2378,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
 
     /// Anhänge zuerst nach .ask/anhaenge/<Chat>/ speichern; scheitert das, geht nichts an das Modell.
     /// kept: Anhänge einer zurückgenommenen Eingabe (chat:rewind), die schon dort liegen.
-    fn chat_send(&self, agent: &Arc<Agent>, text: &str, files: &Value, kept: &Value) -> Value {
+    /// options.check: «abgabe» (Abgabe-Check, nur lesend, nur für diese Eingabe)
+    fn chat_send(&self, agent: &Arc<Agent>, text: &str, files: &Value, kept: &Value, options: &Value) -> Value {
         if agent.running() {
             return fail("Es läuft schon ein Auftrag.");
         }
@@ -2402,10 +2414,13 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             }
         }
         // «/name …»: eigener Skill (ENTSCHEIDE E51)
-        let extra = match self.knowledge.skill_for(text) {
+        let mut extra = match self.knowledge.skill_for(text) {
             Some(s) => json!({ "skill": s }),
             None => json!({}),
         };
+        if options["check"] == "abgabe" {
+            extra["check"] = json!("abgabe");
+        }
         agent.send(text, attachments, extra);
         json!({ "ok": true })
     }

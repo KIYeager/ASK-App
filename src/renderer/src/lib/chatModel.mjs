@@ -163,7 +163,7 @@ export function fromTranscript(items, running = false) {
     } else if (item.role === 'btw') {
       // Gespeichert wird sie erst nach der Antwort (am Ende): zum Auftrag, der beim Fragen lief (after: Zeit seiner Eingabe)
       const owner = item.after ? m.entries.find((e) => e.k === 'user' && e.time === item.after) : null;
-      m = upsertBtw(m, item.id || `btw-${m.seq}-${(m.btw || []).length}`, { question: item.question || '', text: item.answer || '', error: item.error || '', done: true, time: item.time || 0, ...(owner ? { turn: owner.key } : {}) }, true);
+      m = upsertBtw(m, item.id || `btw-${m.seq}-${(m.btw || []).length}`, { question: item.question || '', text: item.answer || '', error: item.error || '', done: true, time: item.time || 0, kind: item.kind || '', ...(owner ? { turn: owner.key } : {}) }, true);
     }
   }
   // Werkzeuge ohne Ergebnis (App beendet während des Schritts)
@@ -265,7 +265,7 @@ export function applyEvent(model, ev) {
     }
     // Nebenfrage (E86): live gestreamt neben dem Auftrag; das Ende bringt Frage und Antwort noch einmal mit, falls der
     // Chat inzwischen neu geladen wurde
-    case 'btw-start': return upsertBtw(model, ev.id, { question: ev.question || '', time: ev.time || 0 }, true);
+    case 'btw-start': return upsertBtw(model, ev.id, { question: ev.question || '', time: ev.time || 0, kind: ev.kind || '' }, true);
     case 'btw-delta': return upsertBtw(model, ev.id, (b) => ({ text: b.text + (ev.text || '') }), false);
     case 'btw-end': return upsertBtw(model, ev.id, (b) => ({ question: b.question || ev.question || '', time: b.time || ev.time || 0,
       text: ev.error ? b.text : (ev.text ?? b.text), error: ev.error || '', done: true }), true);

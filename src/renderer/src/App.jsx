@@ -513,7 +513,7 @@ export default function App() {
     if (!stateRef.current?.sidebarOpen) api().setSidebar(true);
   }, [allFiles]);
 
-  const send = async (text, fileList, kept = []) => {
+  const send = async (text, fileList, kept = [], options = {}) => {
     // Befehle von Mods: Vorlage aus mod.json einsetzen oder den Code des Mods ausführen
     const hit = modCommandFor(text, modState.commands);
     if (hit?.cmd.js) {
@@ -529,7 +529,7 @@ export default function App() {
     setAct('Denkt nach …');
     let res;
     try {
-      res = await api().chatSend(text, fileList.map(({ name, type, data }) => ({ name, type, data })), kept);
+      res = await api().chatSend(text, fileList.map(({ name, type, data }) => ({ name, type, data })), kept, options);
     } catch (err) {
       res = { ok: false, reason: err?.message || String(err) };
     }
@@ -600,6 +600,33 @@ export default function App() {
     await send(arg, []);
   };
 
+  // Befehle mit Argument aus der Fork: /lernen, /abgabe <Datei>, /review [Fokus]
+  const argCommand = async (name, arg) => {
+    const st = stateRef.current;
+    if (name === 'lernen') {
+      if (st?.learnMode === false) { notice('Der Lernmodus ist in den Einstellungen ausgeschaltet.'); return; }
+      const on = /^(aus|off|stopp|stop)$/i.test(arg) ? false : /^(an|ein|on)$/i.test(arg) ? true : !st?.chat?.learn;
+      await api().chatLearn(on);
+      notice(on ? 'Lernmodus an: ASK gibt Hinweise und Leitfragen statt fertiger Lösungen und ändert nichts. /lernen schaltet ihn aus.' : 'Lernmodus aus.');
+      return;
+    }
+    if (name === 'abgabe') {
+      if (free) { notice('Der Abgabe-Check liest eine Datei des Projekts und geht darum nur in einem Projekt.'); return; }
+      const m = /^"([^"]+)"\s*(.*)$/.exec(arg) || /^(\S+)\s*(.*)$/.exec(arg);
+      if (!m) { notice('Schreib die Datei hinter /abgabe, zum Beispiel «/abgabe arbeit.docx». Mit @ findest du sie.'); return; }
+      const file = m[1].replace(/^@/, '');
+      if (blocker) { notice(blocker); return; }
+      const quoted = /\s/.test(file) ? `"${file}"` : file;
+      await send(`Prüfe meine Arbeit @${quoted} vor der Abgabe.${m[2] ? ` Achte besonders auf: ${m[2]}` : ''}`, [], [], { check: 'abgabe' });
+      return;
+    }
+    if (name === 'review') {
+      let res;
+      try { res = await api().chatReview(arg); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+      if (res?.ok === false) notice(res.reason || 'Die Prüfung liess sich nicht starten.');
+    }
+  };
+
   const skillCommands = useSkillCommands({ composer, stateRef, notice }); // eigene Skills als /name (ENTSCHEIDE E51)
 
   const commands = [
@@ -607,6 +634,9 @@ export default function App() {
     { cmd: '/projekt', text: 'Neues Projekt anlegen', run: () => setDialog({ name: 'project' }) },
     { cmd: '/goal', text: 'Ziel setzen: /goal <Ziel>; das Modell arbeitet, bis es erreicht ist', run: () => composer.current?.setText('/goal ') },
     { cmd: '/btw', text: 'Nebenfrage stellen, ohne den Auftrag zu unterbrechen: /btw <Frage>', run: () => composer.current?.setText('/btw ') },
+    ...(state.learnMode !== false ? [{ cmd: '/lernen', text: state.chat?.learn ? 'Lernmodus ausschalten' : 'Lernmodus: Hinweise und Leitfragen statt fertiger Lösungen', run: () => argCommand('lernen', '') }] : []),
+    ...(!free ? [{ cmd: '/abgabe', text: 'Arbeit vor der Abgabe prüfen lassen: /abgabe <Datei> (ändert nichts)', run: () => composer.current?.setText('/abgabe @') },
+      { cmd: '/review', text: 'Letzten Auftrag unabhängig prüfen lassen: /review [worauf achten]', run: () => argCommand('review', '') }] : []),
     { cmd: '/zusammenfassen', text: 'Ältere Aufträge für das Modell zusammenfassen (macht Platz im Kontext)', run: async () => {
       if (runningRef.current) { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
       notice('Fasst ältere Aufträge zusammen …');
@@ -977,7 +1007,7 @@ export default function App() {
               context={state.chat?.context} todoCollapsed={state.prefs?.todoCollapsed ?? true}
               activity={(tasksLive && tasks?.find((t) => t.status === 'in_arbeit')?.titel) ? `${tasks.find((t) => t.status === 'in_arbeit').titel} · ${activity}` : activity}
               runStarted={runStarted} commands={commands} pendingQuestion={pendingQuestion} pendingApproval={pendingApproval}
-              onSend={send} onStop={() => api().chatStop()} onAnswer={(id, t) => api().chatAnswer(id, t)} onGoal={handleGoal} onBtw={askBtw}
+              onSend={send} onStop={() => api().chatStop()} onAnswer={(id, t) => api().chatAnswer(id, t)} onGoal={handleGoal} onBtw={askBtw} onArgCommand={argCommand}
               onGoalClear={() => api().chatGoal('')} setModel={(id) => api().setModel(id)} setThinking={(l) => api().setThinking(l)} autoEffort={running ? autoEffort || 'mittel' : ''}
               setWeb={(on) => api().setWebSearch(on)} notice={notice}
               mode={state.mode || 'auto'} setMode={(mode) => api().setSettings({ mode })} />

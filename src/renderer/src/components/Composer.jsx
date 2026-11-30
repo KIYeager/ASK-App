@@ -542,6 +542,14 @@ const Composer = forwardRef(function Composer(props, ref) {
       props.onGoal(arg);
       return;
     }
+    // Befehle mit Argument (/abgabe <Datei>, /review [Fokus], /lernen [an|aus]): nur, wenn sie angeboten werden
+    const argCmd = /^\/(abgabe|review|lernen)(?:\s+([\s\S]*))?$/i.exec(t);
+    if (argCmd && props.onArgCommand && commands.some((c) => c.cmd === `/${argCmd[1].toLowerCase()}`)) {
+      if (running && argCmd[1].toLowerCase() !== 'lernen') { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
+      setText('');
+      props.onArgCommand(argCmd[1].toLowerCase(), (argCmd[2] || '').trim());
+      return;
+    }
     if (slashMatches.length) { runSlash(slashMatches[slashIndex] || slashMatches[0]); return; }
     // Chat ohne Projekt: Dateien (ausser Bildern) liest ASK über das Terminal; läuft es noch nicht, scheiterte das Lesen ohne Erklärung
     if (fileBlock && [...pending, ...kept].some((f) => !(f.url || f.image))) { notice(fileBlock); return; }
@@ -652,6 +660,12 @@ const Composer = forwardRef(function Composer(props, ref) {
             <span id="goal-text" className="goal-text" title={goal.text}>{goal.text}</span>
             <span id="goal-state" className="goal-state" title={goal.summary || ''}>{goal.done ? '✓ erreicht' : running ? 'in Arbeit' : 'offen'}</span>
             <button id="goal-clear" type="button" className="icon-btn" title="Ziel aufheben (/goal aus)" aria-label="Ziel aufheben" onClick={onGoalClear}><Icon name="close" size={14} /></button>
+          </div>
+        ) : null}
+        {state.chat?.learn ? (
+          <div id="learn-bar" className="goal-bar learn-bar">
+            <Icon name="target" size={14} /><span className="goal-text">Lernmodus: Hinweise statt fertiger Lösungen, ASK ändert nichts</span>
+            <button id="learn-off" type="button" className="icon-btn" title="Lernmodus ausschalten (/lernen)" aria-label="Lernmodus ausschalten" onClick={() => props.onArgCommand?.('lernen', 'aus')}><Icon name="close" size={14} /></button>
           </div>
         ) : null}
         {running ? (

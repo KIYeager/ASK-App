@@ -453,12 +453,12 @@ function Btw({ entry, ctx }) {
   return (
     <div className={`msg btw${entry.done ? '' : ' live'}`}>
       <div className="btw-head">
-        <Icon name="chat" size={13} /><span className="btw-label">Nebenbei</span>
+        <Icon name="chat" size={13} /><span className="btw-label">{entry.kind === 'review' ? 'Prüfung' : 'Nebenbei'}</span>
         <span className="btw-q" title={entry.question}>{entry.question}</span>
       </div>
       {entry.text ? <Markdown text={entry.text} isFile={ctx.isFile} onFile={ctx.openFileByName} onLink={ctx.openLink} onCopy={ctx.copy} /> : null}
       {entry.error ? <div className="btw-error">{entry.error}</div> : null}
-      {!entry.done && !entry.text ? <div className="btw-wait"><span className="spin" aria-hidden="true" /> ASK antwortet nebenbei …</div> : null}
+      {!entry.done && !entry.text ? <div className="btw-wait"><span className="spin" aria-hidden="true" /> {entry.kind === 'review' ? 'Ein unabhängiger Prüfer sieht sich die Änderungen an …' : 'ASK antwortet nebenbei …'}</div> : null}
     </div>
   );
 }

@@ -866,3 +866,14 @@ Tests: `asktools/tests.rs` mit einem Nachbau von Open WebUI 0.13.5. Er deckt ab:
 - Älteres Format mit Quellen.
 
 Dazu kommt `agent.rs` mit NetBox und Datei in einem Auftrag sowie dem Ausschalten im Chat. Von Hand: `docs/WERKZEUGE_TEST.md`.
+
+## E91 Lernmodus, Abgabe-Check, /review und Ziel-Prüfer (aus der Fork «ASK 2»)
+
+Die Fork `Lukas0923xcv/ASK-App` hat seit der Trennung einige Funktionen, die hier fehlten. Ihr Code lässt sich nicht übernehmen (andere Oberfläche, eigener Tauri-Umbau); die Funktionen sind hier neu geschrieben, die Logik in `core/src/modes.rs`.
+
+- **Lernmodus (/lernen):** pro Chat (`chat.learn`). Das Modell bekommt nur lesende Werkzeuge (`modes::READ_ONLY`) und einen eigenen Abschnitt im Systemprompt: Hinweise und Leitfragen statt fertiger Lösungen. Schreibt es trotzdem, lehnt `step` den Aufruf ab, wie im Planmodus. In den Einstellungen abschaltbar («Lernmodus erlauben», `learnMode`), dann gibt es den Befehl nicht und ein schon eingeschalteter Lernmodus gilt nicht mehr.
+- **Abgabe-Check (/abgabe <Datei>):** gilt nur für diese eine Eingabe (`check: "abgabe"` an der Nachricht). Nur lesend; die Antwort listet, was vor der Abgabe behoben werden muss. Anders als die Skills, die ein Dokument verbessern, ändert er nichts.
+- **/review [Fokus]:** ein Prüfer als Hilfsagent (E55) mit eigenem Systemprompt, ohne den Verlauf. Er bekommt den letzten Auftrag, die Schlussantwort und die Liste der geänderten Dateien (`changes` der Eingabe) und öffnet die Dateien selbst. Das Ergebnis steht als Karte wie eine Nebenfrage (E86, Rolle `btw`, `kind: review`) und geht nicht an das Modell des Chats. Anders als der Prüfer im Modus «Auto» (`review.rs`) bewertet er das Ergebnis, nicht einzelne Befehle.
+- **Ziel-Prüfer (/goal):** `goal_done` gilt erst, wenn ein unabhängiger Prüfer (Hilfsagent ohne Verlauf) «ERREICHT» schreibt. Sagt er «NOCH NICHT», gehen seine Gründe als Ergebnis von `goal_done` an das Modell, das weiterarbeitet. Höchstens zweimal pro Ziel (`goal.rejected`), danach gilt die Meldung des Modells, damit ein strenger oder kaputter Prüfer nichts endlos blockiert. Unklare Antworten des Prüfers gelten als erreicht. Abschaltbar («Ziel prüfen lassen», `goalJudge`).
+
+Tests: `modes.rs` (Urteil, Auftrag), `agent.rs` (Lernmodus, Abgabe nur für eine Eingabe, /review ohne Verlauf, zweimal «noch nicht»).

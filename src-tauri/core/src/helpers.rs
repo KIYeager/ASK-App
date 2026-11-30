@@ -98,6 +98,8 @@ pub struct HelperDeps {
     /// Quellen (E84): Werkzeuge für Unterlagen nur mit Unterlagen; «Nur aus Quellen» ohne Internet, wie im Chat
     pub sources: bool,
     pub strict: bool,
+    /// Eigener Systemprompt statt `helper_prompt` (Prüfer für /review und /goal, modes.rs)
+    pub system: Option<String>,
 }
 
 impl HelperDeps {
@@ -163,7 +165,7 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
         let text_mode = deps.text_mode;
         let system = format!(
             "{}{}",
-            helper_prompt(&deps.folder),
+            deps.system.clone().unwrap_or_else(|| helper_prompt(&deps.folder)),
             if last { FINAL_PROMPT.to_string() } else if text_mode { (deps.text_mode_prompt)(&specs) } else { String::new() }
         );
         let request = ChatRequest {
@@ -321,6 +323,7 @@ mod tests {
             on_progress: None,
             sources: true,
             strict: false,
+            system: None,
         }
     }
 
