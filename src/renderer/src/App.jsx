@@ -662,7 +662,7 @@ export default function App() {
     { cmd: '/projekt', text: 'Neues Projekt anlegen', run: () => setDialog({ name: 'project' }) },
     { cmd: '/goal', text: 'Ziel setzen: /goal <Ziel>; das Modell arbeitet, bis es erreicht ist', run: () => composer.current?.setText('/goal ') },
     { cmd: '/btw', text: 'Nebenfrage stellen, ohne den Auftrag zu unterbrechen: /btw <Frage>', run: () => composer.current?.setText('/btw ') },
-    ...(state.learnMode !== false ? [{ cmd: '/lernen', text: state.chat?.learn ? 'Lernmodus ausschalten' : 'Lernmodus: Hinweise und Leitfragen statt fertiger Lösungen', run: () => argCommand('lernen', '') }] : []),
+    ...(state?.learnMode !== false ? [{ cmd: '/lernen', text: state?.chat?.learn ? 'Lernmodus ausschalten' : 'Lernmodus: Hinweise und Leitfragen statt fertiger Lösungen', run: () => argCommand('lernen', '') }] : []),
     ...(!free ? [{ cmd: '/abgabe', text: 'Arbeit vor der Abgabe prüfen lassen: /abgabe <Datei> (ändert nichts)', run: () => composer.current?.setText('/abgabe @') },
       { cmd: '/review', text: 'Letzten Auftrag unabhängig prüfen lassen: /review [worauf achten]', run: () => argCommand('review', '') }] : []),
     { cmd: '/loop', text: 'Auftrag wiederholen: /loop <Takt> <Auftrag>, z. B. /loop 10m …; /loop aus beendet', run: () => composer.current?.setText('/loop ') },

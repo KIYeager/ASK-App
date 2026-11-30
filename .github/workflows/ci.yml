@@ -34,6 +34,20 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+  # Klicktests der Oberfläche (aus der Fork, ENTSCHEIDE E98): Vite mit der Attrappe, Chromium über Playwright
+  ui:
+    name: Klicktests der Oberfläche
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
+
   rust:
     name: Rust (Linux)
     runs-on: ubuntu-latest
