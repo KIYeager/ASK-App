@@ -910,3 +910,13 @@ Tests: `snapshot.rs` (eine Datei ansehen und zurücksetzen), `workspace.rs` (umb
 - **Ctrl+K:** unscharfe Suche über Projekte und Chats (`lib/switcher.mjs`): alle Zeichen der Reihe nach, zusammenhängend und am Wortanfang zählt mehr, Umlaute und ß gleich wie ohne. Ohne Suche die letzten Chats. Enter öffnet, Esc schliesst.
 
 Tests: `trash.rs`, `tests/switcher.test.js`.
+
+## E96 Hintergrundmodus, Autostart, geplante Aufgaben und /loop (aus der Fork)
+
+- **Hintergrundmodus** (Einstellung «Im Hintergrund weiterlaufen», `tray`, aus): Das Kreuz versteckt das Fenster statt ASK zu beenden (`src-tauri/src/tray.rs`). Ein Symbol im Infobereich öffnet ASK wieder (Klick) oder beendet es («ASK beenden»: Aufträge stoppen und speichern wie beim normalen Beenden). Beim ersten Verstecken sagt eine Meldung von Windows, dass ASK weiterläuft. Ein zweiter Start holt das versteckte Fenster nach vorne.
+- **Mit Windows starten** (`autostart`): Eintrag «ASK» unter `HKCU\…\CurrentVersion\Run` mit `--minimiert` (`autostart.rs`, über `reg.exe`). Mit Hintergrundmodus startet ASK dann unsichtbar im Infobereich, sonst normal. Gespeichert wird die Einstellung nur, wenn der Eintrag geklappt hat.
+- **Geplante Aufgaben** (/geplant, Einstellungen → Benachrichtigungen): wöchentlich (Uhrzeit, Wochentage), einmal (Datum, Uhrzeit) oder in einem Takt (5 Minuten bis 7 Tage), gespeichert in `%APPDATA%\ASK\geplant.json` (`schedule.rs`). Alle 30 Sekunden prüft ASK, was fällig ist. Jeder Lauf beginnt einen neuen Chat «Geplant: <Name>» in seinem Ordner, im Hintergrund wie ein paralleler Chat (E46); ist ein anderes Projekt offen, startet ASK dafür ein eigenes Terminal. Ein Lauf, der mehr als 10 Minuten verpasst ist (ASK war zu), läuft nur mit «Verpasste Läufe nachholen», sonst rückt die Aufgabe auf den nächsten Termin. Nach einer einmaligen Aufgabe ist sie aus. Ohne Anmeldung bei ASK läuft nichts; eine Meldung von Windows sagt das.
+- **/loop <Takt> <Auftrag>:** im offenen Chat, jetzt (oder nach dem laufenden Auftrag) und danach alle `Takt` (`90s`, `10m`, `2h`, `1d`; mindestens 1 Minute, höchstens 7 Tage), höchstens 50 Läufe. Endet mit /loop aus, dem × über dem Eingabefeld, Stopp, einem Fehler oder dem Wechsel in einen anderen Chat. Läuft gerade eine Eingabe der Person, wartet der nächste Lauf darauf. Nicht gespeichert: Nach einem Neustart ist die Wiederholung weg (dafür gibt es geplante Aufgaben).
+- Läuft Mod-Code, bestätigt Windows das Speichern oder Ausführen einer geplanten Aufgabe, /loop und den Autostart (E72).
+
+Tests: `schedule.rs` (Termine, verpasst, Eingaben, Takt), `agent.rs` (/loop mit angehaltener Zeit), `autostart.rs`.

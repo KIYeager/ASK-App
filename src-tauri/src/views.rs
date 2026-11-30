@@ -131,7 +131,10 @@ impl Views {
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
             .on_page_load(move |_wv, payload| {
                 if payload.event() == PageLoadEvent::Finished {
-                    let _ = main.show();
+                    // Autostart im Hintergrund (E96): erst zeigen, wenn die Person das Symbol anklickt
+                    if !crate::tray::START_HIDDEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        let _ = main.show();
+                    }
                 } else if let Some(core) = crate::shell().core_opt() {
                     // Oberfläche lädt neu: offene Dialoge gelten als abgebrochen
                     core.ui_reloading();

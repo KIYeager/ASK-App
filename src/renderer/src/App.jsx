@@ -633,6 +633,21 @@ export default function App() {
       await send(`Prüfe meine Arbeit @${quoted} vor der Abgabe.${m[2] ? ` Achte besonders auf: ${m[2]}` : ''}`, [], [], { check: 'abgabe' });
       return;
     }
+    if (name === 'loop') {
+      if (!arg || /^(aus|stopp|stop|off)$/i.test(arg)) {
+        if (stateRef.current?.chat?.loop) { await api().chatLoopStop(); notice('Wiederholung beendet.'); }
+        else notice('/loop <Takt> <Auftrag> wiederholt einen Auftrag, zum Beispiel «/loop 10m Prüfe, ob der Server läuft». /loop aus beendet es.');
+        return;
+      }
+      const m = /^(\S+)\s+([\s\S]+)$/.exec(arg);
+      if (!m) { notice('Nach dem Takt fehlt der Auftrag, zum Beispiel «/loop 10m Prüfe die Ausgabe».'); return; }
+      if (blocker) { notice(blocker); return; }
+      let res;
+      try { res = await api().chatLoop(m[1], m[2]); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
+      if (res?.ok === false) notice(res.reason || 'Die Wiederholung liess sich nicht starten.');
+      else if (!runningRef.current) { runningRef.current = true; setRunning(true); setRunStarted(Date.now()); setAct('Denkt nach …'); }
+      return;
+    }
     if (name === 'review') {
       let res;
       try { res = await api().chatReview(arg); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
@@ -650,6 +665,8 @@ export default function App() {
     ...(state.learnMode !== false ? [{ cmd: '/lernen', text: state.chat?.learn ? 'Lernmodus ausschalten' : 'Lernmodus: Hinweise und Leitfragen statt fertiger Lösungen', run: () => argCommand('lernen', '') }] : []),
     ...(!free ? [{ cmd: '/abgabe', text: 'Arbeit vor der Abgabe prüfen lassen: /abgabe <Datei> (ändert nichts)', run: () => composer.current?.setText('/abgabe @') },
       { cmd: '/review', text: 'Letzten Auftrag unabhängig prüfen lassen: /review [worauf achten]', run: () => argCommand('review', '') }] : []),
+    { cmd: '/loop', text: 'Auftrag wiederholen: /loop <Takt> <Auftrag>, z. B. /loop 10m …; /loop aus beendet', run: () => composer.current?.setText('/loop ') },
+    { cmd: '/geplant', text: 'Geplante Aufgaben: Aufträge zu festen Zeiten, jeder Lauf in einem neuen Chat', run: () => setDialog({ name: 'schedule' }) },
     { cmd: '/zusammenfassen', text: 'Ältere Aufträge für das Modell zusammenfassen (macht Platz im Kontext)', run: async () => {
       if (runningRef.current) { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
       notice('Fasst ältere Aufträge zusammen …');

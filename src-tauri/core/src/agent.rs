@@ -815,6 +815,15 @@ pub fn mod_rule_risk(name: &str, args: &Value, kinds: &[String]) -> Option<Risk>
 }
 
 /// Eine Rückfrage vor einem Schritt: das Risiko und ob der Prüfer es festgestellt hat
+#[derive(Clone)]
+struct LoopState {
+    id: u64,
+    chat: String,
+    text: String,
+    every: i64,
+    runs: u32,
+}
+
 struct Asked {
     risk: Risk,
     reviewed: bool,
@@ -842,6 +851,8 @@ struct Inner {
     last_skipped: String,
     /// Nachrichten der Person während des Auftrags (Steuern, aus der Fork): gehen beim nächsten Schritt an das Modell
     steer: Vec<String>,
+    /// /loop (aus der Fork): denselben Auftrag in diesem Chat wiederholen
+    looping: Option<LoopState>,
     turn_sources: Option<TurnSources>,
     /// Grösse des Verlaufs: (Chat, Anzahl Nachrichten, Token), nur für die Schätzung in `context`
     /// Schätzung der Token: (Chat, Anzahl Nachrichten, Stelle der Zusammenfassung, Token)
@@ -919,6 +930,7 @@ impl Agent {
                 tight_for: HashSet::new(),
                 last_skipped: String::new(),
                 steer: Vec::new(),
+                looping: None,
                 turn_sources: None,
                 sized: None,
                 summaries: HashMap::new(),
@@ -1067,6 +1079,7 @@ impl Agent {
             "goal": if truthy(&g.chat["goal"]) { g.chat["goal"].clone() } else { Value::Null },
             "pinned": truthy(&g.chat["pinned"]), "context": context,
             "learn": truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)(),
+            "loop": g.looping.as_ref().filter(|l| l.chat == js_string(&g.chat["id"])).map(|l| json!({ "text": l.text, "every": l.every, "runs": l.runs, "max": crate::schedule::LOOP_MAX_RUNS })).unwrap_or(Value::Null),
             "askTools": g.chat.get("askTools").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({})),
             // Beginn des laufenden Auftrags: Wer in einen Chat wechselt, der schon arbeitet, sieht die richtige Dauer
             "started": if self.running() { self.turn_started.load(Ordering::SeqCst) } else { 0 },
@@ -1192,6 +1205,15 @@ impl Agent {
         self.inner.lock().chat["goal"] = if text.is_empty() { Value::Null } else { json!({ "text": text, "done": false, "since": now_ms() }) };
         self.save();
         self.emit_changed();
+    }
+
+    /// Titel des offenen Chats setzen (geplante Aufgaben: «Geplant: …»); bleibt, auch nach der ersten Antwort
+    pub fn set_title(&self, title: &str) {
+        let mut g = self.inner.lock();
+        g.chat["title"] = json!(take_chars(title.trim(), 120));
+        if let Some(o) = g.chat.as_object_mut() {
+            o.shift_remove("titleAuto");
+        }
     }
 
     /// Lernmodus dieses Chats ein- oder ausschalten (/lernen). false: in den Einstellungen abgeschaltet
@@ -1723,8 +1745,86 @@ impl Agent {
     }
 
     pub fn stop(&self) {
+        // Stoppen beendet auch eine Wiederholung mit /loop
+        self.inner.lock().looping = None;
         if let Some(c) = self.controller.lock().as_ref() {
             c.cancel();
+        }
+        self.emit_changed();
+    }
+
+    /// /loop <Intervall> <Auftrag> (aus der Fork, ENTSCHEIDE E96): jetzt senden (oder nach dem laufenden Auftrag) und
+    /// danach alle `every` ms wieder, in diesem Chat, bis /loop aus, × oder Stopp, höchstens 50 Läufe.
+    pub fn start_loop(self: &Arc<Self>, text: &str, every: i64) -> Value {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return json!({ "ok": false, "reason": "Nach dem Intervall fehlt der Auftrag, zum Beispiel «/loop 10m Prüfe die Mails»." });
+        }
+        let id = rand::random::<u64>();
+        self.inner.lock().looping = Some(LoopState { id, chat: self.chat_id(), text: text.clone(), every, runs: 0 });
+        self.emit_changed();
+        if !self.running() {
+            self.loop_run(id);
+        }
+        json!({ "ok": true })
+    }
+
+    pub fn stop_loop(&self) {
+        self.inner.lock().looping = None;
+        self.emit_changed();
+    }
+
+    /// Einen Lauf der Wiederholung starten, wenn sie noch gilt
+    fn loop_run(self: &Arc<Self>, id: u64) {
+        let text = {
+            let mut g = self.inner.lock();
+            let chat = js_string(&g.chat["id"]);
+            match g.looping.as_mut() {
+                Some(l) if l.id == id && l.chat == chat => {
+                    l.runs += 1;
+                    l.text.clone()
+                }
+                _ => return,
+            }
+        };
+        self.send(&text, vec![], json!({}));
+    }
+
+    /// Nach einem Auftrag: nächsten Lauf planen (gestoppt oder Fehler: Wiederholung aus)
+    fn plan_loop(self: &Arc<Self>, stopped: bool, failed: bool) {
+        let next = {
+            let mut g = self.inner.lock();
+            let Some(l) = g.looping.clone() else { return };
+            if stopped || failed || l.chat != js_string(&g.chat["id"]) {
+                g.looping = None;
+                None
+            } else if l.runs >= crate::schedule::LOOP_MAX_RUNS {
+                g.looping = None;
+                Some(Err(l.runs))
+            } else {
+                Some(Ok(l))
+            }
+        };
+        match next {
+            None => {
+                if failed { self.notice("Wiederholung beendet, weil der Auftrag nicht geklappt hat."); }
+                self.emit_changed();
+            }
+            Some(Err(runs)) => {
+                self.notice(format!("Wiederholung beendet: {runs} Läufe sind das Höchste."));
+                self.emit_changed();
+            }
+            Some(Ok(l)) => {
+                let me = self.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(l.every.max(0) as u64)).await;
+                    // Läuft gerade etwas anderes (eine Eingabe der Person), danach
+                    while me.running() || me.undoing() {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
+                    me.loop_run(l.id);
+                });
+            }
         }
     }
 
@@ -1907,7 +2007,8 @@ impl Agent {
         // Nicht mehr angekommene Nachrichten zum Steuern gehen zurück ins Eingabefeld
         let steer_left = std::mem::take(&mut self.inner.lock().steer);
         self.save();
-        self.event(json!({ "type": "done", "stopped": signal.is_cancelled(), "failed": failed, "steerLeft": steer_left })); // main.js: danach im Hintergrund merken (memory.rs)
+        self.event(json!({ "type": "done", "stopped": signal.is_cancelled(), "failed": failed, "steerLeft": steer_left }));
+        self.plan_loop(signal.is_cancelled(), failed); // main.js: danach im Hintergrund merken (memory.rs)
         self.emit_changed();
         let (title_auto, turns) = {
             let g = self.inner.lock();
@@ -4839,5 +4940,23 @@ mod tests {
         assert_eq!(t2.agent.rewind_at(Some(first)).await["cancelled"], true, "ohne Ja bleibt alles");
         assert_eq!(t2.agent.messages().len(), 4);
         assert_eq!(t2.agent.rewind_at(Some(1)).await["ok"], false);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn loop_wiederholt_im_takt_bis_stopp() {
+        let t = make(Fake::new(vec![text("eins"), text("zwei"), text("drei"), text("vier")]), |_| {});
+        assert_eq!(t.agent.start_loop("", 60_000)["ok"], false);
+        assert_eq!(t.agent.start_loop("Wie spät?", 60_000)["ok"], true);
+        // erster Lauf sofort
+        for _ in 0..50 { tokio::task::yield_now().await; if !t.agent.running() && t.ask.requests().len() == 1 { break; } tokio::time::sleep(Duration::from_millis(1)).await; }
+        assert_eq!(t.ask.requests().len(), 1);
+        assert_eq!(t.agent.state()["loop"]["runs"], 1);
+        tokio::time::sleep(Duration::from_secs(61)).await;
+        for _ in 0..50 { tokio::task::yield_now().await; if !t.agent.running() && t.ask.requests().len() == 2 { break; } tokio::time::sleep(Duration::from_millis(1)).await; }
+        assert_eq!(t.ask.requests().len(), 2, "nach einer Minute wieder");
+        t.agent.stop_loop();
+        assert!(t.agent.state()["loop"].is_null());
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(t.ask.requests().len(), 2, "nach /loop aus nicht mehr");
     }
 }

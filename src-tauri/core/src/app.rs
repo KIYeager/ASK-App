@@ -460,6 +460,7 @@ impl App {
         }
         crate::portable::cleanup_old_versions();
         self.updater.start();
+        self.start_scheduler();
         // Geteilte Docs (ENTSCHEIDE E82) abgleichen; geänderte Docs der Oberfläche melden
         let me = self.me.clone();
         crate::docsync::start(move |project, rel| {
@@ -467,6 +468,98 @@ impl App {
                 a.send_ui("docs:sync", json!({ "projekt": project, "pfad": rel }));
             }
         });
+    }
+
+    /// Geplante Aufgaben (aus der Fork, ENTSCHEIDE E96): alle 30 Sekunden prüfen, was fällig ist
+    fn start_scheduler(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await; // erst nach dem Start
+            loop {
+                let Some(app) = me.upgrade() else { return };
+                app.run_due().await;
+                drop(app);
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+    }
+
+    async fn run_due(self: &Arc<Self>) {
+        let path = crate::schedule::file();
+        let mut list = crate::schedule::load_from(&path);
+        let now = crate::util::now_ms();
+        let due = crate::schedule::due(&list, now);
+        if due.is_empty() {
+            return;
+        }
+        let mut runs = Vec::new();
+        for (i, missed) in due {
+            let run = !missed || truthy(&list[i]["nachholen"]);
+            if run {
+                runs.push(list[i].clone());
+            }
+            crate::schedule::advance(&mut list[i], run, now);
+        }
+        // Zuerst speichern: Scheitert ein Lauf, läuft er nicht alle 30 Sekunden wieder
+        let _ = crate::schedule::save_to(&path, &list);
+        for task in runs {
+            if let Err(err) = self.run_scheduled(&task).await {
+                self.host.notify("ASK: Geplante Aufgabe", &format!("«{}» ist nicht gelaufen: {err}", str_of(&task, "name")), false, Box::new(|| {}));
+            }
+        }
+        self.send("schedule:changed", crate::schedule::for_ui(&crate::schedule::load_from(&path)));
+    }
+
+    /// Ein Lauf: neuer Chat «Geplant: <Name>» im Ordner der Aufgabe, im Hintergrund (eigenes Terminal, wenn ein
+    /// anderes Projekt offen ist)
+    async fn run_scheduled(self: &Arc<Self>, task: &Value) -> anyhow::Result<()> {
+        if self.ask.status()["state"] != "angemeldet" {
+            anyhow::bail!("nicht bei ASK angemeldet");
+        }
+        self.background_chat(&str_of(task, "ordner"), &format!("Geplant: {}", str_of(task, "name")), &str_of(task, "auftrag")).await
+    }
+
+    /// Neuer Chat im Hintergrund, der gleich mit `prompt` arbeitet. Der sichtbare Chat bleibt, wie er ist.
+    pub async fn background_chat(self: &Arc<Self>, folder: &str, title: &str, prompt: &str) -> anyhow::Result<()> {
+        let free = paths::is_free_dir(folder);
+        let folder = if free { Self::free_folder() } else {
+            let r = crate::folders::check_folder(folder, &crate::folders::FolderContext::system());
+            r.path.clone().filter(|_| r.ok).ok_or_else(|| anyhow::anyhow!("Den Ordner gibt es nicht mehr."))?
+        };
+        let rt = self.runtime(&folder);
+        if !free {
+            if rt.workspace.root() != folder {
+                rt.workspace.open(&folder)?;
+            }
+            if rt.terminal.state() != "läuft" {
+                let s = settings::load();
+                let origin = url::Url::parse(&str_of(&s, "askUrl")).map(|u| u.origin().ascii_serialization()).ok();
+                spawn(rt.terminal.start(StartOptions {
+                    folder: folder.clone(),
+                    preferred_port: None,
+                    origin,
+                    system_prompt: Some(read_instruction("systemprompt.md", &folder, "allgemein")),
+                    execute_description: Some(read_instruction("befehle.md", &folder, "allgemein")),
+                }));
+                for _ in 0..180 {
+                    if rt.terminal.state() == "läuft" {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                if rt.terminal.state() != "läuft" {
+                    anyhow::bail!("Das Terminal für {folder} startet nicht.");
+                }
+            }
+        }
+        let a = self.make_agent(&rt.folder, Some(&rt));
+        a.new_chat();
+        a.set_title(title);
+        rt.agents.lock().push(a.clone());
+        a.send(prompt, vec![], json!({}));
+        self.send("chat:groups-changed", Value::Null);
+        self.push_state();
+        Ok(())
     }
 
     /// Installierte App und einzelne EXE: Python einmal entpacken (ENTSCHEIDE E39), ohne den Start aufzuhalten.
@@ -816,6 +909,11 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "learnMode": s["learnMode"] != json!(false),
             "goalJudge": s["goalJudge"] != json!(false),
             "approveFiles": truthy(&s["approveFiles"]),
+            "tray": truthy(&s["tray"]),
+            // Für geplante Aufgaben (E96): wählbare Ordner
+            "projects": s["projects"].as_array().map(|a| a.iter().filter(|p| !paths::is_free_dir(&str_of(p, "folder"))).map(|p| json!({ "folder": p["folder"], "name": p["name"] })).collect::<Vec<_>>()).unwrap_or_default(),
+            "freeDir": paths::free_dir().to_string_lossy(),
+            "autostart": truthy(&s["autostart"]),
             "askTools": self.ask_tools.enabled(),
             "askToolList": self.ask_tools.ui_list(&self.current_model(), &self.agent().ask_tool_choice()),
             "memory": self.knowledge.memory_on(),
@@ -1914,6 +2012,9 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         Some(match channel {
             "chat:revert-file" => ("Datei auf den Stand vor dem Auftrag zurücksetzen?".into(), sarg(a, 1)),
             "file:rename" => ("Datei umbenennen?".into(), format!("{} → {}", sarg(a, 0), sarg(a, 1))),
+            "schedule:save" => ("Geplante Aufgabe speichern?".into(), crate::util::take_chars(&str_of(&arg(a, 0), "auftrag"), 300)),
+            "schedule:run" => ("Geplante Aufgabe jetzt ausführen?".into(), sarg(a, 0)),
+            "chat:loop" => ("Auftrag wiederholen?".into(), crate::util::take_chars(&sarg(a, 1), 300)),
             "chat:approve" => {
                 let (id, ans) = (sarg(a, 0), sarg(a, 1));
                 if ans != "yes" && ans != "always" && ans != "task" {
@@ -1930,6 +2031,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                     ("Stufe der Rückfragen ändern?".into(), String::new())
                 } else if v.get("reviewModel").is_some() {
                     ("Modell für die Prüfung ändern?".into(), js_string(&v["reviewModel"]))
+                } else if v.get("autostart").is_some() {
+                    ("Autostart mit Windows ändern?".into(), String::new())
                 } else {
                     return None;
                 }
@@ -2024,8 +2127,12 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(m) = v.get("reviewModel").and_then(Value::as_str) { patch.insert("reviewModel".into(), json!(crate::util::take_chars(m, 200))); }
                 if let Some(m) = v.get("helperModel").and_then(Value::as_str) { patch.insert("helperModel".into(), json!(crate::util::take_chars(m, 200))); }
                 // Schalter aus der Fork: Lernmodus erlaubt, Ziel-Prüfer
-                for key in ["learnMode", "goalJudge", "approveFiles"] {
+                for key in ["learnMode", "goalJudge", "approveFiles", "tray"] {
                     if let Some(b) = v.get(key).and_then(Value::as_bool) { patch.insert(key.into(), json!(b)); }
+                }
+                // Mit Windows starten (E96): Eintrag in der Registry, nur wenn er sich wirklich setzen liess
+                if let Some(b) = v.get("autostart").and_then(Value::as_bool) {
+                    if crate::autostart::set(b).is_ok() { patch.insert("autostart".into(), json!(b)); }
                 }
                 // Zahlen kommen aus einem Eingabefeld: auch als Text annehmen, immer in den erlaubten Bereich holen
                 let number = |key: &str| v.get(key).and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(|t| t.trim().parse::<f64>().ok()))).filter(|n| n.is_finite()).map(|n| n.round() as i64);
@@ -2206,6 +2313,44 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:file-diff" => agent.file_diff(&sarg(a, 0), &sarg(a, 1)).await,
             "chat:revert-file" => agent.revert_file(&sarg(a, 0), &sarg(a, 1)).await,
             "chat:review" => agent.review(&sarg(a, 0)),
+            // /loop (E96): Intervall als Text («10m»), dann der Auftrag
+            "chat:loop" => match crate::schedule::parse_interval(&sarg(a, 0)) {
+                Some(every) => agent.start_loop(&sarg(a, 1), every),
+                None => fail("Ungültiges Intervall. Beispiele: 90s, 10m, 2h (mindestens 1 Minute, höchstens 7 Tage)."),
+            },
+            "chat:loop-stop" => { agent.stop_loop(); Value::Null }
+            // Geplante Aufgaben (E96)
+            "schedule:list" => crate::schedule::for_ui(&crate::schedule::load_from(&crate::schedule::file())),
+            "schedule:save" => {
+                let path = crate::schedule::file();
+                let mut list = crate::schedule::load_from(&path);
+                let mut input = arg(a, 0);
+                // Läufe bleiben beim Ändern erhalten
+                if let Some(old) = list.iter().find(|t| t["id"] == input["id"]) {
+                    if input.get("letzterLauf").is_none() { input["letzterLauf"] = old["letzterLauf"].clone(); }
+                    input["erstellt"] = old["erstellt"].clone();
+                }
+                match crate::schedule::clean(&input, crate::util::now_ms()) {
+                    Ok(t) => {
+                        match list.iter().position(|x| x["id"] == t["id"]) { Some(i) => list[i] = t.clone(), None => list.push(t.clone()) }
+                        match crate::schedule::save_to(&path, &list) { Ok(()) => json!({ "ok": true, "task": t }), Err(e) => fail(e.to_string()) }
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            "schedule:remove" => {
+                let path = crate::schedule::file();
+                let mut list = crate::schedule::load_from(&path);
+                list.retain(|t| t["id"] != arg(a, 0));
+                json!(crate::schedule::save_to(&path, &list).is_ok())
+            }
+            "schedule:run" => {
+                let list = crate::schedule::load_from(&crate::schedule::file());
+                match list.iter().find(|t| t["id"] == arg(a, 0)) {
+                    Some(t) => match self.run_scheduled(t).await { Ok(()) => json!({ "ok": true }), Err(e) => fail(e.to_string()) },
+                    None => fail("Diese Aufgabe gibt es nicht mehr."),
+                }
+            }
             "github:status" => {
                 let folder = js_string(&settings::get("folder"));
                 let res: anyhow::Result<Value> = if folder.is_empty() || paths::is_free_dir(&folder) {

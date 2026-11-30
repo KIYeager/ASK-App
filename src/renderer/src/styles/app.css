@@ -1492,3 +1492,11 @@ button.docs-quote:hover { filter: brightness(.97); }
 .sw-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw-sub { font-size: 12px; }
 .sw-empty { padding: 10px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.form-grid .wide { grid-column: 1 / -1; }
+.form-grid input, .form-grid select, .form-grid textarea { font: inherit; padding: 5px 7px; }
+.form-grid .check-row { flex-direction: row; align-items: center; gap: 6px; }
+.weekdays { display: flex; gap: 6px; flex-wrap: wrap; }
+.schedule-list .off { opacity: .6; }
+.loop-bar { border-color: var(--accent, #0082B4); }

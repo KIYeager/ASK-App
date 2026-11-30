@@ -331,6 +331,14 @@ function mentionAt(text, caret) {
   return m ? { start: caret - m[2].length - 1, query: m[2] } : null;
 }
 
+// Takt von /loop lesbar: «90 s», «10 Min.», «2 Std.»
+function loopEvery(ms) {
+  if (ms % 86400000 === 0) return `${ms / 86400000} ${ms === 86400000 ? 'Tag' : 'Tage'}`;
+  if (ms % 3600000 === 0) return `${ms / 3600000} Std.`;
+  if (ms % 60000 === 0) return `${ms / 60000} Min.`;
+  return `${Math.round(ms / 1000)} s`;
+}
+
 const Composer = forwardRef(function Composer(props, ref) {
   const { state, chatId, free, running, block, fileBlock, goal, tasks, tasksLive, activity, runStarted, commands, pendingQuestion, pendingApproval,
     onSend, onStop, onAnswer, onGoalClear, setModel, setThinking, setWeb, notice, context, todoCollapsed, mode, setMode, autoEffort,
@@ -543,9 +551,9 @@ const Composer = forwardRef(function Composer(props, ref) {
       return;
     }
     // Befehle mit Argument (/abgabe <Datei>, /review [Fokus], /lernen [an|aus]): nur, wenn sie angeboten werden
-    const argCmd = /^\/(abgabe|review|lernen)(?:\s+([\s\S]*))?$/i.exec(t);
+    const argCmd = /^\/(abgabe|review|lernen|loop)(?:\s+([\s\S]*))?$/i.exec(t);
     if (argCmd && props.onArgCommand && commands.some((c) => c.cmd === `/${argCmd[1].toLowerCase()}`)) {
-      if (running && argCmd[1].toLowerCase() !== 'lernen') { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
+      if (running && !['lernen', 'loop'].includes(argCmd[1].toLowerCase())) { notice('Das geht erst, wenn der Auftrag fertig ist.'); return; }
       setText('');
       props.onArgCommand(argCmd[1].toLowerCase(), (argCmd[2] || '').trim());
       return;
@@ -670,6 +678,14 @@ const Composer = forwardRef(function Composer(props, ref) {
             <span id="goal-text" className="goal-text" title={goal.text}>{goal.text}</span>
             <span id="goal-state" className="goal-state" title={goal.summary || ''}>{goal.done ? '✓ erreicht' : running ? 'in Arbeit' : 'offen'}</span>
             <button id="goal-clear" type="button" className="icon-btn" title="Ziel aufheben (/goal aus)" aria-label="Ziel aufheben" onClick={onGoalClear}><Icon name="close" size={14} /></button>
+          </div>
+        ) : null}
+        {state.chat?.loop ? (
+          <div id="loop-bar" className="goal-bar loop-bar">
+            <Icon name="reload" size={14} /><span className="muted">Wiederholt alle {loopEvery(state.chat.loop.every)}:</span>
+            <span className="goal-text" title={state.chat.loop.text}>{state.chat.loop.text}</span>
+            <span className="goal-state">{state.chat.loop.runs} von {state.chat.loop.max}</span>
+            <button id="loop-off" type="button" className="icon-btn" title="Wiederholung beenden (/loop aus)" aria-label="Wiederholung beenden" onClick={() => props.onArgCommand?.('loop', 'aus')}><Icon name="close" size={14} /></button>
           </div>
         ) : null}
         {state.chat?.learn ? (

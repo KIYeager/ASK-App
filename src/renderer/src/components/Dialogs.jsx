@@ -8,7 +8,7 @@ import Tour from './Tour.jsx';
 import HelpDialog from './Help.jsx';
 import { MemoryDialog, SkillsDialog } from './Knowledge.jsx';
 import SettingsDialog, { CatalogDialog, ModPreviewDialog, ShortcutsDialog, SkillViewDialog } from './Settings.jsx';
-import { TrashDialog } from './Extras.jsx';
+import { ScheduleDialog, TrashDialog } from './Extras.jsx';
 
 function Dialog({ id, title, wide, full, children, actions, onClose }) {
   return (
@@ -449,6 +449,7 @@ export default function Dialogs({ state, dialog, setDialog, selected, startError
         onCompose={(t) => { setDialog(null); onCompose(t); }} /> : null}
       {name === 'shortcuts' ? <ShortcutsDialog onClose={close} /> : null}
       {name === 'trash' ? <TrashDialog onClose={close} /> : null}
+      {name === 'schedule' ? <ScheduleDialog state={state} onClose={close} /> : null}
       {name === 'help' ? <HelpDialog pane={dialog.pane} releasesUrl={state.releasesUrl} onClose={close}
         onPane={(pane) => setDialog({ ...dialog, pane })}
         onOpen={(target) => openFromHelp(target)}
