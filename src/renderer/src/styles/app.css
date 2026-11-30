@@ -409,19 +409,24 @@ button.work-head:hover { background: var(--hover); }
 .attach-row { display: flex; flex-wrap: wrap; gap: 6px; }
 #input { border: 0; outline: none; resize: none; background: none; width: 100%; line-height: 1.5; padding: 2px 0; max-height: 260px; font-size: 14.5px; }
 #input::placeholder { color: var(--dim); }
-.input-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.input-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+/* Rechte Gruppe: füllt den Rest der Zeile; unter 210 px Platz rutscht sie als Ganzes in die nächste Zeile */
+.input-tools-end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 210px; min-width: 0; }
 /* Schmaler Chat: Web, Denkaufwand und Modus nur als Symbol (Name im Tooltip), damit Modell und Senden in der Zeile bleiben */
 .composer { container-type: inline-size; }
 @container (max-width: 500px) {
   .input-tools .chip-label, .input-tools #ctx-text { display: none; }
-  .input-tools { gap: 2px; flex-wrap: nowrap; }
-  .input-tools .model-pick { min-width: 0; flex: 0 1 auto; }
-  .input-tools .model-pick select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+  .input-tools, .input-tools-end { gap: 2px; }
+  .input-tools-end { flex-basis: 150px; }
 }
-.model-pick { position: relative; display: inline-flex; align-items: center; color: var(--muted); }
-.model-pick select { appearance: none; border: 1px solid var(--line); border-radius: 999px; background: var(--pane); padding: 5px 26px 5px 12px; font-size: 12.5px; color: var(--text); max-width: 220px; cursor: pointer; }
-.model-pick select:hover { border-color: var(--line-2); }
-.model-pick .icon { position: absolute; right: 9px; pointer-events: none; }
+.model-pick { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 240px; padding: 5px 9px 5px 11px;
+  border-radius: 999px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.model-pick:hover:not(:has(select:disabled)) { background: var(--hover); color: var(--text); }
+.model-pick:has(select:focus-visible) { outline: 2px solid var(--acc); outline-offset: 2px; }
+.model-pick:has(select:disabled) { opacity: .45; cursor: default; }
+.model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-pick .icon { flex: none; }
+.model-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; font-size: 13px; }
 .send { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--acc); color: var(--acc-ink); display: grid; place-items: center; flex: none; }
 .send:hover:not(:disabled) { filter: brightness(1.08); }
 .send:disabled { opacity: .4; }
@@ -694,8 +699,6 @@ button.work-head:hover { background: var(--hover); }
 .chip { border-color: transparent; background: none; padding: 5px 9px; }
 .chip:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
 .chip.on { border-color: transparent; }
-.model-pick select { border-color: transparent; background-color: transparent; color: var(--muted); }
-.model-pick select:hover { background-color: var(--hover); border-color: transparent; color: var(--text); }
 
 .work { background: none; }
 .msg-actions { opacity: 0; transition: opacity .15s; }
@@ -782,7 +785,7 @@ button.work-head:hover { background: var(--hover); }
 .hit-top { display: flex; gap: 8px; min-width: 0; }
 .hit-folder { font-size: 11px; color: var(--dim); flex: none; }
 .hit-snippet { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ctx { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding: 0 4px; font-variant-numeric: tabular-nums; }
+.ctx { display: inline-flex; flex: none; white-space: nowrap; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding: 0 4px; font-variant-numeric: tabular-nums; }
 .ctx-ring { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--acc) var(--p), var(--line) 0); }
 .ctx.warn { color: var(--warn); }
 .ctx.warn .ctx-ring { background: conic-gradient(var(--warn) var(--p), var(--line) 0); }
