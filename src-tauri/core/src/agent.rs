@@ -3416,7 +3416,8 @@ mod tests {
 
     #[tokio::test]
     async fn werkzeug_aus_ask_und_datei_in_einem_auftrag() {
-        use crate::asktools::tests::{call as ask_call, mock, output, started, tools_for};
+        use crate::asktools::tests::{call as ask_call, exclusive, mock, output, started, tools_for};
+        let _global = exclusive().await;
         let owui = mock(vec![json!({ "done": false, "output": [ask_call("x1", "get_device", "{\"name\":\"llm-ps04\"}", "completed"),
             output("x1", "{\"ip\":\"10.20.30.44/24\",\"vlan\":\"120 Server\"}")] })], started()).await;
         let tools = Arc::new(tools_for(&owui).await);
