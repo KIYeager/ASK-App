@@ -96,10 +96,25 @@ function rowsOf(state, go, onVerbose, close) {
     { pane: 'darstellung', title: 'Farbschema', text: 'Hell, Dunkel oder wie in Windows eingestellt.', keywords: 'theme hell dunkel',
       control: <Segmented name="Farbschema" value={state.theme || 'system'} onChange={(theme) => api().setSettings({ theme })} options={[['system', 'System'], ['hell', 'Hell'], ['dunkel', 'Dunkel']]} /> },
     { pane: 'darstellung', title: 'Grösse', text: 'Ctrl + und Ctrl − vergrössern und verkleinern, Ctrl 0 setzt zurück.', keywords: 'zoom schrift' },
+    { pane: 'darstellung', title: 'Schrift im Chat', text: 'Grösse der Schrift in den Nachrichten und im Eingabefeld.', keywords: 'schriftgrösse font klein gross lesen',
+      control: <Segmented name="Schrift im Chat" value={state.prefs?.fontSize || 'normal'} onChange={(fontSize) => api().setPrefs({ fontSize })} options={[['klein', 'Klein'], ['normal', 'Normal'], ['gross', 'Gross']]} /> },
+    { pane: 'darstellung', title: 'Breite des Chats', text: 'Breit nutzt grosse Bildschirme besser, etwa für Tabellen und Code.', keywords: 'breit schmal spalte',
+      control: <Segmented name="Breite des Chats" value={state.prefs?.chatWidth || 'normal'} onChange={(chatWidth) => api().setPrefs({ chatWidth })} options={[['normal', 'Normal'], ['breit', 'Breit']]} /> },
+    { pane: 'darstellung', title: 'Akzentfarbe', text: 'Farbe von Knöpfen, Markierungen und deinen Nachrichten.', keywords: 'farbe akzent violett blau grün orange pink',
+      control: <Segmented name="Akzentfarbe" value={state.prefs?.accent || ''} onChange={(accent) => api().setPrefs({ accent })} options={[['', 'TF Blau'], ['violett', 'Violett'], ['blau', 'Blau'], ['gruen', 'Grün'], ['orange', 'Orange'], ['pink', 'Pink']]} /> },
     { pane: 'darstellung', title: 'Eigenes Aussehen', text: 'Farben, Schriften und Figuren über Mods ändern.',
       control: <button type="button" className="btn" onClick={() => go('settings', { pane: 'mods' })}>Mods …</button> },
     { pane: 'chat', title: 'Details zeigen', text: 'Gedanken und alle Arbeitsschritte zeigen (Ctrl+O).', keywords: 'ansicht ausführlich verbose',
       control: <Toggle id="pref-verbose" label="Details zeigen" checked={!!state.prefs?.verbose} onChange={onVerbose} /> },
+    { pane: 'chat', title: 'Senden mit', text: 'Enter sendet, Shift+Enter macht eine neue Zeile. Mit Ctrl+Enter macht Enter eine neue Zeile, gesendet wird mit Ctrl+Enter.', keywords: 'enter senden taste neue zeile',
+      control: <Segmented name="Senden mit" value={state.prefs?.sendKey || 'enter'} onChange={(sendKey) => api().setPrefs({ sendKey })} options={[['enter', 'Enter'], ['ctrl', 'Ctrl+Enter']]} /> },
+    { pane: 'chat', title: 'Schritte offen zeigen', text: 'Die Arbeitsschritte eines fertigen Auftrags aufgeklappt lassen (sonst ab vier Schritten eingeklappt).', keywords: 'schritte aufgeklappt details',
+      control: <Toggle id="pref-steps-open" label="Schritte offen zeigen" checked={!!state.prefs?.stepsOpen} onChange={(v) => api().setPrefs({ stepsOpen: v })} /> },
+    { pane: 'chat', title: 'Sicherungen behalten', text: 'So lange lassen sich Aufträge mit «Rückgängig» zurücksetzen. Länger braucht mehr Platz auf dem Laptop.', keywords: 'rückgängig sicherung backup tage aufbewahren',
+      control: <Segmented name="Sicherungen behalten" value={String(state.prefs?.backupDays || 14)} onChange={(v) => api().setPrefs({ backupDays: Number(v) })} options={[['7', '7 Tage'], ['14', '14 Tage'], ['30', '30 Tage']]} /> },
+    { pane: 'chat', title: 'Eigene Anweisungen', text: 'Was ASK immer beachten soll (z. B. «Antworte kurz», «Ich bin in der 3. Lehrjahr Informatik»), für alle Projekte und für dieses Projekt (/anweisungen).',
+      keywords: 'anweisungen instructions systemprompt immer beachten vorgaben',
+      control: <button type="button" id="settings-instructions" className="btn" onClick={() => go('instructions')}>Bearbeiten …</button> },
     { pane: 'chat', title: 'Aufgabenliste einklappen', text: 'Die Liste über dem Eingabefeld nach dem Auftrag einklappen.',
       control: <Toggle id="pref-todo" label="Aufgabenliste einklappen" checked={state.prefs?.todoCollapsed ?? true} onChange={(v) => api().setPrefs({ todoCollapsed: v })} /> },
     { pane: 'chat', title: 'Frühere Chats', text: 'ASK darf frühere Chats im selben Projekt durchsuchen und lesen (/chats).', keywords: 'verlauf',
@@ -107,6 +122,15 @@ function rowsOf(state, go, onVerbose, close) {
     { pane: 'chat', title: 'Interaktive Antworten', text: 'ASK darf Antworten mit Diagrammen, Quiz, Rechnern, Auswahlknöpfen und kleinen Programmen ohne Internet zeigen. Aus: nur Text.',
       keywords: 'intelligent ui interaktiv diagramm quiz rechner widget bausteine html',
       control: <Toggle id="pref-interactive" label="Interaktive Antworten" checked={!!state.interactiveUi} onChange={(v) => api().setInteractiveUi(v)} /> },
+    { pane: 'chat', title: 'Lernmodus', text: 'Mit /lernen gibt ASK in einem Chat Hinweise und Leitfragen statt fertiger Lösungen und ändert keine Dateien. Aus: /lernen gibt es nicht.',
+      keywords: 'lernen schule hinweise tutor lösung',
+      control: <Toggle id="pref-learn" label="Lernmodus erlauben" checked={state.learnMode !== false} onChange={(v) => api().setSettings({ learnMode: v })} /> },
+    { pane: 'chat', title: 'Vor jeder Dateiänderung fragen', text: 'ASK zeigt vor jedem Schreiben oder Ändern einer Datei, was sich ändert (+ und −). Du erlaubst, erlaubst alle in diesem Auftrag oder lehnst mit einem Hinweis ab. Gilt auch im Modus «Auto».',
+      keywords: 'diff vorschau rückfrage datei ändern erlauben',
+      control: <Toggle id="pref-approve-files" label="Vor jeder Dateiänderung fragen" checked={!!state.approveFiles} onChange={(v) => api().setSettings({ approveFiles: v })} /> },
+    { pane: 'chat', title: 'Ziel prüfen lassen', text: 'Meldet ASK bei /goal das Ziel als erreicht, prüft ein unabhängiger Prüfer, ob das stimmt (höchstens zweimal «noch nicht» pro Ziel).',
+      keywords: 'goal ziel prüfer kontrolle',
+      control: <Toggle id="pref-goal-judge" label="Ziel prüfen lassen" checked={state.goalJudge !== false} onChange={(v) => api().setSettings({ goalJudge: v })} /> },
     { pane: 'chat', title: 'Werkzeuge aus ASK',
       text: (state.askToolList || []).length
         ? `Dieselben Werkzeuge wie auf der Webseite von ASK: ${state.askToolList.map((t) => t.name).join(', ')}. Sie laufen auf dem Server von ASK und sehen keine Dateien des Projekts. Die Vorgaben des Modells sind von selbst an; weitere schaltest du im Eingabefeld unter «Werkzeuge» pro Chat ein.`
@@ -128,10 +152,21 @@ function rowsOf(state, go, onVerbose, close) {
       control: <button type="button" id="settings-memory" className="btn" onClick={() => go('memory')}>Ansehen …</button> },
     { pane: 'benachrichtigungen', title: 'Meldungen von Windows', text: 'Wenn ASK fertig ist oder etwas fragt und du in einem anderen Fenster bist.', keywords: 'benachrichtigung',
       control: <Toggle label="Benachrichtigungen" checked={state.prefs?.notify !== false} onChange={(v) => api().setPrefs({ notify: v })} /> },
+    { pane: 'benachrichtigungen', title: 'Im Hintergrund weiterlaufen', text: 'Das Kreuz schliesst nur das Fenster: ASK bleibt unten rechts im Infobereich, laufende Chats und geplante Aufgaben arbeiten weiter. «ASK beenden» im Menü des Symbols beendet ASK.',
+      keywords: 'tray infobereich hintergrund schliessen minimieren geplant',
+      control: <Toggle id="pref-tray" label="Im Hintergrund weiterlaufen" checked={!!state.tray} onChange={(v) => api().setSettings({ tray: v })} /> },
+    { pane: 'benachrichtigungen', title: 'Mit Windows starten', text: 'ASK startet beim Anmelden an Windows, mit «Im Hintergrund weiterlaufen» unsichtbar im Infobereich. Nützlich für geplante Aufgaben.',
+      keywords: 'autostart windows start anmelden geplant',
+      control: <Toggle id="pref-autostart" label="Mit Windows starten" checked={!!state.autostart} onChange={(v) => api().setSettings({ autostart: v })} /> },
+    { pane: 'benachrichtigungen', title: 'Geplante Aufgaben', text: 'Aufträge zu festen Zeiten oder in einem Takt, jeder Lauf in einem neuen Chat (/geplant).',
+      keywords: 'geplant zeitplan cron wiederholen täglich wöchentlich',
+      control: <button type="button" id="settings-schedule" className="btn" onClick={() => go('schedule')}>Öffnen …</button> },
     { pane: 'github', title: 'GitHub', text: 'Projekte von GitHub holen und hochladen, Branches und Pull Requests.',
       control: <button type="button" className="btn" onClick={() => go('github')}><Icon name="github" size={15} /> GitHub …</button> },
     { pane: 'ueber', title: `Version ${state.version}`, text: UPDATE_TEXT[u.state] || (u.enabled ? 'ASK sucht regelmässig nach neuen Versionen.' : 'Updates gibt es nur in der installierten App.'), keywords: 'update',
       control: u.enabled ? <button type="button" id="settings-update" className="btn" onClick={() => api().updateAction()}>Nach Updates suchen</button> : null },
+    { pane: 'ueber', title: 'Automatisch nach Updates suchen', text: 'Kurz nach dem Start und danach alle 6 Stunden. Aus: nur mit «Nach Updates suchen».', keywords: 'update automatisch prüfen',
+      control: <Toggle id="pref-auto-update" label="Automatisch nach Updates suchen" checked={state.prefs?.autoUpdate !== false} onChange={(v) => api().setPrefs({ autoUpdate: v })} /> },
     { pane: 'ueber', title: 'Beta-Versionen erhalten', text: 'Neue Funktionen früher ausprobieren. Beta-Versionen können Fehler haben.',
       control: <Toggle id="pref-beta" label="Beta-Versionen erhalten" checked={!!u.beta} onChange={(v) => api().setBetaUpdates(v, false)} /> },
     { pane: 'ueber', title: 'Einführung', text: 'Die kurze Tour durch ASK nochmals ansehen.', keywords: 'tour hilfe',
@@ -305,10 +340,10 @@ function SkillsPane({ state, go, onCompose }) {
   const own = (list || []).filter((s) => s.source !== 'standard');
   const std = (list || []).filter((s) => s.source === 'standard');
   const [msg, setMsg] = useState(null);
-  const importIt = async () => {
-    const r = await api().skillsImport();
+  const importIt = async (folder = false) => {
+    const r = await (folder ? api().skillsImportFolder() : api().skillsImport());
     if (r?.ok === false) setMsg({ bad: true, text: r.reason });
-    else if (r?.skill) setMsg({ text: `Skill «/${r.skill.slug}» importiert.` });
+    else if (r?.skill) setMsg({ text: `Skill «/${r.skill.slug}» importiert${r.files ? ` mit ${r.files} Zusatzdateien` : ''}.` });
   };
   return (
     <div className="s-section">
@@ -316,7 +351,8 @@ function SkillsPane({ state, go, onCompose }) {
       <div className="s-actions">
         <button type="button" className="btn primary" id="skills-new" onClick={() => go('skills', { slug: '' })}><Icon name="plus" size={14} /> Neuer Skill</button>
         <button type="button" className="btn" onClick={() => onCompose('/skill-erstellen ')}><Icon name="spark" size={14} /> Mit ASK erstellen</button>
-        <button type="button" className="btn" id="skills-import" onClick={importIt}>Importieren …</button>
+        <button type="button" className="btn" id="skills-import" onClick={() => importIt(false)}>Importieren …</button>
+        <button type="button" className="btn" id="skills-import-folder" title="Ordner mit SKILL.md und Zusatzdateien (Vorlagen, Skripte), wie bei Claude" onClick={() => importIt(true)}>Ordner importieren …</button>
       </div>
       <Message msg={msg} />
       <h3>Eigene Skills</h3>
@@ -406,7 +442,7 @@ function ModsPane({ state, go, onCompose }) {
 
 // ---------- Untere Dialoge ----------
 
-function SubDialog({ id, title, onClose, children, actions, wide = true }) {
+export function SubDialog({ id, title, onClose, children, actions, wide = true }) {
   return (
     <div id={id} className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
       <div className="dialog-head">
@@ -574,9 +610,9 @@ export function SkillViewDialog({ slug, onClose, onCopy }) {
 }
 
 export const SHORTCUTS = [
-  ['Chats', [['Ctrl+N', 'Neuer Chat'], ['Ctrl+W', 'Tab schliessen'], ['Ctrl+Tab', 'Nächster Tab'], ['Ctrl+Shift+Tab', 'Vorheriger Tab'], ['Ctrl+1 … 9', 'Zu Tab springen'], ['Ctrl+Shift+T', 'Geschlossenen Tab wieder öffnen']]],
+  ['Chats', [['Ctrl+K', 'Zu einem Chat oder Projekt springen'], ['Ctrl+N', 'Neuer Chat'], ['Ctrl+W', 'Tab schliessen'], ['Ctrl+Tab', 'Nächster Tab'], ['Ctrl+Shift+Tab', 'Vorheriger Tab'], ['Ctrl+1 … 9', 'Zu Tab springen'], ['Ctrl+Shift+T', 'Geschlossenen Tab wieder öffnen']]],
   ['Suchen', [['Ctrl+F', 'Im Chat suchen'], ['Enter', 'Nächster Treffer'], ['Shift+Enter', 'Vorheriger Treffer']]],
-  ['Eingabe', [['Enter', 'Senden (während eines Auftrags: einreihen)'], ['Shift+Enter', 'Neue Zeile'], ['/', 'Befehle und Skills'], ['@', 'Datei erwähnen'], ['Esc', 'Auftrag stoppen']]],
+  ['Eingabe', [['Enter', 'Senden (während eines Auftrags: ASK beim nächsten Schritt Bescheid geben)'], ['Alt+Enter', 'Während eines Auftrags: nach dem Auftrag senden'], ['Shift+Enter', 'Neue Zeile'], ['/', 'Befehle und Skills'], ['@', 'Datei erwähnen'], ['Esc', 'Auftrag stoppen']]],
   ['Ansicht', [['F1', 'Hilfe'], ['Ctrl+,', 'Einstellungen'], ['Ctrl+O', 'Details zeigen'], ['Ctrl+T', 'Aufgabenliste ein- und ausklappen'], ['Ctrl +', 'Grösser'], ['Ctrl −', 'Kleiner'], ['Ctrl+0', 'Normale Grösse']]],
   ['Mods und Fehler', [['Ctrl+Shift+M', 'Alle Mods ausschalten und neu laden'], ['Ctrl+R', 'ASK-Seite neu laden'], ['Ctrl+Shift+J', 'Entwicklertools der Oberfläche']]],
 ];

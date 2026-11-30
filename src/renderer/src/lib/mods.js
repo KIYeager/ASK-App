@@ -163,6 +163,14 @@ function apiFor(m) {
       schreiben: (key, value) => { try { localStorage.setItem(storageKey(m.id, key), JSON.stringify(value)); } catch { /* voll oder gesperrt */ } },
     }),
     dunkel: () => host.dark(),
+    // Eigene Anfrage an das Modell (aus der Fork): ohne Werkzeuge, nicht im Verlauf. Liefert den Text der Antwort.
+    modell: {
+      fragen: async (frage, { system = '', mitChat = false } = {}) => {
+        const res = await api().modAsk(m.id, String(frage ?? ''), String(system ?? ''), mitChat ? host.chat() : null);
+        if (!res?.ok) throw new Error(res?.reason || 'Keine Antwort von ASK.');
+        return res.text;
+      },
+    },
   });
 }
 

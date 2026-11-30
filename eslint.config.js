@@ -20,6 +20,11 @@ module.exports = [
     files: ['src/renderer/**/*.js', 'src/render/**/*.js'],
     languageOptions: { sourceType: 'script', globals: { ...globals.browser, module: 'readonly', renderMarkdown: 'readonly', pdfjsLib: 'readonly' } },
   },
+  // Klicktests der Oberfläche (tests/ui): Node mit Playwright, Code in page.evaluate läuft im Browser
+  {
+    files: ['tests/ui/**/*.mjs'],
+    languageOptions: { ecmaVersion: 2023, sourceType: 'module', globals: { ...globals.node, ...globals.browser } },
+  },
   // Oberfläche mit React und Vite (ENTSCHEIDE E42): ES-Module und JSX
   {
     files: ['src/renderer/src/**/*.{js,jsx,mjs}', 'vite.config.mjs'],

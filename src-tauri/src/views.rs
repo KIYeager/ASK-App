@@ -118,7 +118,16 @@ impl Views {
             _ => WebviewUrl::App("index.html".into()),
         };
         let main = window.clone();
-        let ui = WebviewBuilder::new(UI, ui_url)
+        let mut ui = WebviewBuilder::new(UI, ui_url);
+        // Nur ohne Installation (Debug-Build, End-to-End-Test, ENTSCHEIDE E98): DevTools-Protokoll der Oberfläche auf
+        // ASK_DEVTOOLS_PORT. Nicht über WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: Das gälte auch für die ASK-Seite und den
+        // Browser (eigene Datenordner), die sich dann um denselben Port streiten.
+        if !ask_core::paths::is_packaged() {
+            if let Some(port) = std::env::var("ASK_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+                ui = ui.additional_browser_args(&format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"));
+            }
+        }
+        let ui = ui
             // Dateien ins Fenster ziehen (Anhang im Chat, Kopieren in den Ordner): Tauri fängt hineingezogene Dateien
             // unter Windows sonst selbst ab, und in der Oberfläche kommt kein «drop» an. Seit dem Wechsel von Electron
             // tat das Hineinziehen darum nichts.
@@ -131,7 +140,10 @@ impl Views {
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
             .on_page_load(move |_wv, payload| {
                 if payload.event() == PageLoadEvent::Finished {
-                    let _ = main.show();
+                    // Autostart im Hintergrund (E96): erst zeigen, wenn die Person das Symbol anklickt
+                    if !crate::tray::START_HIDDEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        let _ = main.show();
+                    }
                 } else if let Some(core) = crate::shell().core_opt() {
                     // Oberfläche lädt neu: offene Dialoge gelten als abgebrochen
                     core.ui_reloading();

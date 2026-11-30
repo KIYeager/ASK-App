@@ -215,6 +215,8 @@ Nicht geschlossen: Die Kennzeichnung «Low» bleibt an jedem Ordner, der einmal 
 
 ## E34 Enter während eines Auftrags reiht ein
 
+*Geändert mit E93: Enter steuert jetzt, Alt+Enter reiht ein.*
+
 Bisher stoppte Enter einen laufenden Auftrag; wer eine Folgefrage tippte und Enter drückte, brach die Arbeit ab und schickte nichts. Jetzt reiht Enter eine Nachricht ein, die nach dem Auftrag von selbst hinausgeht. Gestoppt wird nur mit Esc oder ■; dann, nach einem Fehler und beim Wechsel des Chats steht die wartende Nachricht wieder im Eingabefeld, damit nichts ungewollt abgeschickt wird.
 
 Ordnerwechsel während eines Auftrags lehnt die App ab: Der laufende Auftrag schrieb seinen Chat sonst in den neuen Ordner. Mehrere Starts des Terminals kurz hintereinander laufen nacheinander, und nur der letzte startet wirklich; eine einzelne verpasste Probe gilt nicht mehr als Ausfall.
@@ -866,3 +868,70 @@ Tests: `asktools/tests.rs` mit einem Nachbau von Open WebUI 0.13.5. Er deckt ab:
 - Älteres Format mit Quellen.
 
 Dazu kommt `agent.rs` mit NetBox und Datei in einem Auftrag sowie dem Ausschalten im Chat. Von Hand: `docs/WERKZEUGE_TEST.md`.
+
+## E91 Lernmodus, Abgabe-Check, /review und Ziel-Prüfer (aus der Fork «ASK 2»)
+
+Die Fork `Lukas0923xcv/ASK-App` hat seit der Trennung einige Funktionen, die hier fehlten. Ihr Code lässt sich nicht übernehmen (andere Oberfläche, eigener Tauri-Umbau); die Funktionen sind hier neu geschrieben, die Logik in `core/src/modes.rs`.
+
+- **Lernmodus (/lernen):** pro Chat (`chat.learn`). Das Modell bekommt nur lesende Werkzeuge (`modes::READ_ONLY`) und einen eigenen Abschnitt im Systemprompt: Hinweise und Leitfragen statt fertiger Lösungen. Schreibt es trotzdem, lehnt `step` den Aufruf ab, wie im Planmodus. In den Einstellungen abschaltbar («Lernmodus erlauben», `learnMode`), dann gibt es den Befehl nicht und ein schon eingeschalteter Lernmodus gilt nicht mehr.
+- **Abgabe-Check (/abgabe <Datei>):** gilt nur für diese eine Eingabe (`check: "abgabe"` an der Nachricht). Nur lesend; die Antwort listet, was vor der Abgabe behoben werden muss. Anders als die Skills, die ein Dokument verbessern, ändert er nichts.
+- **/review [Fokus]:** ein Prüfer als Hilfsagent (E55) mit eigenem Systemprompt, ohne den Verlauf. Er bekommt den letzten Auftrag, die Schlussantwort und die Liste der geänderten Dateien (`changes` der Eingabe) und öffnet die Dateien selbst. Das Ergebnis steht als Karte wie eine Nebenfrage (E86, Rolle `btw`, `kind: review`) und geht nicht an das Modell des Chats. Anders als der Prüfer im Modus «Auto» (`review.rs`) bewertet er das Ergebnis, nicht einzelne Befehle.
+- **Ziel-Prüfer (/goal):** `goal_done` gilt erst, wenn ein unabhängiger Prüfer (Hilfsagent ohne Verlauf) «ERREICHT» schreibt. Sagt er «NOCH NICHT», gehen seine Gründe als Ergebnis von `goal_done` an das Modell, das weiterarbeitet. Höchstens zweimal pro Ziel (`goal.rejected`), danach gilt die Meldung des Modells, damit ein strenger oder kaputter Prüfer nichts endlos blockiert. Unklare Antworten des Prüfers gelten als erreicht. Abschaltbar («Ziel prüfen lassen», `goalJudge`).
+
+Tests: `modes.rs` (Urteil, Auftrag), `agent.rs` (Lernmodus, Abgabe nur für eine Eingabe, /review ohne Verlauf, zweimal «noch nicht»).
+
+## E92 Vorschau vor Dateiänderungen und mehrere Fragen in einer Karte
+
+- **Vorschau (+/−):** Fragt ASK vor `write_file` oder `edit_file`, zeigt die Rückfrage die Änderung als Zeilenvergleich (`core/src/diff.rs`, unveränderte Stellen bis auf drei Zeilen gekürzt, höchstens 200 Zeilen). Die Einstellung «Vor jeder Dateiänderung fragen» (`approveFiles`, aus) fragt bei jeder Dateiänderung, auch im Modus «Auto» und auch dort, wo die festen Regeln (E31) nicht fragen würden.
+- **Antworten:** Neu sind «Alle in diesem Auftrag» (`task`: diese Art Schritt fragt bis zum Ende des Auftrags nicht mehr, `allowed_turn`) und «Ablehnen mit Hinweis» (`no:<Text>`): Der Text geht als Ergebnis des abgelehnten Schritts an das Modell. «Immer in diesem Chat» bleibt.
+- **Mehrere Fragen:** `frage_stellen` nimmt mit `fragen` bis zu sechs Fragen auf einmal. Die Karte zeigt sie nacheinander (Weiter, Zurück, Überspringen); die Antworten gehen als ein nummerierter Text an das Modell, damit es nicht für jede Entscheidung einen eigenen Schritt braucht. Andere Chats lassen sich währenddessen weiter benutzen (E46).
+
+Tests: `diff.rs`, `agent.rs` (Vorschau, alle im Auftrag, Hinweis), `tests/chatmodel.test.js`.
+
+## E93 Steuern während der Arbeit, frühere Nachricht bearbeiten (aus der Fork)
+
+- **Steuern:** Enter während eines Auftrags hält ihn nicht an und reiht auch nicht mehr ein (E34). Die Nachricht geht beim nächsten Schritt an das Modell (`Agent::steer`), wie in Claude Code. Im Verlauf steht sie als Nachricht `auto` mit `note: steer`: Sie gehört zum laufenden Auftrag, ist also keine neue Eingabe (kein eigenes Rückgängig, kein Zeitstempel als Eingabe). War das Modell gerade fertig, geht der Auftrag mit der Nachricht weiter. Kommt sie nicht mehr an (Stopp, Fehler), steht sie wieder im Eingabefeld (`steerLeft` im Ereignis `done`). Einreihen wie bisher mit Alt+Enter und immer, wenn Anhänge dabei sind.
+- **Frühere Nachricht bearbeiten:** «Bearbeiten» und «Neu erzeugen» stehen unter jeder Eingabe, nicht nur der letzten (E36). `chat:rewind` nimmt die Zeit der Eingabe; alles danach fällt weg. Die Dateien kommen nach Rückfrage auf den Stand vor dieser Eingabe (die Sicherung dieser Eingabe). Hat sich an den Dateien nichts geändert, fragt ASK trotzdem, sobald spätere Aufträge wegfallen. «Neu erzeugen» sendet die Nachricht mit dem gerade gewählten Modell und Denkaufwand neu.
+
+Tests: `agent.rs` (Steuern während eines Werkzeugs und nach der Schlussantwort, frühere Nachricht mit und ohne Ja).
+
+## E94 Einzelne Dateien eines Auftrags, Dateiverwaltung, jedes Markdown als Doc (aus der Fork)
+
+- **Pro Datei:** Unter einem Auftrag klappt «Dateien» die Liste aller geänderten Dateien auf. «Änderung ansehen» vergleicht die Datei in der Sicherung vor dem Auftrag mit jetzt (`chat:file-diff`, `diff.rs`), «Zurücksetzen» holt nur diese Datei zurück (`Snapshots::restore_file`; war sie neu, wird sie gelöscht). Das Modell erfährt es wie bei «Rückgängig» (Hinweis im Verlauf); in der Liste steht die Datei dann als «zurückgesetzt» (`changes.reverted`). Läuft Mod-Code, bestätigt Windows das Zurücksetzen (E72).
+- **Dateiverwaltung im Reiter «Dateien»:** Rechtsklick: Umbenennen (auch F2), Löschen (auch Entf, mit Rückfrage; endgültig, nicht in den Papierkorb), Herunterladen (Kopie nach «Downloads»), Als Doc öffnen. «+» legt einen Ordner an. Nie der Projektordner selbst und nie `.ask`. Dateien lassen sich aus der Liste in den Explorer oder andere Programme ziehen (`DownloadURL` von WebView2).
+- **Markdown als Doc:** `docs::doc_rel` nimmt einen Pfad mit Ordner, der auf `.md` endet, wie er ist; nur ein blosser Name gehört nach `docs/`. Neue Docs (`doc_erstellen`) entstehen weiter unter `docs/`, und die Liste der Docs zeigt nur `docs/`.
+
+Tests: `snapshot.rs` (eine Datei ansehen und zurücksetzen), `workspace.rs` (umbenennen, löschen, Ordner, nie `.ask`), `docs.rs` (Pfade).
+
+## E95 Archiv, Papierkorb und Ctrl+K (aus der Fork)
+
+- **Archiv:** «Archivieren» im Menü eines Chats setzt `archived` im Chat (wie `pinned`, ein archivierter Chat verliert das Anheften). In der Seitenleiste steht er dann nur unter «Archiv (n)» am Ende seiner Gruppe; die Suche und Ctrl+K finden ihn trotzdem. Der offene Chat bleibt sichtbar, auch archiviert.
+- **Papierkorb:** «Löschen» verschiebt den Chat mit Anhängen, Skripten und Zwischendateien nach `%APPDATA%\ASK\papierkorb\<Zeit>_<id>\` (`trash.rs`), ausserhalb der Projekte: Das Modell sieht ihn dort nicht, und ein gelöschter Projektordner nimmt ihn nicht mit. Im Benutzermenü «Papierkorb» lässt er sich 30 Tage lang wiederherstellen (in seinen Ordner, wenn es ihn noch gibt) oder endgültig löschen. Ältere Einträge löscht ASK beim Öffnen des Papierkorbs.
+- **Ctrl+K:** unscharfe Suche über Projekte und Chats (`lib/switcher.mjs`): alle Zeichen der Reihe nach, zusammenhängend und am Wortanfang zählt mehr, Umlaute und ß gleich wie ohne. Ohne Suche die letzten Chats. Enter öffnet, Esc schliesst.
+
+Tests: `trash.rs`, `tests/switcher.test.js`.
+
+## E96 Hintergrundmodus, Autostart, geplante Aufgaben und /loop (aus der Fork)
+
+- **Hintergrundmodus** (Einstellung «Im Hintergrund weiterlaufen», `tray`, aus): Das Kreuz versteckt das Fenster statt ASK zu beenden (`src-tauri/src/tray.rs`). Ein Symbol im Infobereich öffnet ASK wieder (Klick) oder beendet es («ASK beenden»: Aufträge stoppen und speichern wie beim normalen Beenden). Beim ersten Verstecken sagt eine Meldung von Windows, dass ASK weiterläuft. Ein zweiter Start holt das versteckte Fenster nach vorne.
+- **Mit Windows starten** (`autostart`): Eintrag «ASK» unter `HKCU\…\CurrentVersion\Run` mit `--minimiert` (`autostart.rs`, über `reg.exe`). Mit Hintergrundmodus startet ASK dann unsichtbar im Infobereich, sonst normal. Gespeichert wird die Einstellung nur, wenn der Eintrag geklappt hat.
+- **Geplante Aufgaben** (/geplant, Einstellungen → Benachrichtigungen): wöchentlich (Uhrzeit, Wochentage), einmal (Datum, Uhrzeit) oder in einem Takt (5 Minuten bis 7 Tage), gespeichert in `%APPDATA%\ASK\geplant.json` (`schedule.rs`). Alle 30 Sekunden prüft ASK, was fällig ist. Jeder Lauf beginnt einen neuen Chat «Geplant: <Name>» in seinem Ordner, im Hintergrund wie ein paralleler Chat (E46); ist ein anderes Projekt offen, startet ASK dafür ein eigenes Terminal. Ein Lauf, der mehr als 10 Minuten verpasst ist (ASK war zu), läuft nur mit «Verpasste Läufe nachholen», sonst rückt die Aufgabe auf den nächsten Termin. Nach einer einmaligen Aufgabe ist sie aus. Ohne Anmeldung bei ASK läuft nichts; eine Meldung von Windows sagt das.
+- **/loop <Takt> <Auftrag>:** im offenen Chat, jetzt (oder nach dem laufenden Auftrag) und danach alle `Takt` (`90s`, `10m`, `2h`, `1d`; mindestens 1 Minute, höchstens 7 Tage), höchstens 50 Läufe. Endet mit /loop aus, dem × über dem Eingabefeld, Stopp, einem Fehler oder dem Wechsel in einen anderen Chat. Läuft gerade eine Eingabe der Person, wartet der nächste Lauf darauf. Nicht gespeichert: Nach einem Neustart ist die Wiederholung weg (dafür gibt es geplante Aufgaben).
+- Läuft Mod-Code, bestätigt Windows das Speichern oder Ausführen einer geplanten Aufgabe, /loop und den Autostart (E72).
+
+Tests: `schedule.rs` (Termine, verpasst, Eingaben, Takt), `agent.rs` (/loop mit angehaltener Zeit), `autostart.rs`.
+
+## E97 Eigene Anweisungen, Modellaufruf für Mods, Skills als Ordner, weitere Einstellungen (aus der Fork)
+
+- **Eigene Anweisungen** (/anweisungen, Einstellungen → Chat): ein Text für alle Projekte (Einstellung `instructions`) und einer pro Projekt (`.ask/anweisungen.md`), je höchstens 8000 Zeichen. Beide stehen bei jeder Anfrage gleich nach dem Systemprompt der App, vor den Projektnotizen. Anders als die Projektnotizen schreibt das Modell sie nicht selbst. Läuft Mod-Code, bestätigt Windows das Ändern (E72): Ein Mod könnte sonst dem Modell Anweisungen unterschieben.
+- **`ASK.modell.fragen(frage, { system, mitChat })`** für Mods: eine eigene Anfrage an das gewählte Modell (`mods:ask`), ohne Werkzeuge, nicht im Verlauf, nur für eingeschaltete Mods, höchstens 20 pro Minute für alle Mods zusammen. Damit lassen sich KI-Funktionen als Mod bauen (Tutor, Zusammenfassung in einem Panel). Ändern, senden oder ausführen kann ein Mod damit nichts.
+- **Skills als Ordner:** Ein Skill darf neben `SKILL.md` Zusatzdateien haben (Vorlagen, Skripte, Beispiele; höchstens 200 Dateien und 20 MB), wie in Claude. Sie kommen mit aus Katalogen (der ganze Ordner) und mit «Ordner importieren …». Liest das Modell den Skill (`skill_lesen`), kopiert ASK sie nach `.ask/skill-dateien/<name>/` im Projekt und nennt die Pfade; so funktionieren Skills mit Skripten (etwa aus anthropics/skills) ohne Änderung. Einen Skill im Editor zu speichern lässt die Zusatzdateien, wie sie sind.
+- **Einstellungen:** Schrift im Chat (klein, normal, gross), Breite des Chats (normal, breit), Akzentfarbe (TF Blau, Violett, Blau, Grün, Orange, Pink), Senden mit Enter oder Ctrl+Enter, Schritte offen zeigen, Sicherungen 7, 14 oder 30 Tage behalten (bisher fest 14), automatisch nach Updates suchen (abschaltbar; «Nach Updates suchen» geht immer). Alle in `prefs`, nur bekannte Werte.
+- Die neuen Befehle (`lernen abgabe review loop geplant anweisungen btw quellen`) sind für Skills und Mods gesperrt.
+
+Tests: `skills.rs` (Zusatzdateien), `tests/mods.test.js` (Anleitung).
+
+## E98 Klicktests der Oberfläche und End-to-End-Test der gebauten App (aus der Fork)
+
+- **Klicktests** (`tests/ui`, `npm run test:ui`, CI-Job «Klicktests der Oberfläche»): Vite mit der Attrappe (`src/renderer/src/dev/mockApi.js`) und Chromium über Playwright. Die Attrappe merkt sich jeden Aufruf (`window.__mockCalls`); die Tests klicken wie eine Person und prüfen, was die Oberfläche aufruft. 15 Tests für die Funktionen aus E91 bis E97. Gleich beim ersten Lauf fanden sie einen Absturz beim Start (die Befehlsliste las den Zustand, bevor er geladen war).
+- **End-to-End unter Windows** (`tests/e2e/tauri-smoke.js`, CI-Job «End-to-End (Windows, gebaute App)»): `npx tauri build --debug --no-bundle`, dann startet der Test die App gegen den Nachbau von ASK (`mock-ask.js`, mit Prüfern und Abläufen für die neuen Funktionen) und steuert sie über das DevTools-Protokoll von WebView2. Den Port öffnet nur ein Build ohne Installation mit `ASK_DEVTOOLS_PORT`, und nur für die Oberfläche: Mit `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` hätten auch die ASK-Seite und der Browser (eigene Datenordner) denselben Port verlangt, und der erste Lauf in der CI kam nie an die Oberfläche. Geprüft: Start, Anmeldung, Terminal, ein Auftrag mit Befehl und Datei, eine Datei ansehen und zurücksetzen, /review, Lernmodus, Abgabe-Check, mehrere Fragen, Steuern, Ziel-Prüfer mit einer Absage, Vorschau vor einer Dateiänderung, /loop und eine geplante Aufgabe. Damit gibt es wieder einen automatischen Test der echten App; `packaged-test.js` und `portable-test.js` aus der Electron-Zeit bleiben für Installer und einzelne EXE.

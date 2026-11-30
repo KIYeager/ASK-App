@@ -140,7 +140,7 @@ export function fromTranscript(items, running = false) {
   let m = emptyChat();
   let turn = null;
   for (const item of items || []) {
-    if (item.role === 'auto') m = add(m, { k: 'auto' });
+    if (item.role === 'auto') m = add(m, item.steer ? { k: 'auto', steer: item.steer } : { k: 'auto' });
     else if (item.role === 'undo') m = add(m, { k: 'notice', icon: 'undo', text: item.text, redo: item.redo || null, redone: !!item.redone });
     else if (item.role === 'redo') m = add(m, { k: 'notice', icon: 'redo', redoNote: true, text: item.text });
     // Gespeicherte Hinweise und Fehler eines Auftrags (auch «ab hier zusammengefasst»): Wer den Chat später öffnet,
@@ -163,7 +163,7 @@ export function fromTranscript(items, running = false) {
     } else if (item.role === 'btw') {
       // Gespeichert wird sie erst nach der Antwort (am Ende): zum Auftrag, der beim Fragen lief (after: Zeit seiner Eingabe)
       const owner = item.after ? m.entries.find((e) => e.k === 'user' && e.time === item.after) : null;
-      m = upsertBtw(m, item.id || `btw-${m.seq}-${(m.btw || []).length}`, { question: item.question || '', text: item.answer || '', error: item.error || '', done: true, time: item.time || 0, ...(owner ? { turn: owner.key } : {}) }, true);
+      m = upsertBtw(m, item.id || `btw-${m.seq}-${(m.btw || []).length}`, { question: item.question || '', text: item.answer || '', error: item.error || '', done: true, time: item.time || 0, kind: item.kind || '', ...(owner ? { turn: owner.key } : {}) }, true);
     }
   }
   // Werkzeuge ohne Ergebnis (App beendet während des Schritts)
@@ -185,8 +185,8 @@ export function loadChat(items, running = false, pending = []) {
 export function applyEvent(model, ev) {
   switch (ev.type) {
     case 'user':
-      if (ev.auto) return add(model, { k: 'auto' });
-      return add({ ...model, turnStats: [] }, { k: 'user', text: ev.text || '', attachments: ev.attachments || [], time: Date.now() });
+      if (ev.auto) return add(model, ev.steer ? { k: 'auto', steer: ev.text || '' } : { k: 'auto' });
+      return add({ ...model, turnStats: [] }, { k: 'user', text: ev.text || '', attachments: ev.attachments || [], time: ev.time || Date.now() });
     case 'assistant-start':
       return { ...model, webSearch: !!ev.webSearch };
     case 'reasoning': {
@@ -218,7 +218,7 @@ export function applyEvent(model, ev) {
     }
     case 'question': {
       const i = findIndex(model, (e) => e.k === 'tool' && e.id === ev.id);
-      const question = { frage: ev.frage, optionen: ev.optionen || [], mehrfach: !!ev.mehrfach, open: true };
+      const question = { frage: ev.frage, optionen: ev.optionen || [], mehrfach: !!ev.mehrfach, open: true, ...(Array.isArray(ev.fragen) && ev.fragen.length > 1 ? { fragen: ev.fragen } : {}) };
       return i < 0 ? add(model, { ...toolEntry({ id: ev.id, name: QUESTION, label: 'Frage', detail: ev.frage }), question })
         : update(model, i, { question });
     }
@@ -230,7 +230,7 @@ export function applyEvent(model, ev) {
       // Dieselbe Rückfrage nur einmal (beim Wechsel in einen Chat kann sie mit dem Verlauf und als Ereignis kommen):
       // Eine zweite Karte bliebe für immer offen
       if (model.entries.some((e) => e.k === 'approval' && e.id === ev.id)) return model;
-      return add(model, { k: 'approval', id: ev.id, title: ev.title, detail: ev.detail || '', reason: ev.reason || '', reviewed: !!ev.reviewed, answer: null });
+      return add(model, { k: 'approval', id: ev.id, title: ev.title, detail: ev.detail || '', reason: ev.reason || '', reviewed: !!ev.reviewed, answer: null, ...(ev.diff ? { diff: ev.diff } : {}) });
     case 'approval-end': {
       const i = findIndex(model, (e) => e.k === 'approval' && e.id === ev.id);
       return i < 0 ? model : update(model, i, { answer: ev.answer || 'no' });
@@ -265,7 +265,7 @@ export function applyEvent(model, ev) {
     }
     // Nebenfrage (E86): live gestreamt neben dem Auftrag; das Ende bringt Frage und Antwort noch einmal mit, falls der
     // Chat inzwischen neu geladen wurde
-    case 'btw-start': return upsertBtw(model, ev.id, { question: ev.question || '', time: ev.time || 0 }, true);
+    case 'btw-start': return upsertBtw(model, ev.id, { question: ev.question || '', time: ev.time || 0, kind: ev.kind || '' }, true);
     case 'btw-delta': return upsertBtw(model, ev.id, (b) => ({ text: b.text + (ev.text || '') }), false);
     case 'btw-end': return upsertBtw(model, ev.id, (b) => ({ question: b.question || ev.question || '', time: b.time || ev.time || 0,
       text: ev.error ? b.text : (ev.text ?? b.text), error: ev.error || '', done: true }), true);
@@ -457,4 +457,9 @@ export function groupTitle(entries) {
   if (lists) parts.push(`${lists} Ordner angesehen`);
   if (searches) parts.push(`${searches} ${searches === 1 ? 'Suche' : 'Suchen'}`);
   return parts.join(', ');
+}
+
+// Antworten einer Karte mit mehreren Fragen (frage_stellen mit fragen) als ein Text für das Modell
+export function joinAnswers(fragen, answers) {
+  return fragen.map((f, i) => `${i + 1}. ${f.frage}\n→ ${answers[i] ? answers[i] : '(übersprungen)'}`).join('\n');
 }

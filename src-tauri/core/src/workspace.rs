@@ -472,6 +472,70 @@ impl Workspace {
         Ok(done)
     }
 
+    /// Dateiverwaltung im Reiter «Dateien» (aus der Fork): umbenennen, löschen, neuer Ordner.
+    /// Nie der Projektordner selbst und nie `.ask` (Chats, Anhänge, Notizen).
+    fn managed(&self, rel: &str) -> Result<PathBuf> {
+        let root = dunce::canonicalize(self.root()).map_err(|_| anyhow::anyhow!("Kein Projekt offen."))?;
+        let full = self.resolve(rel).ok_or_else(|| anyhow::anyhow!("Die Datei liegt nicht im Projekt oder ist nicht mehr da."))?;
+        let r = rel_of(&root, &full).replace('\\', "/");
+        if full == root || r.is_empty() {
+            bail!("Der Projektordner selbst lässt sich hier nicht ändern.");
+        }
+        if r == ".ask" || r.starts_with(".ask/") {
+            bail!("Der Ordner .ask gehört ASK (Chats, Anhänge, Notizen) und lässt sich hier nicht ändern.");
+        }
+        Ok(full)
+    }
+
+    fn plain_name(name: &str) -> Result<String> {
+        let name = name.trim().trim_end_matches(['.', ' ']).to_string();
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || name.chars().any(char::is_control) {
+            bail!("Ungültiger Name. Nicht erlaubt sind / \\ : * ? \" < > |");
+        }
+        let stem = name.split('.').next().unwrap_or("").to_uppercase();
+        if ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"].contains(&stem.as_str()) {
+            bail!("Diesen Namen erlaubt Windows nicht.");
+        }
+        Ok(name)
+    }
+
+    /// Umbenennen im selben Ordner; liefert den neuen relativen Pfad
+    pub fn rename(&self, rel: &str, new_name: &str) -> Result<String> {
+        let full = self.managed(rel)?;
+        let name = Self::plain_name(new_name)?;
+        let target = full.parent().ok_or_else(|| anyhow::anyhow!("Kein Ordner."))?.join(&name);
+        // Nur Gross-/Kleinschreibung geändert: unter Windows derselbe Pfad, das ist erlaubt
+        if target.exists() && target.to_string_lossy().to_lowercase() != full.to_string_lossy().to_lowercase() {
+            bail!("«{name}» gibt es in diesem Ordner schon.");
+        }
+        std::fs::rename(&full, &target)?;
+        Ok(rel_of(&dunce::canonicalize(self.root())?, &target))
+    }
+
+    /// Datei oder Ordner (mit Inhalt) löschen. Die Rückfrage stellt app.rs.
+    pub fn remove(&self, rel: &str) -> Result<()> {
+        let full = self.managed(rel)?;
+        if full.is_dir() { std::fs::remove_dir_all(&full)? } else { std::fs::remove_file(&full)? }
+        Ok(())
+    }
+
+    /// Neuer Ordner in `rel_dir` (leer: Projektordner); liefert den relativen Pfad
+    pub fn mkdir(&self, rel_dir: &str, name: &str) -> Result<String> {
+        let root = dunce::canonicalize(self.root()).map_err(|_| anyhow::anyhow!("Kein Projekt offen."))?;
+        let dir = if rel_dir.is_empty() { root.clone() } else { self.resolve(rel_dir).filter(|d| d.is_dir()).ok_or_else(|| anyhow::anyhow!("Ordner nicht gefunden."))? };
+        let r = rel_of(&root, &dir).replace('\\', "/");
+        if r == ".ask" || r.starts_with(".ask/") {
+            bail!("Im Ordner .ask legt nur ASK etwas an.");
+        }
+        let name = Self::plain_name(name)?;
+        let target = dir.join(&name);
+        if target.exists() {
+            bail!("«{name}» gibt es in diesem Ordner schon.");
+        }
+        std::fs::create_dir(&target)?;
+        Ok(rel_of(&root, &target))
+    }
+
     /// Absoluter Pfad zu einer Datei im Arbeitsordner, oder `None`, wenn sie ausserhalb liegt.
     pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
         let root = self.root();
@@ -538,6 +602,25 @@ mod tests {
 
     fn paths(v: &[Value]) -> Vec<String> {
         v.iter().map(|e| e["path"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn umbenennen_loeschen_neuer_ordner_nie_ausserhalb_und_nie_ask() {
+        let (d, w) = project();
+        let neu = w.rename("ausgaben.csv", "kosten.csv").unwrap();
+        assert_eq!(neu, "kosten.csv");
+        assert!(d.path().join("kosten.csv").exists() && !d.path().join("ausgaben.csv").exists());
+        assert!(w.rename("kosten.csv", "bilder").is_err(), "gibt es schon");
+        assert!(w.rename("kosten.csv", "a/b.csv").is_err());
+        assert!(w.rename("kosten.csv", "NUL.txt").is_err());
+        assert!(w.rename(".ask/geheim.json", "x.json").is_err());
+        assert!(w.remove(".ask").is_err());
+        assert!(w.remove("").is_err() && w.remove("..").is_err());
+        let ordner = w.mkdir("bilder", "neu").unwrap();
+        assert_eq!(ordner.replace('\\', "/"), "bilder/neu");
+        assert!(w.mkdir(".ask", "x").is_err());
+        w.remove("bilder").unwrap();
+        assert!(!d.path().join("bilder").exists());
     }
 
     #[test]

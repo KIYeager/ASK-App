@@ -11,6 +11,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   const [allFree, setAllFree] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(() => new Set()); // Gruppen, deren «Archiv» offen ist
   const [profile, setProfile] = useState(null); // Menü am Profil: { x, y }
   const [menu, setMenu] = useState(null); // { folder, chat, x, y }
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -56,6 +57,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
       { icon: 'bolt', label: 'Skills', run: () => onOpen({ name: 'settings', pane: 'skills' }) },
       { icon: 'puzzle', label: 'Mods', hint: state.modsCode ? 'Code an' : '', run: () => onOpen({ name: 'settings', pane: 'mods' }) },
       { icon: 'pin', label: 'Gedächtnis', run: () => onOpen({ name: 'memory' }) },
+      { icon: 'trash', label: 'Papierkorb', run: () => onOpen({ name: 'trash' }) },
       { icon: 'github', label: 'GitHub', run: () => onOpen({ name: 'github' }) },
       { separator: true },
       { icon: 'help', label: 'Hilfe', hint: 'F1', run: () => onOpen({ name: 'help' }) },
@@ -87,11 +89,15 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   const projectGroups = groups.filter((g) => !g.free);
   const busyIn = (g) => runningChats.some((r) => r.folder && r.folder.toLowerCase() === g.folder.toLowerCase());
   // Chats einer Gruppe: der sichtbare, noch leere Chat steht als «Neuer Chat» zuoberst; die Suche filtert nach Titel
+  // Archivierte Chats (aus der Fork) stehen nur unter «Archiv (n)»; die Suche findet sie trotzdem.
+  // Der offene Chat bleibt sichtbar, auch wenn er archiviert ist.
   const chatsOf = (g) => {
-    let chats = g.chats;
-    if (g.current && chatId && !chats.some((c) => c.id === chatId)) chats = [{ id: chatId, title: 'Neuer Chat', updated: Date.now(), count: 0, placeholder: true }, ...chats];
+    let chats = g.chats.filter((c) => q || !c.archived || (g.current && c.id === chatId));
+    if (g.current && chatId && !g.chats.some((c) => c.id === chatId)) chats = [{ id: chatId, title: 'Neuer Chat', updated: Date.now(), count: 0, placeholder: true }, ...chats];
     return q ? chats.filter((c) => !c.placeholder && c.title.toLowerCase().includes(q)) : chats;
   };
+  const archivedOf = (g) => (q ? [] : g.chats.filter((c) => c.archived && !(g.current && c.id === chatId)));
+  const toggleArchive = (folder) => setArchiveOpen((s) => { const n = new Set(s); if (n.has(folder)) n.delete(folder); else n.add(folder); return n; });
   const chatRow = (g, c) => {
     const active = g.current && c.id === chatId;
     if (renamingChat && renamingChat.folder === g.folder && renamingChat.id === c.id) {
@@ -193,6 +199,14 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
                 <ul className="chat-items">
                   {g.missing ? <li className="chat-empty">Ordner nicht gefunden</li>
                     : chats.length ? chats.map((c) => chatRow(g, c)) : <li className="chat-empty">Noch keine Chats</li>}
+                  {archivedOf(g).length ? (
+                    <li className="chat-archive">
+                      <button type="button" className="link archive-toggle" aria-expanded={archiveOpen.has(g.folder)} onClick={() => toggleArchive(g.folder)}>
+                        <Icon name={archiveOpen.has(g.folder) ? 'chevDown' : 'chevRight'} size={12} /> Archiv ({archivedOf(g).length})
+                      </button>
+                      {archiveOpen.has(g.folder) ? <ul className="chat-items archived">{archivedOf(g).map((c) => chatRow(g, c))}</ul> : null}
+                    </li>
+                  ) : null}
                 </ul>
               ) : null}
             </section>
@@ -223,6 +237,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
         runningChats.some((r) => r.id === menu.chat.id) ? { label: 'Stoppen', run: () => api().chatStopChat(menu.folder, menu.chat.id) } : null,
         { label: 'Umbenennen', run: () => setRenamingChat({ folder: menu.folder, id: menu.chat.id }) },
         { label: menu.chat.pinned ? 'Nicht mehr anheften' : 'Anheften', run: async () => { await api().chatPin(menu.folder, menu.chat.id, !menu.chat.pinned); onRefresh?.(); } },
+        { label: menu.chat.archived ? 'Aus dem Archiv holen' : 'Archivieren', run: async () => { await api().chatArchive(menu.folder, menu.chat.id, !menu.chat.archived); onRefresh?.(); } },
         // In ein anderes Projekt oder zu den Chats ohne Projekt (E78); nicht, solange der Chat arbeitet
         moveTargets(menu.folder).length ? { label: 'Verschieben nach', enabled: !isBusy(menu.chat.id), submenu: moveTargets(menu.folder).map((g) => ({
           label: g.free ? 'Chats (ohne Projekt)' : g.name, swatch: g.free ? undefined : g.color, run: () => moveChat(menu.folder, menu.chat.id, g.folder) })) } : null,

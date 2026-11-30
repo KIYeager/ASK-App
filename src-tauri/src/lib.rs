@@ -10,6 +10,7 @@ mod ipc;
 mod pages;
 mod platform;
 mod protocol;
+mod tray;
 mod updates;
 mod views;
 
@@ -78,12 +79,8 @@ pub fn run() {
     platform::set_app_user_model_id();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // Zweiter Start: das vorhandene Fenster nach vorne holen
-            if let Some(w) = app.get_window(views::MAIN) {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            // Zweiter Start: das vorhandene Fenster nach vorne holen (auch aus dem Infobereich)
+            tray::show(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -113,6 +110,12 @@ pub fn run() {
                     }
                     handle.exit(0);
                 });
+            }
+        }
+        // Hintergrundmodus (E96): das Kreuz versteckt das Fenster, ASK bleibt im Infobereich
+        RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == views::MAIN => {
+            if tray::hide_instead_of_close(handle) {
+                api.prevent_close();
             }
         }
         RunEvent::WindowEvent { label, event: tauri::WindowEvent::Resized(_), .. } if label == views::MAIN => {
@@ -163,6 +166,13 @@ fn setup(app: AppHandle) -> anyhow::Result<()> {
     });
     let _ = shell().core.set(core.clone());
     core.ask.on("login-done", |_| askview::login_done());
+    // Autostart mit Windows (E96): --minimiert startet im Infobereich, wenn der Hintergrundmodus an ist
+    if std::env::args().any(|a| a == "--minimiert") && tray::enabled() {
+        tray::START_HIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
+        tray::ensure(&app);
+    } else if tray::enabled() {
+        tray::ensure(&app);
+    }
     let dark = matches!(ask_core::settings::get("theme").as_str(), Some("dunkel"));
     shell().views.create(dark)?;
     tauri::async_runtime::spawn(async move { core.start().await });

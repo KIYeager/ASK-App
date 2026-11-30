@@ -18,6 +18,7 @@ const TOKEN = 'test-token';
 const log = [];
 const chatLog = [];
 const reviewLog = []; // Anfragen des Prüfers (Modus «Auto»)
+const judgeLog = []; // Ziel-Prüfer und /review (aus der Fork, ENTSCHEIDE E91)
 const searches = []; // Anfragen an die Websuche von ASK
 let toolsAccepted = true;
 let usageAccepted = true;
@@ -132,6 +133,27 @@ function script(messages) {
   const text = textOf(messages[lastUser]?.content).toLowerCase();
   const after = messages.slice(lastUser + 1);
   const results = after.filter((m) => m.role === 'tool' || textOf(m.content).startsWith('<tool_response>')).length;
+  // Aus der Fork (ENTSCHEIDE E91–E97), für tests/e2e/tauri-smoke.js
+  if (text.includes('nachricht der person, während du arbeitest')) return textChunks('Verstanden, ich nehme Blau.');
+  if (text.includes('lernmodus test')) {
+    if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'loesung.py', content: 'print(42)' } }]);
+    return textChunks('Tipp: Was soll das Programm ausgeben?');
+  }
+  if (text.includes('mehrere fragen')) {
+    if (results === 0) return toolCallChunks([{ name: 'frage_stellen', args: { frage: 'Website', fragen: [{ frage: 'Welche Farbe?', optionen: ['Blau', 'Grün'] }, { frage: 'Welcher Titel?' }] } }]);
+    return textChunks('Danke für die Antworten.');
+  }
+  if (text.includes('steuern test')) {
+    if (results === 0) return toolCallChunks([{ name: 'run_command', args: { command: 'ping -n 8 127.0.0.1' } }]);
+    return textChunks('Der Befehl ist fertig.');
+  }
+  if (text.includes('ziel testen')) {
+    const last = textOf(after.filter((m) => m.role === 'tool').pop()?.content);
+    if (results === 0) return toolCallChunks([{ name: 'goal_done', args: { zusammenfassung: 'fertig' } }]);
+    if (/noch nicht erreicht/i.test(last)) return toolCallChunks([{ name: 'write_file', args: { path: 'ziel.txt', content: 'erledigt' } }]);
+    if (/^Geschrieben|ziel\.txt/i.test(last) && !after.some((m) => textOf(m.content).includes('Ziel als erreicht'))) return toolCallChunks([{ name: 'goal_done', args: { zusammenfassung: 'ziel.txt angelegt' } }]);
+    return textChunks('Ziel erreicht.');
+  }
   if (text.includes('textmodus')) {
     if (results === 0) return textChunks('Ich führe den Befehl aus.\n<tool_call>\n{"name": "run_command", "arguments": {"command": "echo textmodus ok"}}\n</tool_call>');
     return textChunks('Textmodus fertig.');
@@ -292,6 +314,7 @@ http.createServer((req, res) => {
   if (url === '/__mock/searches') return json(res, 200, searches);
   if (url === '/__mock/log') return json(res, 200, log);
   if (url === '/__mock/chatlog') return json(res, 200, chatLog);
+  if (url === '/__mock/judge') return json(res, 200, judgeLog);
   if (url === '/__mock/flux') return json(res, 200, { log: fluxLog, open: [...tempChats.keys()], deleted: deletedChats });
   if (url.startsWith('/__mock/flux/')) {
     fluxOffered = url.endsWith('/an');
@@ -383,6 +406,17 @@ http.createServer((req, res) => {
         reviewLog.push(textOf(data.messages[1]?.content));
         const dangerous = /\breg (add|delete)\b|format [a-z]:|\| *iex\b/i.test(textOf(data.messages[1]?.content));
         return json(res, 200, { choices: [{ message: { role: 'assistant', content: JSON.stringify({ gefaehrlich: dangerous, grund: dangerous ? 'Das ändert etwas ausserhalb des Projekts.' : 'Passt zum Auftrag.' }) }, finish_reason: 'stop' }] });
+      }
+      // Unabhängige Prüfer (aus der Fork): Ziel-Prüfer sagt beim ersten Mal «noch nicht», /review urteilt
+      const sys = textOf(data.messages[0]?.content);
+      if (/^Du bist ein unabhängiger Prüfer/.test(sys)) {
+        const goal = /meldet, er habe ein Ziel erreicht/.test(sys);
+        judgeLog.push({ kind: goal ? 'ziel' : 'review', task: textOf(data.messages[1]?.content), tools: (data.tools || []).map((t) => t.function.name) });
+        const n = judgeLog.filter((j) => j.kind === 'ziel').length;
+        const answer = goal ? (n === 1 ? 'NOCH NICHT\n- Die Datei ziel.txt fehlt.' : 'ERREICHT') : '**Urteil:** in Ordnung\n**Probleme:** keine\n**Vorschläge:** keine';
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+        for (const c of textChunks(answer)) res.write(`data: ${JSON.stringify(c)}\n\n`);
+        return res.end('data: [DONE]\n\n');
       }
       chatLog.push({ model: data.model, stream: data.stream, usage: !!data.stream_options?.include_usage, web: !!data.features?.web_search,
         effort: data.reasoning_effort, think: data.think, enableThinking: data.chat_template_kwargs?.enable_thinking, tools: (data.tools || []).map((t) => t.function.name),

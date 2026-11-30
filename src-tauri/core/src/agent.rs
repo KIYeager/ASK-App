@@ -64,7 +64,9 @@ macro_rules! re {
 const MAX_STEPS: usize = 500;
 const SAME_CALL_LIMIT: usize = 3; // derselbe Aufruf so oft hintereinander
 const FAIL_LIMIT: usize = 8; // so viele fehlgeschlagene Werkzeugaufrufe hintereinander
-const GOAL_IDLE_LIMIT: usize = 2; // Ziel-Modus: so oft ohne Arbeitsschritt anstossen
+const GOAL_IDLE_LIMIT: usize = 2;
+/// Ziel-Prüfer: so oft darf er pro Ziel «noch nicht» sagen
+const GOAL_JUDGE_LIMIT: u64 = 2; // Ziel-Modus: so oft ohne Arbeitsschritt anstossen
 const GOAL_NUDGE: &str = "Das Ziel ist noch nicht erreicht. Arbeite selbständig weiter. Ist es erreicht, rufe goal_done auf. Brauchst du wirklich eine Antwort der Person, frag mit frage_stellen.";
 
 /// Werkzeug goal_done (Ziel-Modus, /goal)
@@ -109,13 +111,22 @@ pub fn question_tool() -> Value {
         "type": "function",
         "function": {
             "name": "frage_stellen",
-            "description": "Stellt der Person eine Frage und wartet auf ihre Antwort. Nur, wenn für den Auftrag wirklich eine Entscheidung oder Angabe der Person fehlt. Gib wenn möglich 2 bis 4 kurze Antworten zum Anklicken an; die Person kann immer auch frei antworten.",
+            "description": "Stellt der Person eine Frage und wartet auf ihre Antwort. Nur, wenn für den Auftrag wirklich eine Entscheidung oder Angabe der Person fehlt. Gib wenn möglich 2 bis 4 kurze Antworten zum Anklicken an; die Person kann immer auch frei antworten. Brauchst du mehrere Entscheidungen, stell sie mit fragen in einem Aufruf statt nacheinander.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "frage": { "type": "string", "description": "Die Frage, kurz und klar, in der Du-Form" },
                     "optionen": { "type": "array", "items": { "type": "string" }, "description": "Antworten zum Anklicken, je höchstens ein paar Wörter (optional, höchstens 6)" },
                     "mehrfach": { "type": "boolean", "description": "true, wenn mehrere Antworten gewählt werden dürfen" },
+                    "fragen": {
+                        "type": "array",
+                        "description": "Statt einer einzelnen Frage mehrere zusammengehörende Fragen auf einmal (höchstens 6); die Person beantwortet sie nacheinander in einer Karte. Dann frage als kurzen Titel angeben.",
+                        "items": { "type": "object", "properties": {
+                            "frage": { "type": "string" },
+                            "optionen": { "type": "array", "items": { "type": "string" } },
+                            "mehrfach": { "type": "boolean" },
+                        }, "required": ["frage"] },
+                    },
                 },
                 "required": ["frage"],
             },
@@ -704,6 +715,14 @@ pub struct AgentOptions {
     pub get_compact_reserve: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// Quellen des Projekts (ENTSCHEIDE E84): (gibt es Unterlagen, «Nur aus Quellen»), bei jedem Schritt gelesen
     pub get_sources: Arc<dyn Fn() -> (bool, bool) + Send + Sync>,
+    /// Lernmodus (/lernen) erlaubt? In den Einstellungen abschaltbar
+    pub get_learn_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Einstellung «Vor jeder Dateiänderung fragen»: write_file und edit_file immer mit Rückfrage und Vorschau
+    pub get_approve_files: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Ziel-Prüfer (/goal): ein eigener Aufruf prüft «Ziel erreicht», bevor es gilt
+    pub goal_judge: bool,
+    /// Papierkorb für gelöschte Chats (trash.rs); ohne: endgültig löschen
+    pub trash_dir: Option<PathBuf>,
 }
 
 impl AgentOptions {
@@ -746,6 +765,10 @@ impl AgentOptions {
             free: false,
             get_compact_reserve: Arc::new(|| 0),
             get_sources: Arc::new(|| (false, false)),
+            get_learn_allowed: Arc::new(|| true),
+            get_approve_files: Arc::new(|| false),
+            goal_judge: false,
+            trash_dir: None,
         }
     }
 }
@@ -792,6 +815,15 @@ pub fn mod_rule_risk(name: &str, args: &Value, kinds: &[String]) -> Option<Risk>
 }
 
 /// Eine Rückfrage vor einem Schritt: das Risiko und ob der Prüfer es festgestellt hat
+#[derive(Clone)]
+struct LoopState {
+    id: u64,
+    chat: String,
+    text: String,
+    every: i64,
+    runs: u32,
+}
+
 struct Asked {
     risk: Risk,
     reviewed: bool,
@@ -807,6 +839,8 @@ struct TurnSources {
 struct Inner {
     chat: Value,
     allowed: HashSet<String>,
+    /// «Alle in diesem Auftrag erlauben»: Arten von Schritten, die bis zum Ende des Auftrags nicht mehr fragen
+    allowed_turn: HashSet<String>,
     reviewed_safe: HashSet<String>,
     made_this_turn: HashSet<String>,
     /// Denkaufwand, den das Modell bei «Automatisch» für diesen Auftrag gewählt hat (leer: noch nichts)
@@ -815,6 +849,10 @@ struct Inner {
     no_images_for: HashSet<String>,
     tight_for: HashSet<String>,
     last_skipped: String,
+    /// Nachrichten der Person während des Auftrags (Steuern, aus der Fork): gehen beim nächsten Schritt an das Modell
+    steer: Vec<String>,
+    /// /loop (aus der Fork): denselben Auftrag in diesem Chat wiederholen
+    looping: Option<LoopState>,
     turn_sources: Option<TurnSources>,
     /// Grösse des Verlaufs: (Chat, Anzahl Nachrichten, Token), nur für die Schätzung in `context`
     /// Schätzung der Token: (Chat, Anzahl Nachrichten, Stelle der Zusammenfassung, Token)
@@ -883,6 +921,7 @@ impl Agent {
             inner: Mutex::new(Inner {
                 chat: blank(),
                 allowed: HashSet::new(),
+                allowed_turn: HashSet::new(),
                 reviewed_safe: HashSet::new(),
                 made_this_turn: HashSet::new(),
                 auto_effort: String::new(),
@@ -890,6 +929,8 @@ impl Agent {
                 no_images_for: HashSet::new(),
                 tight_for: HashSet::new(),
                 last_skipped: String::new(),
+                steer: Vec::new(),
+                looping: None,
                 turn_sources: None,
                 sized: None,
                 summaries: HashMap::new(),
@@ -1037,6 +1078,8 @@ impl Agent {
             "textMode": g.text_mode_for.contains(&model),
             "goal": if truthy(&g.chat["goal"]) { g.chat["goal"].clone() } else { Value::Null },
             "pinned": truthy(&g.chat["pinned"]), "context": context,
+            "learn": truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)(),
+            "loop": g.looping.as_ref().filter(|l| l.chat == js_string(&g.chat["id"])).map(|l| json!({ "text": l.text, "every": l.every, "runs": l.runs, "max": crate::schedule::LOOP_MAX_RUNS })).unwrap_or(Value::Null),
             "askTools": g.chat.get("askTools").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({})),
             // Beginn des laufenden Auftrags: Wer in einen Chat wechselt, der schon arbeitet, sieht die richtige Dauer
             "started": if self.running() { self.turn_started.load(Ordering::SeqCst) } else { 0 },
@@ -1164,7 +1207,47 @@ impl Agent {
         self.emit_changed();
     }
 
-    fn chat_dir_of(folder: &str) -> PathBuf {
+    /// Titel des offenen Chats setzen (geplante Aufgaben: «Geplant: …»); bleibt, auch nach der ersten Antwort
+    pub fn set_title(&self, title: &str) {
+        let mut g = self.inner.lock();
+        g.chat["title"] = json!(take_chars(title.trim(), 120));
+        if let Some(o) = g.chat.as_object_mut() {
+            o.shift_remove("titleAuto");
+        }
+    }
+
+    /// Lernmodus dieses Chats ein- oder ausschalten (/lernen). false: in den Einstellungen abgeschaltet
+    pub fn set_learn(&self, on: bool) -> bool {
+        if on && !(self.o.get_learn_allowed)() {
+            return false;
+        }
+        {
+            let mut g = self.inner.lock();
+            if on {
+                g.chat["learn"] = json!(true);
+            } else if let Some(o) = g.chat.as_object_mut() {
+                o.remove("learn");
+            }
+        }
+        self.save();
+        self.emit_changed();
+        true
+    }
+
+    /// Lesemodus des laufenden Auftrags: «abgabe» (Abgabe-Check dieser Eingabe), «lernen» (Lernmodus des Chats)
+    fn read_only_mode(&self) -> Option<&'static str> {
+        let g = self.inner.lock();
+        let check = arr(&g.chat["messages"]).iter().rev().find(|m| m["role"] == "user" && !truthy(&m["auto"])).map(|m| js_string(&m["check"])).unwrap_or_default();
+        if check == "abgabe" {
+            return Some("abgabe");
+        }
+        if truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)() {
+            return Some("lernen");
+        }
+        None
+    }
+
+    pub fn chat_dir_of(folder: &str) -> PathBuf {
         if folder.is_empty() {
             return PathBuf::new();
         }
@@ -1236,7 +1319,7 @@ impl Agent {
             let summary = json!({
                 "id": c["id"],
                 "title": if truthy(&c["title"]) { c["title"].clone() } else { json!("(ohne Titel)") },
-                "updated": c["updated"], "pinned": truthy(&c["pinned"]),
+                "updated": c["updated"], "pinned": truthy(&c["pinned"]), "archived": truthy(&c["archived"]),
                 "count": messages.iter().filter(|m| m["role"] == "user" && !truthy(&m["auto"])).count(),
             });
             self.inner.lock().summaries.insert(file, (mtime, summary.clone()));
@@ -1336,9 +1419,30 @@ impl Agent {
         })
     }
 
+    /// Archivieren (aus der Fork): Der Chat verschwindet aus der Liste und steht unter «Archiv»
+    pub fn archive(&self, folder: &str, id: &str, on: bool) -> bool {
+        self.patch(folder, id, |chat| {
+            if on {
+                chat["archived"] = json!(true);
+                if let Some(o) = chat.as_object_mut() {
+                    o.shift_remove("pinned");
+                }
+            } else if let Some(o) = chat.as_object_mut() {
+                o.shift_remove("archived");
+            }
+        })
+    }
+
     /// Letzte Eingabe zurücknehmen, um sie zu ändern oder neu zu schicken: Der Chat endet wieder davor, und der
     /// Ordner geht (nach Rückfrage) auf den Stand vor diesem Auftrag. Liefert Text und Anhänge für das Eingabefeld.
+    /// Eingabe zurücknehmen: ohne `at` die letzte, sonst die Eingabe der Person mit dieser Zeit (aus der Fork:
+    /// «Bearbeiten» unter jeder Nachricht). Alles danach fällt weg; die Dateien kommen nach Rückfrage auf den Stand
+    /// vor dieser Eingabe.
     pub async fn rewind(&self) -> Value {
+        self.rewind_at(None).await
+    }
+
+    pub async fn rewind_at(&self, at: Option<i64>) -> Value {
         if self.running() {
             return json!({ "ok": false, "reason": "Es läuft gerade ein Auftrag." });
         }
@@ -1347,7 +1451,7 @@ impl Agent {
             return json!({ "ok": false, "busy": true, "reason": "Es wird schon zurückgesetzt." });
         }
         self.emit_changed();
-        let result = match self.rewind_now().await {
+        let result = match self.rewind_now(at).await {
             Ok(v) => v,
             Err(err) => json!({ "ok": false, "reason": format!("Zurücknehmen nicht möglich: {err}") }),
         };
@@ -1360,15 +1464,21 @@ impl Agent {
         self.o.confirm.clone().unwrap_or_else(|| fixed_confirm(Confirmed::default()))
     }
 
-    async fn rewind_now(&self) -> Result<Value> {
-        let (index, message) = {
+    async fn rewind_now(&self, at: Option<i64>) -> Result<Value> {
+        let input = |m: &Value| m["role"] == "user" && !truthy(&m["auto"]);
+        let (index, message, later) = {
             let g = self.inner.lock();
             let list = arr(&g.chat["messages"]);
-            match list.iter().rposition(|m| m["role"] == "user" && !truthy(&m["auto"])) {
-                Some(i) => (i, list[i].clone()),
-                None => return Ok(json!({ "ok": false, "reason": "In diesem Chat gibt es keine Eingabe." })),
+            let found = match at {
+                Some(t) => list.iter().rposition(|m| input(m) && m["time"].as_i64() == Some(t)),
+                None => list.iter().rposition(input),
+            };
+            match found {
+                Some(i) => (i, list[i].clone(), list[i + 1..].iter().filter(|m| input(m)).count()),
+                None => return Ok(json!({ "ok": false, "reason": if at.is_some() { "Diese Nachricht gibt es im Chat nicht mehr." } else { "In diesem Chat gibt es keine Eingabe." } })),
             }
         };
+        let mut asked = false;
         let snapshots = (self.o.get_snapshots)();
         let mut failed: Vec<String> = Vec::new();
         if let (true, Some(snapshots), false) = (truthy(&message["snapshot"]), &snapshots, truthy(&message["undone"])) {
@@ -1391,7 +1501,20 @@ impl Agent {
                 if !answer.ok {
                     return Ok(json!({ "ok": false, "cancelled": true }));
                 }
+                asked = true;
                 failed = snapshots.restore(&snap).await?.failed;
+            }
+        }
+        // Eine frühere Nachricht: Die späteren Aufträge fallen weg; ohne Rückfrage zu den Dateien eigens fragen
+        if later > 0 && !asked {
+            let answer = (self.confirm_fn())(
+                "Diese Nachricht bearbeiten?".to_string(),
+                format!("Die {} späteren Aufträge dieses Chats fallen dabei weg.", later),
+                ConfirmOptions::default(),
+            )
+            .await;
+            if !answer.ok {
+                return Ok(json!({ "ok": false, "cancelled": true }));
             }
         }
         {
@@ -1468,12 +1591,19 @@ impl Agent {
         if current && self.running() {
             return false;
         }
-        if std::fs::remove_file(Self::chat_dir_of(folder).join(format!("{id}.json"))).is_err() {
-            return false;
-        }
-        // Skripte und Zwischendateien dieses Chats gehören mit dazu
-        for sub in WORK_DIRS {
-            let _ = std::fs::remove_dir_all(Path::new(folder).join(".ask").join(sub).join(id));
+        if let Some(dir) = &self.o.trash_dir {
+            // In den Papierkorb (aus der Fork): 30 Tage wiederherstellbar, mit Anhängen und Skripten
+            if crate::trash::Trash::new(dir.clone()).put(folder, &Self::chat_dir_of(folder), id).is_err() {
+                return false;
+            }
+        } else {
+            if std::fs::remove_file(Self::chat_dir_of(folder).join(format!("{id}.json"))).is_err() {
+                return false;
+            }
+            // Skripte und Zwischendateien dieses Chats gehören mit dazu
+            for sub in WORK_DIRS {
+                let _ = std::fs::remove_dir_all(Path::new(folder).join(".ask").join(sub).join(id));
+            }
         }
         if current {
             self.new_chat();
@@ -1615,12 +1745,112 @@ impl Agent {
     }
 
     pub fn stop(&self) {
+        // Stoppen beendet auch eine Wiederholung mit /loop
+        self.inner.lock().looping = None;
         if let Some(c) = self.controller.lock().as_ref() {
             c.cancel();
+        }
+        self.emit_changed();
+    }
+
+    /// /loop <Intervall> <Auftrag> (aus der Fork, ENTSCHEIDE E96): jetzt senden (oder nach dem laufenden Auftrag) und
+    /// danach alle `every` ms wieder, in diesem Chat, bis /loop aus, × oder Stopp, höchstens 50 Läufe.
+    pub fn start_loop(self: &Arc<Self>, text: &str, every: i64) -> Value {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return json!({ "ok": false, "reason": "Nach dem Intervall fehlt der Auftrag, zum Beispiel «/loop 10m Prüfe die Mails»." });
+        }
+        let id = rand::random::<u64>();
+        self.inner.lock().looping = Some(LoopState { id, chat: self.chat_id(), text: text.clone(), every, runs: 0 });
+        self.emit_changed();
+        if !self.running() {
+            self.loop_run(id);
+        }
+        json!({ "ok": true })
+    }
+
+    pub fn stop_loop(&self) {
+        self.inner.lock().looping = None;
+        self.emit_changed();
+    }
+
+    /// Einen Lauf der Wiederholung starten, wenn sie noch gilt
+    fn loop_run(self: &Arc<Self>, id: u64) {
+        let text = {
+            let mut g = self.inner.lock();
+            let chat = js_string(&g.chat["id"]);
+            match g.looping.as_mut() {
+                Some(l) if l.id == id && l.chat == chat => {
+                    l.runs += 1;
+                    l.text.clone()
+                }
+                _ => return,
+            }
+        };
+        self.send(&text, vec![], json!({}));
+    }
+
+    /// Nach einem Auftrag: nächsten Lauf planen (gestoppt oder Fehler: Wiederholung aus)
+    fn plan_loop(self: &Arc<Self>, stopped: bool, failed: bool) {
+        let next = {
+            let mut g = self.inner.lock();
+            let Some(l) = g.looping.clone() else { return };
+            if stopped || failed || l.chat != js_string(&g.chat["id"]) {
+                g.looping = None;
+                None
+            } else if l.runs >= crate::schedule::LOOP_MAX_RUNS {
+                g.looping = None;
+                Some(Err(l.runs))
+            } else {
+                Some(Ok(l))
+            }
+        };
+        match next {
+            None => {
+                if failed { self.notice("Wiederholung beendet, weil der Auftrag nicht geklappt hat."); }
+                self.emit_changed();
+            }
+            Some(Err(runs)) => {
+                self.notice(format!("Wiederholung beendet: {runs} Läufe sind das Höchste."));
+                self.emit_changed();
+            }
+            Some(Ok(l)) => {
+                let me = self.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(l.every.max(0) as u64)).await;
+                    // Läuft gerade etwas anderes (eine Eingabe der Person), danach
+                    while me.running() || me.undoing() {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
+                    me.loop_run(l.id);
+                });
+            }
         }
     }
 
     // ---------- Auftrag ----------
+
+    /// Steuern während der Arbeit (aus der Fork, ENTSCHEIDE E93): Die Nachricht geht beim nächsten Schritt an das
+    /// Modell, ohne den Auftrag anzuhalten. false: Es läuft kein Auftrag (dann normal senden).
+    pub fn steer(&self, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() || !self.running() {
+            return false;
+        }
+        self.inner.lock().steer.push(take_chars(text, 20_000));
+        true
+    }
+
+    /// Wartende Nachrichten zum Steuern in den Verlauf. true, wenn welche da waren.
+    fn take_steer(&self) -> bool {
+        let list = std::mem::take(&mut self.inner.lock().steer);
+        for text in &list {
+            self.push(json!({ "role": "user", "auto": true, "note": "steer", "steer": text, "time": now_ms(),
+                "content": format!("[Nachricht der Person, während du arbeitest] {text}\nBerücksichtige das ab jetzt und arbeite am Auftrag weiter.") }));
+            self.event(json!({ "type": "user", "auto": true, "steer": true, "text": text }));
+        }
+        !list.is_empty()
+    }
 
     /// Startet einen Auftrag in einer eigenen Aufgabe und kehrt sofort zurück (main.js wartet nicht darauf).
     /// attachments: bereits in .ask/anhaenge/<Chat>/ gespeicherte Anhänge (siehe attachments.rs);
@@ -1663,16 +1893,21 @@ impl Agent {
         if !mentions.is_empty() {
             message["mentions"] = json!(mentions);
         }
+        if extra["check"] == "abgabe" {
+            message["check"] = json!("abgabe");
+        }
         if truthy(&extra["skill"]["text"]) {
             message["skill"] = json!({ "name": js_string(&extra["skill"]["name"]), "text": js_string(&extra["skill"]["text"]) });
         }
+        let message_time = message["time"].clone();
         self.push(message);
         let index = self.messages().len() - 1;
-        self.event(json!({ "type": "user", "text": text, "attachments": attachments }));
+        self.event(json!({ "type": "user", "text": text, "attachments": attachments, "time": message_time }));
         {
             let mut g = self.inner.lock();
             g.turn_sources = Some(TurnSources::default()); // web_fetch und web_search in diesem Auftrag
             g.made_this_turn = HashSet::new();
+            g.allowed_turn = HashSet::new();
             g.auto_effort = String::new(); // «Automatisch»: jeder Auftrag beginnt bei «mittel»
         }
         let signal = Signal::new();
@@ -1725,6 +1960,12 @@ impl Agent {
                 }
             };
             self.save();
+            // Steuern: Nachricht der Person während der Arbeit; auch wenn das Modell gerade fertig war, geht es weiter
+            let steered = !signal.is_cancelled() && self.take_steer();
+            if done && steered {
+                idle = 0;
+                continue;
+            }
             if done {
                 // Ziel-Modus: aufgehört, ohne das Ziel als erreicht zu melden? Dann anstossen, höchstens
                 // zweimal ohne Arbeitsschritt dazwischen; danach wartet das Modell offenbar auf die Person.
@@ -1763,8 +2004,11 @@ impl Agent {
         // beginnt, sein eigenes Signal verlieren, und «Stoppen» täte nichts
         *self.controller.lock() = None;
         self.running.store(false, Ordering::SeqCst);
+        // Nicht mehr angekommene Nachrichten zum Steuern gehen zurück ins Eingabefeld
+        let steer_left = std::mem::take(&mut self.inner.lock().steer);
         self.save();
-        self.event(json!({ "type": "done", "stopped": signal.is_cancelled(), "failed": failed })); // main.js: danach im Hintergrund merken (memory.rs)
+        self.event(json!({ "type": "done", "stopped": signal.is_cancelled(), "failed": failed, "steerLeft": steer_left }));
+        self.plan_loop(signal.is_cancelled(), failed); // main.js: danach im Hintergrund merken (memory.rs)
         self.emit_changed();
         let (title_auto, turns) = {
             let g = self.inner.lock();
@@ -1877,6 +2121,10 @@ impl Agent {
         }
         if free {
             specs.retain(|s| FREE_ALLOWED.contains(&name_of(s).as_str()) || name_of(s).starts_with(crate::asktools::PREFIX));
+        }
+        let read_only = self.read_only_mode();
+        if read_only.is_some() {
+            specs.retain(|s| crate::modes::READ_ONLY.contains(&name_of(s).as_str()));
         }
         let sent_images = AtomicBool::new(false);
         let request = |this: Arc<Agent>| {
@@ -2065,6 +2313,8 @@ impl Agent {
                 "plan".to_string()
             } else if free && !FREE_ALLOWED.contains(&name.as_str()) && !name.starts_with(crate::asktools::PREFIX) {
                 "frei".to_string()
+            } else if read_only.is_some() && !crate::modes::READ_ONLY.contains(&name.as_str()) {
+                "lesen".to_string()
             } else {
                 self.approve(call, signal).await
             };
@@ -2073,6 +2323,10 @@ impl Agent {
                 ToolResult::new(false, "Im Planmodus änderst du nichts. Lege mit plan_vorlegen einen Plan vor.", "im Planmodus nicht erlaubt")
             } else if verdict == "frei" {
                 ToolResult::new(false, "Das geht in einem Chat ohne Projekt nicht: Hier kannst du keine Dateien ändern und keine Befehle ausführen. Sag der Person, dass sie dafür links bei «Projekte» ein Projekt anlegt oder öffnet.", "ohne Projekt nicht möglich")
+            } else if let Some(hint) = verdict.strip_prefix("hint:") {
+                ToolResult::new(false, format!("Die Person hat diesen Schritt abgelehnt und schreibt dazu: {hint}\nRichte dich danach."), "abgelehnt mit Hinweis")
+            } else if verdict == "lesen" {
+                ToolResult::new(false, crate::modes::refused(read_only.unwrap_or("lernen")), "hier nur lesen")
             } else if name == "plan_vorlegen" {
                 propose_plan(&arguments)
             } else if verdict != "yes" {
@@ -2082,7 +2336,7 @@ impl Agent {
                     "abgelehnt",
                 )
             } else if name == "goal_done" {
-                self.finish_goal(&arguments)
+                self.finish_goal(&id, &arguments, signal).await
             } else if name == EFFORT_TOOL {
                 self.set_effort(&arguments)
             } else if name == "frage_stellen" {
@@ -2182,6 +2436,7 @@ impl Agent {
             + &goal.map(goal_prompt).unwrap_or_default()
             + if plan { PLAN_PROMPT } else { "" }
             + if self.o.free { FREE_PROMPT } else { "" }
+            + crate::modes::prompt(self.read_only_mode().unwrap_or(""))
             + &self.ask_tools_hint(model, specs)
             + &if text_mode { text_mode_prompt(specs) } else { String::new() };
         let image_url = if self.can_see() { self.o.get_image_url.clone() } else { None };
@@ -2272,14 +2527,41 @@ impl Agent {
         ToolResult::new(true, format!("Denkaufwand für die nächsten Schritte: {level}."), name)
     }
 
-    /// Werkzeug goal_done: Ziel als erreicht markieren
-    fn finish_goal(&self, raw_args: &str) -> ToolResult {
+    /// Werkzeug goal_done: Ziel als erreicht markieren. Mit Ziel-Prüfer (E95) prüft zuerst ein eigener Aufruf ohne den
+    /// Verlauf, ob das stimmt; er darf pro Ziel höchstens zweimal «noch nicht» sagen, danach gilt die Meldung.
+    async fn finish_goal(self: &Arc<Self>, id: &str, raw_args: &str, signal: &Signal) -> ToolResult {
         let summary = serde_json::from_str::<Value>(if raw_args.is_empty() { "{}" } else { raw_args }).ok().map(|a| js_string(&a["zusammenfassung"])).unwrap_or_default();
-        {
-            let mut g = self.inner.lock();
+        let (goal, rejected, answer) = {
+            let g = self.inner.lock();
             if !truthy(&g.chat["goal"]) {
                 return ToolResult::new(false, "Es ist kein Ziel gesetzt.", "kein Ziel");
             }
+            let answer = arr(&g.chat["messages"]).iter().rev().find(|m| m["role"] == "assistant" && truthy(&m["content"])).map(|m| js_string(&m["content"])).unwrap_or_default();
+            (js_string(&g.chat["goal"]["text"]), g.chat["goal"]["rejected"].as_u64().unwrap_or(0), answer)
+        };
+        if self.o.goal_judge && rejected < GOAL_JUDGE_LIMIT && !self.o.free {
+            self.event(json!({ "type": "tool-progress", "id": id, "output": "Ein unabhängiger Prüfer kontrolliert, ob das Ziel erreicht ist …" }));
+            let deps = self.helper_deps(id, signal, Some(crate::modes::with_folder(crate::modes::JUDGE_SYSTEM, &(self.o.get_folder)())));
+            let args = json!({ "titel": "Ziel prüfen", "auftrag": crate::modes::judge_task(&goal, &summary, &answer) }).to_string();
+            let result = run_helper(&args, &deps).await;
+            if signal.is_cancelled() {
+                return ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen");
+            }
+            // Prüfer kaputt oder ohne Ergebnis: die Meldung des Modells gilt
+            if result.ok {
+                let (reached, why) = crate::modes::judge_verdict(&Self::checker_text(&result));
+                if !reached {
+                    self.inner.lock().chat["goal"]["rejected"] = json!(rejected + 1);
+                    self.save();
+                    return ToolResult {
+                        display: Some(format!("Noch nicht erreicht:\n{why}")),
+                        ..ToolResult::new(false, format!("Ein unabhängiger Prüfer sagt: Das Ziel ist noch nicht erreicht.\n{why}\nBehebe das und rufe danach wieder goal_done auf."), "Prüfer: noch nicht erreicht")
+                    };
+                }
+            }
+        }
+        {
+            let mut g = self.inner.lock();
             g.chat["goal"]["done"] = json!(true);
             g.chat["goal"]["summary"] = json!(summary);
             g.chat["goal"]["doneAt"] = json!(now_ms());
@@ -2307,9 +2589,20 @@ impl Agent {
             return "no".into();
         }
         let asked = asked.or_else(|| mod_rule_risk(&name, &args, &(self.o.get_ask_before)()).map(|risk| Asked { risk, reviewed: false }));
+        let file_change = matches!(name.as_str(), "write_file" | "edit_file");
+        // «Vor jeder Dateiänderung fragen» (aus der Fork): auch dort, wo die Regeln nicht fragen würden
+        let asked = asked.or_else(|| {
+            (file_change && (self.o.get_approve_files)()).then(|| Asked {
+                risk: Risk { kind: "datei".into(), title: if name == "write_file" { "Datei schreiben?".into() } else { "Datei ändern?".into() }, detail: js_string(&args["path"]), reason: String::new() },
+                reviewed: false,
+            })
+        });
         let Some(asked) = asked else { return "yes".into() };
-        if self.inner.lock().allowed.contains(&asked.risk.kind) {
-            return "yes".into();
+        {
+            let g = self.inner.lock();
+            if g.allowed.contains(&asked.risk.kind) || g.allowed_turn.contains(&asked.risk.kind) {
+                return "yes".into();
+            }
         }
         let id = format!("frage_{}", hex::encode(rand::random::<[u8; 4]>()));
         // Anmelden vor dem Ereignis: Wer darin gleich antwortet, geht nicht ins Leere
@@ -2318,8 +2611,14 @@ impl Agent {
             self.approvals.lock().insert(id.clone(), tx);
             self.approval_text.lock().insert(id.clone(), (asked.risk.title.clone(), asked.risk.detail.clone()));
         }
-        let ev = json!({ "type": "approval", "id": id, "kind": asked.risk.kind, "title": asked.risk.title, "detail": asked.risk.detail,
+        let mut ev = json!({ "type": "approval", "id": id, "kind": asked.risk.kind, "title": asked.risk.title, "detail": asked.risk.detail,
             "reason": asked.risk.reason, "reviewed": asked.reviewed });
+        // Vorschau mit + und − vor einer Dateiänderung
+        if file_change {
+            if let Some(d) = crate::diff::for_call(&name, &args, &(self.o.get_folder)()) {
+                ev["diff"] = d;
+            }
+        }
         if self.o.auto_approve.is_none() {
             self.open_event(&id, &ev);
         }
@@ -2338,9 +2637,16 @@ impl Agent {
         if answer == "always" {
             self.inner.lock().allowed.insert(asked.risk.kind.clone());
         }
-        let verdict = if answer == "yes" || answer == "always" { "yes" } else { "no" };
-        self.event(json!({ "type": "approval-end", "id": id, "answer": if verdict == "yes" { answer.as_str() } else { "no" } }));
-        verdict.to_string()
+        if answer == "task" {
+            self.inner.lock().allowed_turn.insert(asked.risk.kind.clone());
+        }
+        let yes = matches!(answer.as_str(), "yes" | "always" | "task");
+        self.event(json!({ "type": "approval-end", "id": id, "answer": if yes { answer.as_str() } else { "no" } }));
+        // Abgelehnt mit Hinweis: «hint:<Text>», step gibt den Text an das Modell weiter
+        match answer.strip_prefix("no:").map(str::trim).filter(|h| !h.is_empty()) {
+            Some(hint) if !yes => format!("hint:{}", take_chars(hint, 2000)),
+            _ => if yes { "yes".into() } else { "no".into() },
+        }
     }
 
     /// Modus «Auto»: Befehle und heikle Schritte (Löschen, ausserhalb, Überschreiben) prüft ein Modell in
@@ -2412,18 +2718,30 @@ impl Agent {
         if frage.is_empty() {
             return ToolResult::new(false, "frage fehlt.", "ohne Frage");
         }
-        let list = if args["optionen"].is_array() { &args["optionen"] } else if args["options"].is_array() { &args["options"] } else { &Value::Null };
-        let optionen: Vec<String> = arr(list)
+        let options_of = |q: &Value| -> Vec<String> {
+            let list = if q["optionen"].is_array() { &q["optionen"] } else if q["options"].is_array() { &q["options"] } else { &Value::Null };
+            arr(list)
+                .iter()
+                .map(|o| {
+                    if o.is_object() {
+                        let t = ["text", "label"].iter().filter_map(|k| o.get(*k)).find(|v| truthy(v)).map(js_string).unwrap_or_default();
+                        t.trim().to_string()
+                    } else {
+                        js_string(o).trim().to_string()
+                    }
+                })
+                .filter(|o| !o.is_empty())
+                .take(6)
+                .collect()
+        };
+        let optionen = options_of(&args);
+        // Mehrere Fragen in einer Karte (aus der Fork): die Person beantwortet sie nacheinander, die Antworten kommen gesammelt
+        let fragen: Vec<Value> = arr(&args["fragen"])
             .iter()
-            .map(|o| {
-                if o.is_object() {
-                    let t = ["text", "label"].iter().filter_map(|k| o.get(*k)).find(|v| truthy(v)).map(js_string).unwrap_or_default();
-                    t.trim().to_string()
-                } else {
-                    js_string(o).trim().to_string()
-                }
+            .filter_map(|q| {
+                let t = ["frage", "question"].iter().filter_map(|k| q.get(*k)).find(|v| truthy(v)).map(js_string).unwrap_or_default();
+                (!t.trim().is_empty()).then(|| json!({ "frage": t.trim(), "optionen": options_of(q), "mehrfach": truthy(&q["mehrfach"]) }))
             })
-            .filter(|o| !o.is_empty())
             .take(6)
             .collect();
         let id = js_string(&call["id"]);
@@ -2432,7 +2750,10 @@ impl Agent {
         if self.o.auto_answer.is_none() {
             self.questions.lock().insert(id.clone(), tx);
         }
-        let ev = json!({ "type": "question", "id": id, "frage": frage, "optionen": optionen, "mehrfach": truthy(&args["mehrfach"]) });
+        let mut ev = json!({ "type": "question", "id": id, "frage": frage, "optionen": optionen, "mehrfach": truthy(&args["mehrfach"]) });
+        if fragen.len() > 1 {
+            ev["fragen"] = json!(fragen);
+        }
         if self.o.auto_answer.is_none() {
             self.open_event(&id, &ev);
         }
@@ -2473,7 +2794,7 @@ impl Agent {
     /// Antwort der Person auf eine Rückfrage: «yes» | «always» | «no»
     pub fn answer_approval(&self, id: &str, answer: &str) -> bool {
         let Some(tx) = self.approvals.lock().remove(id) else { return false };
-        let _ = tx.send(if ["yes", "always", "no"].contains(&answer) { answer.to_string() } else { "no".to_string() });
+        let _ = tx.send(if ["yes", "always", "task", "no"].contains(&answer) || answer.starts_with("no:") { answer.to_string() } else { "no".to_string() });
         true
     }
 
@@ -2523,6 +2844,62 @@ impl Agent {
         });
         self.inner.lock().chat["messages"][index]["changes"] = changes.clone();
         self.event(json!({ "type": "changes", "snapshot": snapshot, "changes": changes }));
+    }
+
+    /// «Änderung ansehen» einer Datei unter einem Auftrag (aus der Fork): Stand vor dem Auftrag gegen jetzt
+    pub async fn file_diff(&self, snapshot: &str, rel: &str) -> Value {
+        let Some(snapshots) = (self.o.get_snapshots)() else { return json!({ "ok": false, "reason": "Für diesen Ordner gibt es keine Sicherung." }) };
+        let before = match snapshots.file_before(snapshot, rel) {
+            Ok(b) => b,
+            Err(err) => return json!({ "ok": false, "reason": format!("Die Sicherung ist nicht mehr da: {err}") }),
+        };
+        let now = std::fs::read(Path::new(&(self.o.get_folder)()).join(rel)).ok();
+        let text = |b: &Option<Vec<u8>>| -> Option<String> {
+            match b {
+                None => Some(String::new()),
+                Some(v) if v.len() <= 2_000_000 && !v.contains(&0) => Some(String::from_utf8_lossy(v).into_owned()),
+                Some(_) => None,
+            }
+        };
+        let (Some(old), Some(new)) = (text(&before), text(&now)) else {
+            return json!({ "ok": true, "binary": true, "existed": before.is_some(), "exists": now.is_some() });
+        };
+        let (diff, added, removed) = crate::diff::preview(&old, &new, 400);
+        json!({ "ok": true, "diff": diff, "added": added, "removed": removed, "existed": before.is_some(), "exists": now.is_some() })
+    }
+
+    /// «Zurücksetzen» einer einzelnen Datei auf den Stand vor dem Auftrag (aus der Fork). Das Modell erfährt es.
+    pub async fn revert_file(&self, snapshot: &str, rel: &str) -> Value {
+        if self.running() {
+            return json!({ "ok": false, "reason": "Es läuft gerade ein Auftrag." });
+        }
+        let Some(snapshots) = (self.o.get_snapshots)() else { return json!({ "ok": false, "reason": "Für diesen Ordner gibt es keine Sicherung." }) };
+        let index = arr(&self.inner.lock().chat["messages"]).iter().position(|m| m["snapshot"] == snapshot);
+        let Some(index) = index else { return json!({ "ok": false, "reason": "Diesen Auftrag gibt es im Chat nicht mehr." }) };
+        if self.undoing.swap(true, Ordering::SeqCst) {
+            return json!({ "ok": false, "reason": "Es wird schon zurückgesetzt." });
+        }
+        let result = snapshots.restore_file(snapshot, rel).await;
+        self.undoing.store(false, Ordering::SeqCst);
+        if let Err(err) = result {
+            return json!({ "ok": false, "reason": format!("Nicht zurückgesetzt (vielleicht in einem Programm offen): {err}") });
+        }
+        {
+            let mut g = self.inner.lock();
+            let changes = &mut g.chat["messages"][index]["changes"];
+            if changes.is_object() {
+                let mut list: Vec<Value> = arr(&changes["reverted"]).to_vec();
+                if !list.iter().any(|v| v == rel) {
+                    list.push(json!(rel));
+                }
+                changes["reverted"] = json!(list);
+            }
+        }
+        self.push(json!({ "role": "user", "auto": true, "note": "undo", "time": now_ms(), "summary": format!("Zurückgesetzt: {rel} ist wieder auf dem Stand vor dem Auftrag."),
+            "content": format!("[Hinweis der App: Die Person hat die Datei {rel} auf den Stand vor dem Auftrag zurückgesetzt. Was du daran geändert hast, gibt es so nicht mehr.]") }));
+        self.save();
+        self.emit_changed();
+        json!({ "ok": true })
     }
 
     /// Ordner auf den Stand vor einem Auftrag zurücksetzen (nach Rückfrage). Das Modell erfährt es im Verlauf.
@@ -2723,15 +3100,15 @@ impl Agent {
         )
     }
 
-    /// Einen Hilfsagenten ausführen (helpers.rs), mit eigenem Modell aus den Einstellungen
-    async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
+    /// Was ein Hilfsagent braucht: eigenes Modell aus den Einstellungen, Fortschritt als «tool-progress» zu `id`
+    fn helper_deps(self: &Arc<Self>, id: &str, signal: &Signal, system: Option<String>) -> HelperDeps {
         let helper_model = (self.o.get_helper_model)();
-        let id = js_string(&call["id"]);
+        let id = id.to_string();
         let me = self.clone();
         let api_messages_fn: ApiMessagesFn = Arc::new(|system, messages, text_mode| api_messages(system, messages, text_mode, None, &NORMAL));
         let prompt_fn: TextModePromptFn = Arc::new(text_mode_prompt);
         let (sources, strict) = (self.o.get_sources)();
-        let deps = HelperDeps {
+        HelperDeps {
             ask: self.o.ask.clone(),
             model: if helper_model.is_empty() { (self.o.get_model)() } else { helper_model },
             thinking: self.thinking(),
@@ -2746,8 +3123,69 @@ impl Agent {
             on_progress: Some(Arc::new(move |output| me.event(json!({ "type": "tool-progress", "id": id, "output": clip(output, 4000) })))),
             sources,
             strict,
-        };
+            system,
+        }
+    }
+
+    /// Einen Hilfsagenten ausführen (helpers.rs), mit eigenem Modell aus den Einstellungen
+    async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
+        let deps = self.helper_deps(&js_string(&call["id"]), signal, None);
         run_helper(&js_string(&call["function"]["arguments"]), &deps).await
+    }
+
+    /// Ergebnistext eines Prüfers ohne die Kopfzeile «Ergebnis des Hilfsagenten …»
+    fn checker_text(result: &ToolResult) -> String {
+        let out = result.output.as_str();
+        if out.starts_with("Ergebnis des Hilfsagenten") { out.split_once('\n').map(|x| x.1).unwrap_or("").trim().to_string() } else { out.trim().to_string() }
+    }
+
+    /// Unabhängige Prüfung (/review): Ein Prüfer ohne den Verlauf bekommt den letzten Auftrag, die Schlussantwort und
+    /// die geänderten Dateien, öffnet sie selbst und schreibt Urteil, Probleme und Vorschläge. Ändert nichts.
+    /// Ergebnis als Karte wie /btw (Rolle `btw`, `kind: review`).
+    pub fn review(self: &Arc<Self>, focus: &str) -> Value {
+        if self.running() {
+            return json!({ "ok": false, "reason": "/review geht, wenn der Auftrag fertig ist." });
+        }
+        if self.o.free {
+            return json!({ "ok": false, "reason": "/review prüft geänderte Dateien und geht darum nur in einem Projekt." });
+        }
+        if (self.o.get_model)().is_empty() {
+            return json!({ "ok": false, "reason": "Kein Modell gewählt." });
+        }
+        let (request, answer, changes, after) = {
+            let g = self.inner.lock();
+            let msgs = arr(&g.chat["messages"]);
+            let Some(i) = msgs.iter().rposition(|m| m["role"] == "user" && !truthy(&m["auto"]) && m.get("note").is_none_or(Value::is_null)) else {
+                return json!({ "ok": false, "reason": "Es gibt noch keinen Auftrag zum Prüfen." });
+            };
+            let answer = msgs[i..].iter().rev().find(|m| m["role"] == "assistant" && truthy(&m["content"])).map(|m| js_string(&m["content"])).unwrap_or_default();
+            (js_string(&msgs[i]["content"]), answer, msgs[i]["changes"].clone(), msgs[i]["time"].clone())
+        };
+        let focus = focus.trim().to_string();
+        let id = format!("review-{}", hex::encode(rand::random::<[u8; 4]>()));
+        let time = now_ms();
+        let question = if focus.is_empty() { "/review".to_string() } else { format!("/review {focus}") };
+        let chat = self.chat_id();
+        self.event(json!({ "type": "btw-start", "id": id, "question": question, "time": time, "kind": "review" }));
+        let me = self.clone();
+        let task = crate::modes::review_task(&request, &answer, &changes, &focus);
+        tokio::spawn(async move {
+            let signal = Signal::new();
+            let deps = me.helper_deps(&id, &signal, Some(crate::modes::with_folder(crate::modes::REVIEW_SYSTEM, &(me.o.get_folder)())));
+            let args = json!({ "titel": "Unabhängige Prüfung", "auftrag": task }).to_string();
+            let (answer, error) = match tokio::time::timeout(Duration::from_secs(600), run_helper(&args, &deps)).await {
+                Ok(r) if r.ok => (Self::checker_text(&r), String::new()),
+                Ok(r) => (String::new(), r.output),
+                Err(_) => (String::new(), "Der Prüfer ist nicht innert 10 Minuten fertig geworden.".to_string()),
+            };
+            if me.chat_id() != chat {
+                return;
+            }
+            me.push(json!({ "role": "btw", "kind": "review", "id": id, "question": question, "answer": answer, "error": error, "time": time, "after": after }));
+            me.save();
+            me.event(json!({ "type": "btw-end", "id": id, "question": question, "time": time, "text": answer, "error": error, "kind": "review" }));
+        });
+        json!({ "ok": true })
     }
 
     /// Für die Anzeige eines gespeicherten Chats.
@@ -2868,8 +3306,11 @@ impl Agent {
             if m["note"] == "redo" {
                 return json!({ "role": "redo", "text": m["summary"] });
             }
+            if m["note"] == "steer" {
+                return json!({ "role": "auto", "steer": m["steer"], "time": m["time"] });
+            }
             if m["role"] == "btw" {
-                return json!({ "role": "btw", "id": m["id"], "question": m["question"], "answer": m["answer"], "error": m["error"], "time": m["time"], "after": m["after"] });
+                return json!({ "role": "btw", "id": m["id"], "question": m["question"], "answer": m["answer"], "error": m["error"], "time": m["time"], "after": m["after"], "kind": m.get("kind").cloned().unwrap_or(Value::Null) });
             }
             json!({ "role": if truthy(&m["auto"]) { json!("auto") } else { m["role"].clone() }, "content": m["content"], "time": m["time"],
                 "attachments": or(&m["attachments"], json!([])), "snapshot": or(&m["snapshot"], Value::Null), "changes": or(&m["changes"], Value::Null), "undone": truthy(&m["undone"]) })
@@ -4314,5 +4755,208 @@ mod tests {
         assert!(t.agent.remove(&folder, &id));
         assert_eq!(t.agent.messages().len(), 0);
         t.agent.open_latest(Some(NEW));
+    }
+
+    // ---------- Lernmodus, Abgabe-Check, /review, Ziel-Prüfer (aus der Fork) ----------
+
+    #[tokio::test]
+    async fn lernmodus_nur_lesen_und_eigener_abschnitt_im_systemprompt() {
+        let ask = Fake::new(vec![calls(vec![call("a", "write_file", json!({ "path": "x.py", "content": "print(1)" }))]), text("Tipp: Was gibt print aus?")]);
+        let t = make(ask, |_| {});
+        assert!(t.agent.set_learn(true));
+        assert_eq!(t.agent.state()["learn"], true);
+        t.send("Lös die Aufgabe für mich").await;
+        let requests = t.ask.requests();
+        let names = tool_names(&requests[0]);
+        assert!(names.contains(&"read_file".to_string()) && !names.contains(&"write_file".to_string()) && !names.contains(&"run_command".to_string()));
+        assert!(js_string(&requests[0].messages[0]["content"]).contains("# Lernmodus"));
+        let ends = t.events_of("tool-end");
+        assert_eq!(ends[0]["ok"], false, "Schreiben wird abgewiesen, auch wenn das Modell es trotzdem schickt");
+        assert!(!t.folder.path().join("x.py").exists());
+        assert!(t.agent.set_learn(false));
+        assert_eq!(t.agent.state()["learn"], false);
+    }
+
+    #[tokio::test]
+    async fn lernmodus_in_den_einstellungen_aus_laesst_sich_nicht_einschalten() {
+        let t = make(Fake::new(vec![text("ok")]), |o| o.get_learn_allowed = Arc::new(|| false));
+        assert!(!t.agent.set_learn(true));
+        t.send("hallo").await;
+        assert!(!js_string(&t.ask.requests()[0].messages[0]["content"]).contains("Lernmodus"));
+    }
+
+    #[tokio::test]
+    async fn abgabe_check_gilt_nur_fuer_diese_eingabe() {
+        let t = make(Fake::new(vec![text("1. Gesamteindruck …"), text("normal")]), |_| {});
+        t.agent.run_turn("Prüfe meine Arbeit @a.docx vor der Abgabe.", vec![], json!({ "check": "abgabe" })).await;
+        t.send("Danke, schreib jetzt die Einleitung").await;
+        let requests = t.ask.requests();
+        assert!(js_string(&requests[0].messages[0]["content"]).contains("# Abgabe-Check"));
+        assert!(!tool_names(&requests[0]).contains(&"edit_file".to_string()));
+        assert!(!js_string(&requests[1].messages[0]["content"]).contains("Abgabe-Check"), "nächste Eingabe wieder normal");
+        assert!(tool_names(&requests[1]).contains(&"write_file".to_string()));
+    }
+
+    async fn wait_for(t: &T, kind: &str) -> Value {
+        for _ in 0..200 {
+            if let Some(e) = t.events_of(kind).pop() {
+                return e;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("kein Ereignis {kind}");
+    }
+
+    #[tokio::test]
+    async fn review_ohne_verlauf_mit_auftrag_antwort_und_dateien_als_karte() {
+        let t = make(Fake::new(vec![text("Fertig: rechner.py geschrieben"), text("**Urteil:** in Ordnung\n**Probleme:** keine")]), |_| {});
+        assert_eq!(t.agent.review("")["ok"], false, "ohne Auftrag nichts zu prüfen");
+        t.send("Schreib einen Rechner").await;
+        assert_eq!(t.agent.review("Randfälle")["ok"], true);
+        let end = wait_for(&t, "btw-end").await;
+        assert_eq!(end["kind"], "review");
+        assert!(js_string(&end["text"]).starts_with("**Urteil:** in Ordnung"), "{end}");
+        let req = t.ask.requests().pop().unwrap();
+        let system = js_string(&req.messages[0]["content"]);
+        assert!(system.contains("unabhängiger Prüfer") && !system.contains("sys"), "eigener Systemprompt, nicht der des Chats");
+        let task = js_string(&req.messages[1]["content"]);
+        assert!(task.contains("Schreib einen Rechner") && task.contains("rechner.py geschrieben") && task.contains("Randfälle"));
+        assert!(!req.messages.iter().any(|m| m["role"] == "assistant"), "sieht den Chat nicht");
+        assert!(t.agent.transcript().as_array().unwrap().iter().any(|i| i["role"] == "btw" && i["kind"] == "review"));
+    }
+
+    #[tokio::test]
+    async fn ziel_pruefer_sagt_hoechstens_zweimal_noch_nicht() {
+        let ask = Fake::new(vec![
+            calls(vec![call("g1", "goal_done", json!({ "zusammenfassung": "fertig" }))]),
+            text("NOCH NICHT\n- Tests fehlen"),
+            calls(vec![call("g2", "goal_done", json!({ "zusammenfassung": "jetzt fertig" }))]),
+            text("NOCH NICHT\n- immer noch"),
+            calls(vec![call("g3", "goal_done", json!({ "zusammenfassung": "wirklich" }))]),
+            text("Ziel erreicht."),
+        ]);
+        let t = make(ask, |o| o.goal_judge = true);
+        t.agent.set_goal("Programm mit Tests");
+        t.send("Programm mit Tests").await;
+        let ends = t.events_of("tool-end");
+        assert_eq!(ends[0]["ok"], false);
+        assert!(js_string(&ends[0]["summary"]).contains("noch nicht"));
+        assert_eq!(ends[1]["ok"], false);
+        assert_eq!(ends[2]["ok"], true, "nach zwei Absagen gilt die Meldung ohne weitere Prüfung");
+        assert_eq!(t.agent.state()["goal"]["done"], true);
+        let tool_msgs: Vec<Value> = t.agent.messages().into_iter().filter(|m| m["role"] == "tool").collect();
+        assert!(js_string(&tool_msgs[0]["content"]).contains("Tests fehlen"), "Gründe gehen an das Modell");
+        assert_eq!(t.ask.requests().len(), 6);
+    }
+
+    #[tokio::test]
+    async fn vor_jeder_dateiaenderung_fragen_mit_vorschau_alle_im_auftrag_und_ablehnen_mit_hinweis() {
+        let ask = Fake::new(vec![
+            calls(vec![call("a", "write_file", json!({ "path": "neu.txt", "content": "eins\nzwei" })), call("b", "write_file", json!({ "path": "zwei.txt", "content": "x" }))]),
+            calls(vec![call("c", "edit_file", json!({ "path": "da.txt", "old_text": "alt", "new_text": "neu" }))]),
+            text("fertig"),
+        ]);
+        let t = make(ask, |o| { o.get_approve_files = Arc::new(|| true); o.get_mode = Arc::new(|| "nachfragen".into()); });
+        std::fs::write(t.folder.path().join("da.txt"), "alt\n").unwrap();
+        answer_approvals(&t, &["task"]);
+        t.send("Schreib Dateien").await;
+        let approvals = t.events_of("approval");
+        assert_eq!(approvals.len(), 1, "nach «alle in diesem Auftrag» keine weitere Rückfrage zu Dateien: {approvals:?}");
+        assert_eq!(approvals[0]["kind"], "datei");
+        assert_eq!(approvals[0]["diff"]["new"], true);
+        assert_eq!(approvals[0]["diff"]["diff"], "+ eins\n+ zwei");
+        // Neuer Auftrag: wieder fragen; ablehnen mit Hinweis geht an das Modell
+        let t2 = make(Fake::new(vec![calls(vec![call("d", "edit_file", json!({ "path": "da.txt", "old_text": "alt", "new_text": "neu" }))]), text("ok")]),
+            |o| { o.get_approve_files = Arc::new(|| true); o.get_mode = Arc::new(|| "nachfragen".into()); });
+        std::fs::write(t2.folder.path().join("da.txt"), "alt\n").unwrap();
+        answer_approvals(&t2, &["no:Bitte in Grossbuchstaben"]);
+        t2.send("Ändere").await;
+        assert_eq!(t2.events_of("approval")[0]["diff"]["diff"], "- alt\n+ neu");
+        let end = &t2.events_of("tool-end")[0];
+        assert_eq!(end["summary"], "abgelehnt mit Hinweis");
+        let tool = t2.ask.requests()[1].messages.iter().find(|m| m["role"] == "tool").cloned().unwrap();
+        assert!(js_string(&tool["content"]).contains("Bitte in Grossbuchstaben"));
+    }
+
+    #[tokio::test]
+    async fn frage_stellen_mit_mehreren_fragen_in_einer_karte() {
+        let ask = Fake::new(vec![
+            calls(vec![call("q", "frage_stellen", json!({ "frage": "Website", "fragen": [{ "frage": "Farbe?", "optionen": ["Blau", "Grün"] }, { "frage": "Titel?" }, { "frage": "" }] }))]),
+            text("danke"),
+        ]);
+        let t = make(ask, |_| {});
+        answer_questions(&t, "1. Farbe?\n→ Blau\n2. Titel?\n→ (übersprungen)");
+        t.send("Mach eine Website").await;
+        let q = &t.events_of("question")[0];
+        assert_eq!(q["fragen"].as_array().unwrap().len(), 2, "leere Fragen fallen weg");
+        assert_eq!(q["fragen"][0]["optionen"], json!(["Blau", "Grün"]));
+        let tool = t.ask.requests()[1].messages.iter().find(|m| m["role"] == "tool").cloned().unwrap();
+        assert!(js_string(&tool["content"]).contains("→ Blau"));
+    }
+
+    #[tokio::test]
+    async fn steuern_waehrend_der_arbeit_geht_beim_naechsten_schritt_an_das_modell() {
+        let ask = Fake::new(vec![calls(vec![call("a", "list_files", json!({}))]), text("fertig mit Blau"), text("auch rot erledigt")]);
+        let t = make(ask, |_| {});
+        let agent = t.agent.clone();
+        let once = Arc::new(AtomicBool::new(false));
+        let o2 = once.clone();
+        let a2 = agent.clone();
+        // während des ersten Werkzeugs: Kurs ändern; nach der Schlussantwort nochmals
+        agent.events.on("event", move |ev| {
+            if ev["type"] == "tool-start" { assert!(a2.steer("Nimm Blau statt Grün")); }
+            if ev["type"] == "assistant-end" && ev["content"] == "fertig mit Blau" && !o2.swap(true, Ordering::SeqCst) { a2.steer("und auch rot"); }
+        });
+        t.send("Mach es grün").await;
+        let requests = t.ask.requests();
+        assert_eq!(requests.len(), 3, "eine Nachricht nach der Schlussantwort startet einen weiteren Schritt");
+        let second = serde_json::to_string(&requests[1].messages).unwrap();
+        assert!(second.contains("Nimm Blau statt Grün"), "{second}");
+        assert!(serde_json::to_string(&requests[2].messages).unwrap().contains("und auch rot"));
+        assert!(!agent.steer("zu spät"), "ohne laufenden Auftrag kein Steuern");
+        let items = agent.transcript();
+        let steer: Vec<&Value> = items.as_array().unwrap().iter().filter(|i| i["steer"].is_string()).collect();
+        assert_eq!(steer.len(), 2);
+        assert_eq!(t.events_of("done")[0]["steerLeft"], json!([]));
+        // Steuern gehört zum Auftrag: nur eine Eingabe der Person
+        assert_eq!(agent.messages().iter().filter(|m| turn_start(m)).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn fruehere_nachricht_bearbeiten_spaetere_auftraege_fallen_nach_rueckfrage_weg() {
+        let t = make(Fake::new(vec![text("eins"), text("zwei"), text("drei")]), |o| o.confirm = Some(fixed_confirm(Confirmed { ok: true, checked: false })));
+        t.send("erste").await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        t.send("zweite").await;
+        let first = t.agent.messages().iter().find(|m| m["content"] == "erste").unwrap()["time"].as_i64().unwrap();
+        let r = t.agent.rewind_at(Some(first)).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["text"], "erste");
+        assert!(t.agent.messages().is_empty());
+        let t2 = make(Fake::new(vec![text("eins"), text("zwei")]), |_| {});
+        t2.send("erste").await;
+        t2.send("zweite").await;
+        let first = t2.agent.messages()[0]["time"].as_i64().unwrap();
+        assert_eq!(t2.agent.rewind_at(Some(first)).await["cancelled"], true, "ohne Ja bleibt alles");
+        assert_eq!(t2.agent.messages().len(), 4);
+        assert_eq!(t2.agent.rewind_at(Some(1)).await["ok"], false);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn loop_wiederholt_im_takt_bis_stopp() {
+        let t = make(Fake::new(vec![text("eins"), text("zwei"), text("drei"), text("vier")]), |_| {});
+        assert_eq!(t.agent.start_loop("", 60_000)["ok"], false);
+        assert_eq!(t.agent.start_loop("Wie spät?", 60_000)["ok"], true);
+        // erster Lauf sofort
+        for _ in 0..50 { tokio::task::yield_now().await; if !t.agent.running() && t.ask.requests().len() == 1 { break; } tokio::time::sleep(Duration::from_millis(1)).await; }
+        assert_eq!(t.ask.requests().len(), 1);
+        assert_eq!(t.agent.state()["loop"]["runs"], 1);
+        tokio::time::sleep(Duration::from_secs(61)).await;
+        for _ in 0..50 { tokio::task::yield_now().await; if !t.agent.running() && t.ask.requests().len() == 2 { break; } tokio::time::sleep(Duration::from_millis(1)).await; }
+        assert_eq!(t.ask.requests().len(), 2, "nach einer Minute wieder");
+        t.agent.stop_loop();
+        assert!(t.agent.state()["loop"].is_null());
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(t.ask.requests().len(), 2, "nach /loop aus nicht mehr");
     }
 }
