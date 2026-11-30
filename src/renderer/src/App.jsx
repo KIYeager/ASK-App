@@ -120,6 +120,14 @@ function loadWidths() {
 
 const BROWSER0 = { url: '', back: false, forward: false, loading: false, running: false, mode: '', status: '', log: [], frame: '', liveId: null };
 
+// Vorschläge in ASK Code (E104)
+const CODE_EXAMPLES = [
+  ['list', 'Projekt erklären', 'Erklär mir, wie dieses Projekt aufgebaut ist: Ordner, wichtige Dateien und wie alles zusammenhängt.'],
+  ['alert', 'Fehler finden', 'Finde und behebe den Fehler: '],
+  ['check', 'Tests schreiben', 'Schreib Tests für die wichtigsten Funktionen und führe sie aus.'],
+  ['term', 'Funktion bauen', 'Bau eine neue Funktion: '],
+];
+
 export default function App() {
   const [state, setState] = useState(null);
   const [model, dispatch] = useReducer(reducer, undefined, emptyChat);
@@ -957,7 +965,7 @@ export default function App() {
         </div>
         <div className="view-switch" role="tablist" aria-label="Ansicht">
           <button id="view-ask" type="button" role="tab" aria-selected={!codeView} className={!codeView ? 'on' : ''} onClick={() => switchView('ask')} title="ASK: Fragen, Texte, Docs, Bilder">ASK</button>
-          <button id="view-code" type="button" role="tab" aria-selected={codeView} className={codeView ? 'on' : ''} onClick={() => switchView('code')} title="ASK Code: Programmieren in einem Projekt">ASK Code</button>
+          <button id="view-code" type="button" role="tab" aria-selected={codeView} className={codeView ? 'on' : ''} onClick={() => switchView('code')} title="ASK Code: für deine Programmier-Projekte. Code lesen, ändern, testen, Änderungen vergleichen">ASK Code</button>
         </div>
         <Tabs tabs={shownTabs} chatId={chatId} onNew={() => newChat()} onOpen={(t) => openChat(t.folder, t.id)}
           colorOf={(t) => groupOf(t)?.color || 'var(--dim)'} placeOf={(t) => (groupOf(t)?.free ? 'Chat ohne Projekt' : t.folder)}
@@ -1049,8 +1057,14 @@ export default function App() {
               {!turns.length ? (
                 <div id="welcome" className="welcome">
                   <img src="./tf-mark.png" alt="" className="welcome-mark logo-mark" />
-                  <h1>{free ? 'Was möchtest du wissen?' : `Woran arbeiten wir${project ? ` in ${project.name}` : ''}?`}</h1>
-                  {free ? (
+                  <h1>{codeView ? `Woran programmieren wir${project && !free ? ` in ${project.name}` : ''}?` : free ? 'Was möchtest du wissen?' : `Woran arbeiten wir${project ? ` in ${project.name}` : ''}?`}</h1>
+                  {codeView ? (
+                    // Startseite von ASK Code (E104): wofür der Modus da ist, und Beispiele zum Anklicken
+                    <div id="code-welcome" className="code-welcome">
+                      <p className="muted">ASK Code ist für deine Programmier-Projekte da: ASK liest deinen Code, ändert ihn gezielt, führt Befehle und Tests im Terminal aus und zeigt dir jede Änderung zum Vergleichen und Zurücksetzen.</p>
+                      {free ? <p className="muted">Wähle links ein Projekt oder <button type="button" className="link" onClick={() => setDialog({ name: 'project' })}>lege eines an</button>.</p> : null}
+                    </div>
+                  ) : free ? (
                     <p id="free-hint" className="muted">Chat ohne Projekt: ASK antwortet, sucht im Web und erstellt Bilder, ändert aber keine Dateien.{' '}
                       <button type="button" className="link" onClick={() => setDialog({ name: 'project' })}>Für Dateien ein Projekt anlegen</button></p>
                   ) : null}
@@ -1093,7 +1107,7 @@ export default function App() {
             // Leerer Chat: Eingabe in der Mitte, Vorschläge darunter (wie in Claude)
             <div className="column examples-wrap">
               <div className="examples">
-                {(free ? FREE_EXAMPLES : EXAMPLES).map(([icon, label, text]) => (
+                {(codeView ? (free ? [] : CODE_EXAMPLES) : free ? FREE_EXAMPLES : EXAMPLES).map(([icon, label, text]) => (
                   <button key={label} type="button" className="example" title={text} onClick={() => composer.current?.setText(text)}><Icon name={icon} size={14} />{label}</button>
                 ))}
               </div>

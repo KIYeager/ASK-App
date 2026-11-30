@@ -199,6 +199,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 
 ## 8a. ASK Code (Modus fürs Programmieren)
 
+- Wofür: Programmier-Projekte. ASK liest den Code, ändert gezielt, führt Befehle und Tests aus, zeigt jede Änderung zum Vergleichen und Zurücksetzen. Eine neue Code-Sitzung zeigt das auf der Startseite mit Vorschlägen: Projekt erklären, Fehler finden, Tests schreiben, Funktion bauen.
 - Umschalten: oben in der Kopfzeile «ASK | ASK Code». Gilt für das Fenster und bleibt gespeichert.
 - Ein Chat gehört zu dem Modus, in dem er begonnen wurde. In ASK Code stehen links nur die Code-Sitzungen der Projekte; Chats ohne Projekt gibt es dort nicht. In ASK stehen die übrigen Chats.
 - Chat: jeder Schritt eine Zeile wie «● Befehl(npm test)», «● Bearbeiten(src/app.js)». Klick zeigt Ausgabe oder Diff.

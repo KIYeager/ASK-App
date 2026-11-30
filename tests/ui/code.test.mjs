@@ -18,6 +18,11 @@ test('Umschalter «ASK | ASK Code»: gemerkt, Liste nur mit Code-Sitzungen, eige
   assert.equal(await page.locator('.chat-group.free').count(), 0, 'ohne Projekt gibt es in ASK Code nichts');
   for (const id of ['#tab-changes', '#tab-terminal', '#tab-agents', '#tab-github']) assert.equal(await page.locator(id).count(), 1, id);
   assert.equal(await page.locator('#tab-docs').count(), 0, 'Docs nur im normalen ASK');
+  // Startseite: wofür ASK Code da ist, Beispiele füllen das Eingabefeld
+  assert.match(await page.locator('#code-welcome').innerText(), /ASK Code ist für deine Programmier-Projekte da/);
+  assert.deepEqual(await page.locator('.examples .example').allInnerTexts(), ['Projekt erklären', 'Fehler finden', 'Tests schreiben', 'Funktion bauen']);
+  await page.click('.examples .example:has-text("Fehler finden")');
+  assert.equal(await page.locator('#input').inputValue(), 'Finde und behebe den Fehler: ');
   await page.click('#view-ask');
   await page.waitForSelector('.app:not(.code-view)');
   assert.match(await page.locator('.chat-group').allInnerTexts().then((t) => t.join('\n')), /Ausgaben auswerten/);

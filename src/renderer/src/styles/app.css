@@ -1604,3 +1604,4 @@ html[data-theme="dark"][data-accent="pink"] { --acc-soft: #3b2130; --acc-text: #
 .code-view .msg.tool .call .name { flex: none; }
 .code-view .msg.tool .call .arg { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .code-view .msg.tool .call > :nth-child(n+4) { margin-left: auto; padding-left: 12px; flex: none; white-space: nowrap; }
+
