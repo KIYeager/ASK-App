@@ -41,6 +41,12 @@ pub fn is_sub(name: &str) -> bool {
 pub const HELPER_TOOLS: [&str; 8] = ["read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "web_search", "web_fetch"];
 /// danach muss der Hilfsagent ohne Werkzeuge zusammenfassen
 pub const MAX_STEPS: usize = 20;
+/// Schritte für Subagents, die Dateien ändern (E107): Umsetzen braucht mit kleinen Modellen oft mehr Anläufe
+pub const WRITER_STEPS: usize = 32;
+/// Andere Fehler von ASK als Überlast (z. B. 500, Zeitüberschreitung): so oft nochmals versuchen (E107)
+pub const ERROR_RETRIES: usize = 2;
+/// Korrekturen pro Teilaufgabe und Auftrag, vom Orchestrator und aus Absprachen zusammen (E101, E107)
+pub const MAX_CORRECTIONS: usize = 4;
 /// so viele Hilfsagenten eines Chats arbeiten gleichzeitig
 pub const PARALLEL: usize = 3;
 /// so viel vom Ergebnis geht an das Modell des Chats
@@ -102,7 +108,8 @@ den Auftrag erfüllt. Nenne zu jedem Befund Datei, Zeile und einen konkreten Vor
             werkzeuge: with(&["write_file", "edit_file", "run_command", "command_status"]),
             anweisungen: "Du bist der Tester. Schreib Tests mit dem Testwerkzeug, das das Projekt schon nutzt (sonst das übliche der \
 Sprache), für normale Fälle, Randfälle und Fehler. Führe sie aus und melde genau, was durchläuft und was nicht. Ändere keinen \
-Code ausserhalb der Tests; ein Fehler im Code gehört unter «Probleme».".into(),
+Code ausserhalb der Tests; ein Fehler im Code gehört unter «Probleme». Prüfst du einen Worker («prueft»), ist jeder rote Test \
+ein Befund für ihn: schliesse dann mit «Ergebnis: Befunde» und nenne Test, Fehlermeldung und vermutete Ursache.".into(),
         },
         AgentType {
             name: "doku".into(),
@@ -123,11 +130,6 @@ pub fn all_types(folder: &str) -> Vec<AgentType> {
         }
     }
     list
-}
-
-/// Ein lesender Typ, der eine andere Arbeit prüft (darf «prueft» haben)
-pub fn is_checker(t: &AgentType) -> bool {
-    !t.werkzeuge.iter().any(|w| WRITE_TOOLS.contains(&w.as_str()))
 }
 
 /// Höchstens so viele Runden Absprache zwischen Prüfer und Worker (Befunde, Korrektur, nochmals prüfen)
@@ -231,7 +233,7 @@ Lohnt sich nur bei mehreren unabhängigen Teilen, vielen Dateien oder viel Reche
 sieht diesen Chat nicht: beschreibe Ziel, Vorgaben und Schnittstellen (Namen, Dateien, Klassen) vollständig. Typ «erkunden» \
 liest nur (Dateien, Suche, Web). Typ «umsetzen» darf genau die Dateien in «dateien» ändern und Befehle zum Testen ausführen; \
 zwei Teilaufgaben im selben Schritt sollen verschiedene Dateien haben. Mehrere Aufrufe im selben Schritt laufen gleichzeitig \
-(höchstens {PARALLEL}). Passt ein Teil nicht, gib ihn mit «korrektur_von» und Begründung zurück (höchstens zweimal). Ein lesender Prüfer (z. B. security, reviewer) mit «prueft» = Titel eines Workers im selben Schritt prüft dessen Arbeit, sobald sie fertig ist, und spricht sich direkt mit ihm ab: Befunde gehen als Korrektur an den Worker (höchstens {CHECK_ROUNDS} Runden).{eigene}"
+(höchstens {PARALLEL}). Passt ein Teil nicht, gib ihn mit «korrektur_von» und Begründung zurück (höchstens {MAX_CORRECTIONS}-mal). Ein Prüfer (security, reviewer, tester) mit «prueft» = Titel eines Workers im selben Schritt prüft dessen Arbeit, sobald sie fertig ist, und spricht sich direkt mit ihm ab: Befunde oder rote Tests gehen als Korrektur an den Worker (höchstens {CHECK_ROUNDS} Runden pro Prüfer). Bricht ein Subagent ab, startet die App selbst einen zweiten Versuch.{eigene}"
             ),
             "parameters": {
                 "type": "object",
@@ -241,7 +243,7 @@ zwei Teilaufgaben im selben Schritt sollen verschiedene Dateien haben. Mehrere A
                     "typ": { "type": "string", "enum": typen, "description": "erkunden, umsetzen oder eine Rolle" },
                     "dateien": { "type": "array", "items": { "type": "string" }, "description": "Nur bei umsetzen: Pfade oder Muster wie src/galerie/*, die der Subagent ändern darf" },
                     "korrektur_von": { "type": "string", "description": "Titel einer früheren Teilaufgabe, die nachgebessert werden soll" },
-                    "prueft": { "type": "string", "description": "Nur bei lesenden Prüfern: Titel des Workers, dessen Arbeit geprüft wird" },
+                    "prueft": { "type": "string", "description": "Bei Prüfern (security, reviewer, tester): Titel des Workers, dessen Arbeit geprüft wird" },
                 },
                 "required": ["titel", "auftrag"],
             },
@@ -372,6 +374,8 @@ pub struct HelperDeps {
     pub busy_waits: Vec<f64>,
     /// Umsetzen (E101): schreibende Werkzeuge über den Haupt-Agenten; None: nur lesen
     pub exec: Option<ExecFn>,
+    /// Höchstzahl Schritte (Standard MAX_STEPS, Schreibende WRITER_STEPS)
+    pub max_steps: usize,
 }
 
 impl HelperDeps {
@@ -432,11 +436,13 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
         }
     };
     progress(&steps);
-    for n in 0..=MAX_STEPS {
+    let max_steps = if deps.max_steps == 0 { MAX_STEPS } else { deps.max_steps };
+    let mut nudged = false; // leere Antwort: einmal nachfragen (E107)
+    for n in 0..=max_steps {
         if cancelled() {
             return ToolResult::new(false, "Von der Person abgebrochen.", "abgebrochen");
         }
-        let last = n == MAX_STEPS;
+        let last = n == max_steps;
         let text_mode = deps.text_mode;
         let system = format!(
             "{}{}{}",
@@ -453,8 +459,10 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
             signal: deps.signal.clone(),
             on_delta: Some(Arc::new(|_, _| {})),
         };
-        // Überlast der gemeinsamen GPU-Server: warten und weitermachen statt abbrechen (E100)
+        // Überlast der gemeinsamen GPU-Server: warten und weitermachen statt abbrechen (E100). Andere Fehler (z. B. 500,
+        // abgerissene Verbindung) bis zu ERROR_RETRIES mal nochmals (E107); Anmeldung (401, 403) nicht.
         let mut attempt = 0;
+        let mut errors = 0;
         let result = loop {
             let r = deps.ask.chat(request.clone()).await;
             match &r {
@@ -463,6 +471,18 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
                     attempt += 1;
                     if let Some(f) = &deps.on_progress {
                         f(&format!("{title}\nASK ist ausgelastet, nächster Versuch in {wait} s …"));
+                    }
+                    let pause = tokio::time::sleep(std::time::Duration::from_secs_f64(wait));
+                    match deps.signal.as_ref() {
+                        Some(sig) => tokio::select! { _ = sig.cancelled() => {}, _ = pause => {} },
+                        None => pause.await,
+                    }
+                }
+                Err(e) if errors < ERROR_RETRIES && !cancelled() && !crate::askapi::status_of(e).is_some_and(|s| [400, 401, 403, 404, 429, 502, 503, 504].contains(&s)) => {
+                    errors += 1;
+                    let wait = deps.busy_waits.first().copied().unwrap_or(0.0);
+                    if let Some(f) = &deps.on_progress {
+                        f(&format!("{title}\nFehler bei ASK, neuer Versuch …"));
                     }
                     let pause = tokio::time::sleep(std::time::Duration::from_secs_f64(wait));
                     match deps.signal.as_ref() {
@@ -491,6 +511,18 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
                 calls = parsed;
                 content = text;
             }
+        }
+        // Leere Antwort ohne Werkzeug (kleine Modelle schreiben dann alles in die Gedanken): einmal nachfragen, sonst die
+        // Gedanken als Ergebnis nehmen, statt mit «ohne Ergebnis» abzubrechen (E107)
+        if calls.is_empty() && content.trim().is_empty() && !last && !nudged {
+            nudged = true;
+            messages.push(json!({ "role": "assistant", "content": "", "time": now_ms() }));
+            messages.push(json!({ "role": "user", "helper": true, "time": now_ms(),
+                "content": if deps.report { "Deine Antwort war leer. Schreib jetzt deinen Bericht als Text (ohne Werkzeug) oder rufe das nächste Werkzeug auf." } else { "Deine Antwort war leer. Schreib jetzt dein Ergebnis als Text (ohne Werkzeug) oder rufe das nächste Werkzeug auf." } }));
+            continue;
+        }
+        if calls.is_empty() && content.trim().is_empty() && !completion.reasoning.trim().is_empty() {
+            content = format!("(Aus den Gedanken, der Agent hat keinen Text geschrieben)\n{}", take_chars(completion.reasoning.trim(), 3000));
         }
         if last || calls.is_empty() {
             let text = if content.trim().is_empty() { "Der Hilfsagent hat kein Ergebnis geschrieben.".to_string() } else { content.trim().to_string() };
@@ -726,6 +758,57 @@ mod tests {
         assert!(!run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &d2).await.ok);
     }
 
+    #[tokio::test]
+    async fn fehler_bei_ask_und_leere_antwort_brechen_nicht_ab() {
+        // 500, abgerissene Verbindung: nochmals versuchen (E107)
+        struct Flaky { n: AtomicUsize }
+        #[async_trait]
+        impl ChatApi for Flaky {
+            async fn chat(&self, _req: ChatRequest) -> Result<Completion> {
+                let n = self.n.fetch_add(1, Ordering::SeqCst);
+                if n == 0 { return Err(crate::askapi::AskError::new("Internal Server Error").with_status(500).into()); }
+                if n == 1 { return Err(anyhow::anyhow!("Verbindung abgerissen")); }
+                let mut c = Completion::new();
+                c.content = "Fertig.".into();
+                Ok(c)
+            }
+        }
+        let ask = Arc::new(Flaky { n: AtomicUsize::new(0) });
+        let r = run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &deps(ask.clone())).await;
+        assert!(r.ok && r.output.contains("Fertig."), "{}", r.output);
+        assert_eq!(ask.n.load(Ordering::SeqCst), 3);
+        // Anmeldung abgelaufen: kein neuer Versuch
+        struct Denied;
+        #[async_trait]
+        impl ChatApi for Denied {
+            async fn chat(&self, _req: ChatRequest) -> Result<Completion> { Err(crate::askapi::AskError::new("Unauthorized").with_status(401).into()) }
+        }
+        assert!(!run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &deps(Arc::new(Denied))).await.ok);
+        // Leere Antwort: einmal nachfragen; bleibt sie leer, zählen die Gedanken
+        struct Quiet { reqs: Mutex<Vec<ChatRequest>>, think: bool }
+        #[async_trait]
+        impl ChatApi for Quiet {
+            async fn chat(&self, req: ChatRequest) -> Result<Completion> {
+                let n = { let mut g = self.reqs.lock(); g.push(req); g.len() };
+                let mut c = Completion::new();
+                if n == 2 && !self.think { c.content = "## Gemacht\nnach dem Nachfragen".into(); }
+                if self.think { c.reasoning = "Ich habe a.txt gelesen, alles ok.".into(); }
+                Ok(c)
+            }
+        }
+        let q = Arc::new(Quiet { reqs: Mutex::new(vec![]), think: false });
+        let mut d = deps(q.clone());
+        d.report = true;
+        let r = run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &d).await;
+        assert!(r.ok && r.output.contains("nach dem Nachfragen"), "{}", r.output);
+        let second = q.reqs.lock()[1].messages.clone();
+        assert!(js_string(&second.last().unwrap()["content"]).contains("Deine Antwort war leer"), "{second:?}");
+        let t = Arc::new(Quiet { reqs: Mutex::new(vec![]), think: true });
+        let r = run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &deps(t.clone())).await;
+        assert!(r.ok && r.output.contains("(Aus den Gedanken") && r.output.contains("alles ok"), "{}", r.output);
+        assert_eq!(t.reqs.lock().len(), 2, "einmal nachgefragt");
+    }
+
     #[test]
     fn nur_aus_quellen_gilt_auch_fuer_hilfsagenten() {
         let mut d = deps(Arc::new(Script { answers: Mutex::new(vec![]), requests: Mutex::new(vec![]) }));
@@ -757,6 +840,7 @@ mod tests {
             on_step: None,
             report: false,
             busy_waits: Vec::new(),
+            max_steps: 0,
             exec: None,
         }
     }

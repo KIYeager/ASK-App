@@ -275,6 +275,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
   - Security und Reviewer mit `prueft` = Titel eines Workers sprechen sich direkt mit ihm ab: Befunde → Korrektur → nochmals prüfen, höchstens 2 Runden.
   - Reiter «Agents» zeigt das als Workflow: Orchestrator, Bahn pro Worker mit Prüfern und Stand der Absprache, Verlauf «wer → wem: was». Klick auf einen Knoten öffnet die Karte.
   - Wie oft ASK aufteilt: Einstellungen → Modelle → «Aufteilen in ASK Code».
+  - Robust: Bricht ein Agent ab, startet ASK selbst einen «2. Versuch». Tester mit `prueft` geben rote Tests als Befunde an den Worker zurück. Auch abgebrochene Arbeit wird geprüft. Pro Teilaufgabe gehen 4 Korrekturen.
 - **Vorlagen der TF Bern**: Gibt es `C:\Vorlagen` (Schullaptops), kennt ASK die Vorlagen darin und arbeitet in einer Kopie im Projekt; in `C:\Vorlagen` schreibt es nie.
 - **Sicherheit im Alltag**: ASK ändert und löscht Dateien im Projektordner direkt. Darum mit Kopien arbeiten und «Rückgängig» kennen. Windows verhindert Schreiben und Löschen ausserhalb des Projektordners. Inhalte gehen an den ASK-Server der Schule.
 

@@ -1330,3 +1330,40 @@ Wie bei den Docs (E81) gilt: Läuft gerade ein Auftrag oder wartet eine Rückfra
 In der Attrappe hat die Code-Sitzung «Login-Seite mit Validierung» einen fehlgeschlagenen `npm run lint`.
 
 Test: `tests/ui/code.test.mjs` (alle vier Knöpfe und `/hooks`).
+
+## E107 Robuste Subagents
+
+Rückmeldung aus der Beta (0.4.3-beta.11) mit Qwen3.8 Flash Next: Bei einem grösseren Auftrag standen mehrere Worker auf «Fehler», die Prüfer auf «Prüfung fehlgeschlagen», und am Schluss machte der Orchestrator alles selbst. Kleine Modelle arbeiten viel mit Versuch und Irrtum; ein einzelner Fehler darf die Arbeit nicht beenden.
+
+Ursachen:
+1. Ein Subagent brach bei jedem Fehler von ASK ausser Überlast sofort ab (500, abgerissene Verbindung).
+2. Eine leere Schlussantwort galt als «ohne Ergebnis». Kleine Modelle schreiben dann oft alles in die Gedanken.
+3. Nach einem Abbruch gab es keinen neuen Anlauf.
+4. Ein Prüfer meldete bei einem gescheiterten Worker nur «Nicht geprüft».
+5. Nur lesende Typen liessen sich mit `prueft` koppeln. Das Modell gab aber oft «umsetzen» oder «tester» mit `prueft` an; sie liefen dann als eigene Worker neben dem eigentlichen.
+
+Änderungen:
+- **Fehler bei ASK** (`helpers.rs`): Ausser bei Überlast (E100) und bei 400, 401, 403 und 404 versucht ein Subagent bis zu zweimal nochmals (`ERROR_RETRIES`).
+- **Leere Antwort:** Antwortet ein Subagent ohne Text und ohne Werkzeug, fragt die App einmal nach. Bleibt die Antwort leer, gelten die Gedanken als Ergebnis, mit dem Vermerk «(Aus den Gedanken …)».
+- **Zweiter Versuch** (`run_helper_call`): Bricht eine Teilaufgabe ab (nicht bei «Stopp» und nicht bei Fehlern im Aufruf wie unbekanntem Typ oder fehlenden Dateien), startet die App selbst einen zweiten Versuch.
+  - Der Auftrag ist derselbe, dazu kommen der Grund des Abbruchs und «Prüf zuerst, was in deinen Dateien schon steht, und mach dort weiter».
+  - Die Karte heisst «… (2. Versuch)» und hat die Kennung `<id>~w1`.
+  - Ein zweiter Versuch zählt nicht als Korrektur.
+- **Kopplung für alle Rollen:**
+  - Jede Teilaufgabe mit `prueft` (ausser auf sich selbst) läuft nach ihrem Worker und spricht sich mit ihm ab.
+  - Ein `tester` schreibt seine Tests in seinen `dateien`; jeder rote Test ist ein Befund für den Worker.
+  - Ein Prüfer vom Typ «umsetzen» oder «erkunden» heisst in der Ansicht «Prüfer».
+- **Abgebrochene Arbeit wird geprüft:** Auch wenn der Worker gescheitert ist, prüft der Prüfer, was da ist. Das gilt als Befund und geht als Korrektur zurück, statt bei «Nicht geprüft» stehen zu bleiben.
+- **Grenzen:**
+  - Pro Teilaufgabe und Auftrag gehen vier Korrekturen (`MAX_CORRECTIONS`, vorher zwei), vom Orchestrator und aus Absprachen zusammen. Pro Prüfer bleiben es zwei Runden.
+  - Subagents, die Dateien ändern, haben 32 statt 20 Schritte (`WRITER_STEPS`).
+- **Prompt** (`orchestrator.md`): Ein «tester» als Prüfer, wo sich etwas testen lässt. Nicht aufgeben, wenn ein Subagent einmal scheitert: Offenes mit `korrektur_von` zurückgeben und erst danach selbst übernehmen, was noch fehlt.
+- **Workflow:** Der zweite Versuch steht in der Bahn seines Workers. Im Verlauf steht «App → … : zweiter Versuch nach Abbruch».
+
+Tests:
+- `helpers.rs`: 500 und abgerissene Verbindung mit neuem Versuch, 401 ohne; leere Antwort mit Nachfrage; Gedanken als Ergebnis
+- `agent.rs`:
+  - zweiter Versuch nach einem Abbruch
+  - Tester an einen Worker gekoppelt: roter Test, Korrektur, grün
+  - vier Korrekturen, die fünfte abgelehnt
+- `tests/chatmodel.test.js`: zweiter Versuch in derselben Bahn, Rolle «Prüfer»

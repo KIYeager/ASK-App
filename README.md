@@ -285,6 +285,12 @@ Die Befehle laufen wie `run_command` im Terminal, mit denselben Rückfragen («H
   - darunter pro Worker eine Bahn mit seinen Prüfern und der Absprache dazwischen, etwa «Security prüft «Login»», ««Login» bessert nach: Befunde von Security» oder «abgesprochen nach 2 Runden»
   - unten der Verlauf, wer wem was gegeben hat
   Ein Klick auf einen Knoten öffnet die Karte des Agents.
+- **Robust** (E107):
+  - Bricht ein Subagent ab (Fehler bei ASK, leere Antwort, kein Bericht), startet die App selbst einen zweiten Versuch, der dort weitermacht («2. Versuch»).
+  - Andere Fehler von ASK als Überlast versucht ein Subagent bis zu zweimal nochmals. Eine leere Antwort fragt er einmal nach; bleibt sie leer, gelten die Gedanken als Ergebnis.
+  - Jede Rolle kann mit `prueft` prüfen, auch `tester` (rote Tests sind Befunde) und `umsetzen` (heisst dann «Prüfer»).
+  - Auch eine abgebrochene Arbeit wird geprüft und geht als Korrektur zurück.
+  - Pro Teilaufgabe gehen vier Korrekturen; Worker, die Dateien ändern, haben 32 statt 20 Schritte.
 
 **Bilder erstellen.** Bietet ASK dem Konto das Werkzeug «Flux Bild» an, erstellt und bearbeitet das Modell Bilder mit `bild_erstellen` (ENTSCHEIDE E31): «mach ein Bild von …» oder ein Bild anhängen und sagen, was sich ändern soll. Flux läuft auf dem ASK-Server; die App schickt dafür eine eigene Anfrage an ASK, wie die Webseite, und speichert das Ergebnis im Arbeitsordner, neue Bilder unter `bilder/`, ein bearbeitetes Bild ersetzt seine Vorlage (Rückgängig wie bei anderen Dateien). Das Bild steht gross im Chat, Klick öffnet die Vorschau. Format, Qualität, Stil, Anzahl (bis 4), Referenzfotos aus Wikipedia und das TF-Bern-Logo gibt das Modell an Flux weiter. Ohne Flux in ASK gibt es das Werkzeug nicht.
 

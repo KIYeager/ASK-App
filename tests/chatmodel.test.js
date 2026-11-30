@@ -459,3 +459,23 @@ test('Orchestrator: Absprache als Runden am Prüfer, Workflow und Verlauf (E105)
   const a = m.agentsOf(saved, false).agents;
   assert.deepEqual(a.map((x) => [x.id, x.bericht]), [['s', 'ok'], ['s~r2', 'gut']]);
 });
+
+test('Robuste Subagents: zweiter Versuch in derselben Bahn, Prüfer vom Typ umsetzen heisst «Prüfer» (E107)', async () => {
+  const m = await load();
+  const apply = (model, evs) => evs.reduce((acc, ev) => m.applyEvent(acc, ev), model);
+  let model = m.fromTranscript([{ role: 'user', content: 'Bau' }]);
+  model = apply(model, [
+    { type: 'tool-start', id: 'w', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Renderer' },
+    { type: 'sub-start', id: 'w', nr: 1, titel: 'Renderer', typ: 'umsetzen', status: 'wartet' },
+    { type: 'sub-end', id: 'w', ok: false, status: 'fehler', ms: 5 },
+    { type: 'sub-start', id: 'w~w1', nr: 2, titel: 'Renderer (2. Versuch)', typ: 'umsetzen', status: 'wartet' },
+    { type: 'sub-status', id: 'w~w1', status: 'arbeitet' },
+    { type: 'tool-start', id: 'p', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Renderer prüfen' },
+    { type: 'sub-start', id: 'p', nr: 3, titel: 'Renderer prüfen', typ: 'umsetzen', status: 'wartet', prueft: 'Renderer' },
+  ]);
+  const wf = m.workflowOf(m.agentsOf(model, true));
+  assert.equal(wf.lanes.length, 1, 'zweiter Versuch und Prüfer in der Bahn des Workers');
+  assert.equal(wf.lanes[0].worker.status, 'arbeitet', 'Stand des zweiten Versuchs');
+  assert.equal(wf.lanes[0].checks[0].role, 'Prüfer');
+  assert.ok(wf.log.some((x) => x.from === 'App' && x.text === 'zweiter Versuch nach Abbruch' && x.state === 'live'), JSON.stringify(wf.log));
+});

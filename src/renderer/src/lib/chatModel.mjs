@@ -587,7 +587,11 @@ export function joinAnswers(fragen, answers) {
 // dazu ein Verlauf, wer wem was gegeben hat. Grundlage ist agentsOf; reine Funktion.
 export const ROLES = { erkunden: 'Explorer', umsetzen: 'Worker', security: 'Security', reviewer: 'Reviewer', tester: 'Tester', doku: 'Doku' };
 export const roleOf = (typ) => ROLES[typ] || (typ ? typ[0].toUpperCase() + typ.slice(1) : 'Agent');
-const baseTitle = (t) => String(t || '').replace(/\s*\(Runde \d+\)$/, '');
+// «(Runde 2)» einer Absprache und «(2. Versuch)» nach einem Abbruch (E107) gehören zur selben Bahn
+const baseTitle = (t) => String(t || '').replace(/(\s*\((Runde \d+|\d+\. Versuch)\))+$/, '');
+const retryOf = (t) => /\(\d+\. Versuch\)$/.test(String(t || ''));
+// Ein Prüfer vom Typ «umsetzen» heisst in der Ansicht «Prüfer», nicht «Worker»
+const checkerRole = (a) => (a.typ === 'umsetzen' || a.typ === 'erkunden' ? 'Prüfer' : roleOf(a.typ));
 const busy = (s) => s === 'arbeitet' || s === 'prüft';
 
 export function workflowOf(data) {
@@ -607,15 +611,15 @@ export function workflowOf(data) {
     if (!g) { g = { key: key(c.titel), rounds: [] }; l.checks.push(g); }
     g.rounds.push(c);
   }
-  const roleByTitle = new Map(agents.filter((a) => a.prueft).map((a) => [key(a.titel), roleOf(a.typ)]));
+  const roleByTitle = new Map(agents.filter((a) => a.prueft).map((a) => [key(a.titel), checkerRole(a)]));
   const out = lanes.map((l) => {
     const last = l.runs[l.runs.length - 1];
     const worker = last ? { ...last, titel: baseTitle(l.runs[0].titel), role: roleOf(l.runs[0].typ), korrekturen: l.runs.length - 1 }
       : { id: '', titel: l.key, role: 'Worker', status: 'wartet', korrekturen: 0 };
     const checks = l.checks.map((g) => {
       const c = g.rounds[g.rounds.length - 1];
-      const role = roleOf(c.typ);
-      const n = g.rounds.length;
+      const role = checkerRole(c);
+      const n = g.rounds.filter((x) => !retryOf(x.titel)).length;
       const fixing = last && busy(last.status) && key(last.von) === g.key;
       const link = busy(c.status) ? { state: 'live', text: `${role} prüft «${worker.titel}»${n > 1 ? ` (Runde ${n})` : ''}` }
         : fixing ? { state: 'live', text: `«${worker.titel}» bessert nach: Befunde von ${role}` }
@@ -634,9 +638,13 @@ export function workflowOf(data) {
     const t = baseTitle(a.titel);
     if (a.prueft) {
       const w = `«${baseTitle(a.prueft)}»`;
-      if (a.status !== 'wartet') log.push({ from: w, to: roleOf(a.typ), text: a.runde > 1 ? `zur Prüfung (Runde ${a.runde})` : 'zur Prüfung', state: busy(a.status) ? 'live' : 'done', nr: a.nr });
-      if (a.ergebnis === 'befunde') log.push({ from: roleOf(a.typ), to: w, text: 'Befunde, bitte beheben', state: 'bad', nr: a.nr });
-      if (a.ergebnis === 'ok') log.push({ from: roleOf(a.typ), to: 'Orchestrator', text: 'ok', state: 'done', nr: a.nr });
+      const r = checkerRole(a);
+      if (retryOf(a.titel)) { log.push({ from: 'App', to: r, text: 'zweiter Versuch nach Abbruch', state: busy(a.status) ? 'live' : 'done', nr: a.nr }); continue; }
+      if (a.status !== 'wartet') log.push({ from: w, to: r, text: a.runde > 1 ? `zur Prüfung (Runde ${a.runde})` : 'zur Prüfung', state: busy(a.status) ? 'live' : 'done', nr: a.nr });
+      if (a.ergebnis === 'befunde') log.push({ from: r, to: w, text: 'Befunde, bitte beheben', state: 'bad', nr: a.nr });
+      if (a.ergebnis === 'ok') log.push({ from: r, to: 'Orchestrator', text: 'ok', state: 'done', nr: a.nr });
+    } else if (retryOf(a.titel)) {
+      log.push({ from: 'App', to: `${roleOf(a.typ)} «${t}»`, text: 'zweiter Versuch nach Abbruch', state: busy(a.status) ? 'live' : a.status === 'fehler' ? 'bad' : 'done', nr: a.nr });
     } else if (a.von) {
       log.push({ from: `«${t}»`, to: roleByTitle.get(key(a.von)) || a.von, text: busy(a.status) ? 'bessert nach' : a.status === 'fertig' ? 'korrigiert' : 'Korrektur', state: busy(a.status) ? 'live' : 'done', nr: a.nr });
     } else {
