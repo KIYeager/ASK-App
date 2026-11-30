@@ -74,6 +74,128 @@ pub fn agent_types(folder: &str) -> Vec<AgentType> {
     }).collect()
 }
 
+/// Feste Rollen für den Orchestrator (E105). Eigene Typen mit demselben Namen in .ask/agents ersetzen sie.
+/// security und reviewer lesen nur und lassen sich mit «prueft» an einen Worker koppeln; tester und doku ändern nur
+/// ihre «dateien».
+pub fn builtin_types() -> Vec<AgentType> {
+    let read = || ["read_file", "list_files", "find_files", "search_text"].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let with = |extra: &[&str]| { let mut v = read(); v.extend(extra.iter().map(|s| s.to_string())); v };
+    vec![
+        AgentType {
+            name: "security".into(),
+            beschreibung: "liest nur; sucht Sicherheitslücken und Zugangsdaten im Code".into(),
+            werkzeuge: read(),
+            anweisungen: "Du bist der Security-Agent. Suche Sicherheitslücken: Eingaben ohne Prüfung, Injection (SQL, Befehle, HTML), \
+unsichere Speicherung, fehlende Rechteprüfung, Zugangsdaten oder Schlüssel im Code. Nenne zu jedem Befund Datei, Zeile, Risiko \
+(hoch, mittel, tief) und wie man es behebt. Erfinde nichts; was du nicht prüfen konntest, schreib unter «Offen».".into(),
+        },
+        AgentType {
+            name: "reviewer".into(),
+            beschreibung: "liest nur; prüft Fehler, Lesbarkeit und ob der Auftrag erfüllt ist".into(),
+            werkzeuge: read(),
+            anweisungen: "Du bist der Reviewer. Prüfe den Code auf Fehler, Randfälle, Lesbarkeit, Namen und Stil des Projekts und ob er \
+den Auftrag erfüllt. Nenne zu jedem Befund Datei, Zeile und einen konkreten Vorschlag. Kleinigkeiten nur, wenn sie wirklich stören.".into(),
+        },
+        AgentType {
+            name: "tester".into(),
+            beschreibung: "schreibt und führt Tests aus; ändert nur Testdateien".into(),
+            werkzeuge: with(&["write_file", "edit_file", "run_command", "command_status"]),
+            anweisungen: "Du bist der Tester. Schreib Tests mit dem Testwerkzeug, das das Projekt schon nutzt (sonst das übliche der \
+Sprache), für normale Fälle, Randfälle und Fehler. Führe sie aus und melde genau, was durchläuft und was nicht. Ändere keinen \
+Code ausserhalb der Tests; ein Fehler im Code gehört unter «Probleme».".into(),
+        },
+        AgentType {
+            name: "doku".into(),
+            beschreibung: "schreibt README, Anleitungen und Kommentare; ändert keinen Code".into(),
+            werkzeuge: with(&["write_file", "edit_file"]),
+            anweisungen: "Du bist der Doku-Agent. Schreib verständliche Doku: was das Projekt macht, wie man es startet und testet, \
+wichtige Entscheide. Lies zuerst den Code, damit alles stimmt. Ändere nur Doku-Dateien.".into(),
+        },
+    ]
+}
+
+/// Alle Typen für ein Projekt: eigene zuerst, dann die festen Rollen, die keine eigene ersetzt
+pub fn all_types(folder: &str) -> Vec<AgentType> {
+    let mut list = agent_types(folder);
+    for b in builtin_types() {
+        if !list.iter().any(|t| t.name == b.name) {
+            list.push(b);
+        }
+    }
+    list
+}
+
+/// Ein lesender Typ, der eine andere Arbeit prüft (darf «prueft» haben)
+pub fn is_checker(t: &AgentType) -> bool {
+    !t.werkzeuge.iter().any(|w| WRITE_TOOLS.contains(&w.as_str()))
+}
+
+/// Höchstens so viele Runden Absprache zwischen Prüfer und Worker (Befunde, Korrektur, nochmals prüfen)
+pub const CHECK_ROUNDS: usize = 2;
+const CHECK_FILES_MAX: usize = 8000;
+
+/// Geänderte Dateien aus einem Bericht («## Geänderte Dateien»)
+pub fn report_files(report: &str) -> Vec<String> {
+    let mut on = false;
+    let mut out = Vec::new();
+    for line in report.lines() {
+        let t = line.trim();
+        if t.starts_with("## ") {
+            on = t.trim_start_matches('#').trim().eq_ignore_ascii_case("Geänderte Dateien");
+            continue;
+        }
+        if on {
+            let p = t.trim_start_matches(['-', '*']).trim();
+            if !p.is_empty() && p != "–" && p != "-" && !p.eq_ignore_ascii_case("keine") {
+                out.push(p.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Auftrag an einen Prüfer, der an einen Worker gekoppelt ist: die Arbeit des Workers (Bericht und Inhalt der geänderten
+/// Dateien, zusammen höchstens 8000 Zeichen) und die Bitte um ein klares Ergebnis
+pub fn check_task(task: &str, worker: &str, report: &str, folder: &str) -> String {
+    let mut files = String::new();
+    for f in report_files(report).iter().take(10) {
+        let Ok(text) = std::fs::read_to_string(std::path::Path::new(folder).join(f)) else { continue };
+        let left = CHECK_FILES_MAX.saturating_sub(files.chars().count());
+        if left < 200 {
+            files.push_str(&format!("\n(weitere Dateien selbst lesen: {f})\n"));
+            continue;
+        }
+        files.push_str(&format!("\n### {f}\n```\n{}\n```\n", take_chars(&text, left - 100)));
+    }
+    format!(
+        "{task}\n\n# Zu prüfen: die Arbeit von «{worker}»\n## Bericht von «{worker}»\n{}\n## Dateien\n{}\n\n\
+Schreib unter «Probleme» jeden Befund, den «{worker}» beheben soll, konkret mit Datei und Zeile. Schliesse mit genau einer Zeile \
+«Ergebnis: ok» (nichts zu beheben) oder «Ergebnis: Befunde» (bitte beheben).",
+        take_chars(report.trim(), 3000),
+        if files.is_empty() { "(keine Dateien mitgegeben; lies sie selbst)".to_string() } else { files }
+    )
+}
+
+/// Hat der Prüfer Befunde gemeldet? Ohne klare Zeile: nur wenn unter «Probleme» etwas steht
+pub fn has_findings(report: &str) -> bool {
+    let low = report.to_lowercase();
+    if let Some(i) = low.rfind("ergebnis:") {
+        return low[i + 9..].trim_start().starts_with("befund");
+    }
+    let mut on = false;
+    for line in report.lines() {
+        let t = line.trim();
+        if t.starts_with("## ") {
+            on = t.trim_start_matches('#').trim().eq_ignore_ascii_case("Probleme");
+            continue;
+        }
+        if on && !t.is_empty() && t != "–" && t != "-" {
+            return true;
+        }
+    }
+    false
+}
+
 /// Eine Datei mit Frontmatter lesen; fehlt der Name, gilt der Dateiname
 pub fn parse_agent_type(text: &str, file_stem: &str) -> Option<AgentType> {
     let text = text.trim_start_matches('\u{feff}');
@@ -97,7 +219,7 @@ pub fn subtask_tool(types: &[AgentType]) -> Value {
     let mut typen = vec![EXPLORE.to_string(), IMPLEMENT.to_string()];
     typen.extend(types.iter().map(|t| t.name.clone()));
     let eigene = if types.is_empty() { String::new() } else {
-        format!(" Eigene Typen: {}.", types.iter().map(|t| if t.beschreibung.is_empty() { t.name.clone() } else { format!("{} ({})", t.name, t.beschreibung) }).collect::<Vec<_>>().join("; "))
+        format!(" Rollen: {}.", types.iter().map(|t| if t.beschreibung.is_empty() { t.name.clone() } else { format!("{} ({})", t.name, t.beschreibung) }).collect::<Vec<_>>().join("; "))
     };
     json!({
         "type": "function",
@@ -109,16 +231,17 @@ Lohnt sich nur bei mehreren unabhängigen Teilen, vielen Dateien oder viel Reche
 sieht diesen Chat nicht: beschreibe Ziel, Vorgaben und Schnittstellen (Namen, Dateien, Klassen) vollständig. Typ «erkunden» \
 liest nur (Dateien, Suche, Web). Typ «umsetzen» darf genau die Dateien in «dateien» ändern und Befehle zum Testen ausführen; \
 zwei Teilaufgaben im selben Schritt sollen verschiedene Dateien haben. Mehrere Aufrufe im selben Schritt laufen gleichzeitig \
-(höchstens {PARALLEL}). Passt ein Teil nicht, gib ihn mit «korrektur_von» und Begründung zurück (höchstens zweimal).{eigene}"
+(höchstens {PARALLEL}). Passt ein Teil nicht, gib ihn mit «korrektur_von» und Begründung zurück (höchstens zweimal). Ein lesender Prüfer (z. B. security, reviewer) mit «prueft» = Titel eines Workers im selben Schritt prüft dessen Arbeit, sobald sie fertig ist, und spricht sich direkt mit ihm ab: Befunde gehen als Korrektur an den Worker (höchstens {CHECK_ROUNDS} Runden).{eigene}"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "titel": { "type": "string", "description": "Kurzer Titel für die Anzeige" },
                     "auftrag": { "type": "string", "description": "Vollständiger Auftrag: Ziel, wo suchen, was zurückmelden" },
-                    "typ": { "type": "string", "enum": typen, "description": "erkunden, umsetzen oder ein eigener Typ" },
+                    "typ": { "type": "string", "enum": typen, "description": "erkunden, umsetzen oder eine Rolle" },
                     "dateien": { "type": "array", "items": { "type": "string" }, "description": "Nur bei umsetzen: Pfade oder Muster wie src/galerie/*, die der Subagent ändern darf" },
                     "korrektur_von": { "type": "string", "description": "Titel einer früheren Teilaufgabe, die nachgebessert werden soll" },
+                    "prueft": { "type": "string", "description": "Nur bei lesenden Prüfern: Titel des Workers, dessen Arbeit geprüft wird" },
                 },
                 "required": ["titel", "auftrag"],
             },

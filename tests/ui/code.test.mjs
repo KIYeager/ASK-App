@@ -75,3 +75,26 @@ test('Modus-Wahl in ASK Code: fünf Stufen, gespeichert als codeMode', async () 
   const cmds = await page.locator('#slash [role="option"]').allInnerTexts();
   assert.ok(!cmds.some((c) => c.startsWith('/lernen') || c.startsWith('/abgabe')), cmds.join(' | '));
 });
+
+test('Orchestrator in ASK Code: Workflow mit Rollen, Absprache Security ↔ Worker, Verlauf', async () => {
+  const page = await h.page('ansicht=code');
+  await page.click('text=Login-Seite mit Validierung');
+  await page.waitForSelector('.msg.tool');
+  await type(page, 'Bau einen sicheren Login mit Orchestrator');
+  await page.waitForSelector('#tab-agents[aria-selected="true"]', { timeout: 8000 });
+  await page.waitForSelector('.workflow .wf-orch.live');
+  // Während der Absprache: der Worker bessert nach den Befunden von Security nach
+  await page.waitForSelector('.wf-link.s-live:has-text("bessert nach: Befunde von Security")', { timeout: 30000 });
+  await page.waitForSelector('.wf-link.s-ok:has-text("abgesprochen nach 2 Runden")', { timeout: 30000 });
+  await page.waitForSelector('.wf-orch:not(.live)', { timeout: 30000 });
+  const roles = await page.locator('.wf-node .wf-role').allInnerTexts();
+  assert.deepEqual(roles.map((r) => r.trim()), ['Explorer', 'Worker', 'Security', 'Reviewer', 'Tester']);
+  assert.match(await page.locator('.wf-log').innerText(), /Security → «Login»: Befunde, bitte beheben/);
+  // Klick auf einen Knoten öffnet die Karte
+  await page.click('.wf-node.checker:has-text("Login prüfen")');
+  // Klick auf den Prüfer öffnet seine letzte Runde
+  await page.waitForSelector('.agent-card.open[data-id="sb3~r2"] .agent-report');
+  assert.match(await page.locator('.agent-card[data-id="sb3~r2"]').innerText(), /prüft «Login» · ok/);
+  assert.match(await page.locator('.agent-card[data-id="sb3"]').innerText(), /prüft «Login» · Befunde/);
+  assert.deepEqual(page.errors, []);
+});

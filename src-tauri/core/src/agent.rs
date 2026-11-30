@@ -30,7 +30,7 @@ use crate::approvals::{assess_risk, Risk, RiskCtx};
 use crate::askapi::{is_abort, is_auth, parse_text_tool_calls, partial_of, status_of, AskError, ChatApi, ChatRequest, Completion, DeltaFn, Signal, Source};
 use crate::cleanup::WORK_DIRS;
 use crate::github::GitHub;
-use crate::helpers::{agent_types, implement_prompt, is_sub, norm_path, path_matches, patterns_overlap, pool, run_helper, subtask_tool, valid_pattern, ApiMessagesFn, ExecFn, HelperDeps, TextModePromptFn, BUSY_WAITS, EXPLORE, HELPER, IMPLEMENT, PARALLEL, SUBTASK, WRITE_TOOLS};
+use crate::helpers::{all_types, check_task, has_findings, implement_prompt, is_checker, CHECK_ROUNDS, is_sub, norm_path, path_matches, patterns_overlap, pool, run_helper, subtask_tool, valid_pattern, ApiMessagesFn, ExecFn, HelperDeps, TextModePromptFn, BUSY_WAITS, EXPLORE, HELPER, IMPLEMENT, PARALLEL, SUBTASK, WRITE_TOOLS};
 use crate::host::{fixed_confirm, ConfirmFn, ConfirmOptions, Confirmed};
 use crate::memorytools::{KnowledgeCtx, MEMORY_TOOLS};
 use crate::review::{ReviewFn, ReviewRequest};
@@ -876,6 +876,8 @@ struct Inner {
     sub_count: usize,
     /// Korrekturen pro Teilaufgabe (Titel klein) in diesem Auftrag, höchstens 2 (E101)
     corrections: HashMap<String, usize>,
+    /// Fertige Teilaufgaben dieses Auftrags (Titel klein → Aufruf und Ergebnis), für Prüfer mit «prueft» (E105)
+    sub_done: HashMap<String, (Value, ToolResult)>,
     /// Grösse des Verlaufs: (Chat, Anzahl Nachrichten, Token), nur für die Schätzung in `context`
     /// Schätzung der Token: (Chat, Anzahl Nachrichten, Stelle der Zusammenfassung, Token)
     sized: Option<(String, usize, usize, i64)>,
@@ -886,19 +888,29 @@ struct Inner {
 /// Sperre eines umsetzenden Subagents: (Aufruf, Nummer, Titel, Muster der Dateien)
 type SubLock = (String, usize, String, Vec<String>);
 
+type SubResults = HashMap<String, ToolResult>;
+/// Teilaufgabe mit ihren Prüfern; Some: Prüfer einer früheren Arbeit (Titel klein)
+type SubGroup = (Value, Vec<Value>, Option<String>);
+
+/// Argumente eines Werkzeugaufrufs als Objekt
+fn call_args(call: &Value) -> Value {
+    let raw = js_string(&call["function"]["arguments"]);
+    serde_json::from_str(if raw.trim().is_empty() { "{}" } else { &raw }).unwrap_or_else(|_| json!({}))
+}
+
 struct HelperBatch {
-    handle: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Vec<ToolResult>>>>,
-    results: tokio::sync::OnceCell<Vec<ToolResult>>,
+    handle: tokio::sync::Mutex<Option<tokio::task::JoinHandle<SubResults>>>,
+    results: tokio::sync::OnceCell<SubResults>,
 }
 
 impl HelperBatch {
-    async fn get(&self, k: usize) -> ToolResult {
+    async fn get(&self, k: &str) -> ToolResult {
         let all = self
             .results
             .get_or_init(|| async {
                 match self.handle.lock().await.take() {
                     Some(h) => h.await.unwrap_or_default(),
-                    None => Vec::new(),
+                    None => HashMap::new(),
                 }
             })
             .await;
@@ -969,6 +981,7 @@ impl Agent {
                 changed_turn: false,
                 sub_count: 0,
                 corrections: HashMap::new(),
+                sub_done: HashMap::new(),
                 sized: None,
                 summaries: HashMap::new(),
             }),
@@ -1972,6 +1985,7 @@ impl Agent {
             g.subs.clear();
             g.sub_count = 0;
             g.corrections.clear();
+            g.sub_done.clear();
             g.made_this_turn = HashSet::new();
             g.changed_turn = false;
             g.allowed_turn = HashSet::new();
@@ -2194,7 +2208,7 @@ impl Agent {
         let name_of = |s: &Value| s["function"]["name"].as_str().unwrap_or("").to_string();
         let mut specs: Vec<Value> = tool_specs(&(self.o.get_command_hint)(&chat_id)).into_iter().filter(|s| offered(&name_of(s))).collect();
         specs.push(question_tool());
-        specs.push(subtask_tool(&agent_types(&(self.o.get_folder)())));
+        specs.push(subtask_tool(&all_types(&(self.o.get_folder)())));
         if goal.is_some() {
             specs.push(goal_tool());
         }
@@ -2355,7 +2369,7 @@ impl Agent {
         let mut seen: Vec<(String, Vec<String>)> = Vec::new(); // Bilder aus view_file und browser, gehen danach als Nachricht an das Modell
         let can_see = self.can_see();
         let mut planned = false;
-        let mut helper_runs: HashMap<String, (Arc<HelperBatch>, usize)> = HashMap::new(); // Hilfsagenten dieses Schritts: Kennung → Ergebnis
+        let mut helper_runs: HashMap<String, Arc<HelperBatch>> = HashMap::new(); // Hilfsagenten dieses Schritts: Kennung → Ergebnis
         let mut decided: HashMap<String, String> = HashMap::new(); // schon vor dem Start entschieden (Hilfsagenten)
         for (ci, call) in tool_calls.iter().enumerate() {
             let name = js_string(&call["function"]["name"]);
@@ -2386,12 +2400,17 @@ impl Agent {
                     decided.insert(js_string(&b["id"]), v);
                 }
                 if !approved.is_empty() {
-                    let futures: Vec<_> = approved.iter().map(|b| { let (me, b, sig) = (self.clone(), (*b).clone(), signal.clone()); async move { me.run_helper_call(&b, &sig).await } }).collect();
+                    // Prüfer mit «prueft» (E105) laufen nach ihrem Worker in derselben Aufgabe und sprechen sich mit ihm ab
+                    let groups = self.sub_groups(&approved);
+                    let futures: Vec<_> = groups.into_iter().map(|(head, checkers, earlier)| {
+                        let (me, sig) = (self.clone(), signal.clone());
+                        async move { me.run_sub_group(head, checkers, earlier, &sig).await }
+                    }).collect();
                     let parallel = (self.o.get_parallel)().clamp(1, PARALLEL);
-                    let handle = tokio::spawn(async move { pool(futures, parallel).await });
+                    let handle = tokio::spawn(async move { pool(futures, parallel).await.into_iter().flatten().collect::<SubResults>() });
                     let shared = Arc::new(HelperBatch { handle: tokio::sync::Mutex::new(Some(handle)), results: tokio::sync::OnceCell::new() });
-                    for (k, b) in approved.iter().enumerate() {
-                        helper_runs.insert(js_string(&b["id"]), (shared.clone(), k));
+                    for b in &approved {
+                        helper_runs.insert(js_string(&b["id"]), shared.clone());
                     }
                 }
             }
@@ -2437,8 +2456,8 @@ impl Agent {
                 self.set_effort(&arguments)
             } else if name == "frage_stellen" {
                 self.ask_question(call, signal).await
-            } else if let Some((batch, k)) = helper_runs.get(&id) {
-                batch.get(*k).await
+            } else if let Some(batch) = helper_runs.get(&id) {
+                batch.get(&id).await
             } else {
                 match self.o.ask_tools.as_ref().filter(|_| name.starts_with(crate::asktools::PREFIX)) {
                     Some(t) => {
@@ -2484,7 +2503,15 @@ impl Agent {
                 tool_msg["tasks"] = json!(t);
             }
             tool_msg["images"] = json!(result.images);
-            if let Some(sub) = self.inner.lock().subs.get(&id).cloned() {
+            let sub = self.inner.lock().subs.get(&id).cloned(); // Sperre nicht über den Block halten
+            if let Some(mut sub) = sub {
+                // Runden der Absprache (E105) hängen am Prüfer: Kennungen «<id>~…»
+                let pre = format!("{id}~");
+                let mut more: Vec<Value> = self.inner.lock().subs.iter().filter(|(k, _)| k.starts_with(&pre)).map(|(k, v)| { let mut v = v.clone(); v["id"] = json!(k); v }).collect();
+                more.sort_by_key(|v| v["nr"].as_u64().unwrap_or(0));
+                if !more.is_empty() {
+                    sub["weitere"] = json!(more);
+                }
                 tool_msg["sub"] = sub;
             }
             tool_msg["textMode"] = json!(text_mode);
@@ -3374,7 +3401,156 @@ impl Agent {
     }
 
     /// Einen Hilfsagenten ausführen (helpers.rs), mit eigenem Modell aus den Einstellungen
+    /// Teilaufgaben eines Schritts in Gruppen (E105): jeder Worker mit den Prüfern, die ihn mit «prueft» nennen. Ein Prüfer,
+    /// dessen Worker nicht in diesem Schritt ist, bildet eine eigene Gruppe (er prüft eine frühere Arbeit des Auftrags).
+    fn sub_groups(&self, approved: &[&Value]) -> Vec<SubGroup> {
+        let folder = (self.o.get_folder)();
+        let types = all_types(&folder);
+        let checks = |b: &Value| -> Option<String> {
+            let a = call_args(b);
+            let of = js_string(&a["prueft"]).trim().to_lowercase();
+            let typ = js_string(&a["typ"]).trim().to_lowercase();
+            let reads = typ.is_empty() || typ == EXPLORE || types.iter().any(|t| t.name == typ && is_checker(t));
+            (b["function"]["name"] == SUBTASK && !of.is_empty() && reads).then_some(of)
+        };
+        let title = |b: &Value| js_string(&call_args(b)["titel"]).trim().to_lowercase();
+        let in_batch = |of: &str| approved.iter().any(|w| checks(w).is_none() && title(w) == of);
+        let mut groups: Vec<SubGroup> = Vec::new();
+        for b in approved {
+            match checks(b) {
+                Some(of) if in_batch(&of) => {}
+                Some(of) => groups.push(((*b).clone(), Vec::new(), Some(of))),
+                None => groups.push(((*b).clone(), Vec::new(), None)),
+            }
+        }
+        for b in approved {
+            if let Some(of) = checks(b).filter(|of| in_batch(of)) {
+                if let Some(g) = groups.iter_mut().find(|(h, _, e)| e.is_none() && checks(h).is_none() && title(h) == of) {
+                    g.1.push((*b).clone());
+                }
+            }
+        }
+        groups
+    }
+
+    /// Eine Gruppe abarbeiten: Worker (oder Prüfer einer früheren Arbeit), danach seine Prüfer mit Absprache
+    async fn run_sub_group(self: &Arc<Self>, head: Value, checkers: Vec<Value>, earlier: Option<String>, signal: &Signal) -> Vec<(String, ToolResult)> {
+        let hid = js_string(&head["id"]);
+        if let Some(of) = earlier {
+            // Prüfer einer früheren Arbeit dieses Auftrags
+            let done = self.inner.lock().sub_done.get(&of).cloned();
+            let Some((worker, result)) = done else {
+                self.sub_finish(&hid, false, 0);
+                return vec![(hid, ToolResult::new(false, format!("«prueft»: Eine fertige Teilaufgabe «{of}» gibt es in diesem Auftrag nicht. Starte den Worker im selben Schritt wie den Prüfer."), "Worker fehlt"))];
+            };
+            let (_, checked) = self.check_loop(&worker, result, &head, signal).await;
+            return vec![(hid, checked)];
+        }
+        let mut worker = self.run_helper_call(&head, signal).await;
+        let mut out = Vec::new();
+        for c in checkers {
+            let cid = js_string(&c["id"]);
+            let (w, checked) = self.check_loop(&head, worker, &c, signal).await;
+            worker = w;
+            out.push((cid, checked));
+        }
+        out.insert(0, (hid, worker));
+        out
+    }
+
+    /// Absprache zwischen Prüfer und Worker (E105): Der Prüfer bekommt Bericht und Dateien des Workers; meldet er Befunde,
+    /// bessert der Worker nach (als Korrektur, sichtbar in «Agents»), danach prüft er nochmals. Höchstens CHECK_ROUNDS
+    /// Korrekturen. Liefert (letztes Ergebnis des Workers, Ergebnis des Prüfers).
+    async fn check_loop(self: &Arc<Self>, worker_call: &Value, mut worker: ToolResult, checker_call: &Value, signal: &Signal) -> (ToolResult, ToolResult) {
+        let (wargs, cargs) = (call_args(worker_call), call_args(checker_call));
+        let (wtitle, ctitle) = (js_string(&wargs["titel"]), js_string(&cargs["titel"]));
+        let cid = js_string(&checker_call["id"]);
+        let folder = (self.o.get_folder)();
+        let mut corrected = 0usize;
+        let mut round = 1usize;
+        loop {
+            let rid = if round == 1 { cid.clone() } else { format!("{cid}~r{round}") };
+            if !worker.ok {
+                self.sub_finish(&rid, false, 0);
+                let r = ToolResult::new(false, format!("Nicht geprüft: «{wtitle}» ist fehlgeschlagen."), "nicht geprüft");
+                return (worker, r);
+            }
+            let mut a = cargs.clone();
+            a["auftrag"] = json!(check_task(&js_string(&cargs["auftrag"]), &wtitle, &worker.output, &folder));
+            a["runde"] = json!(round);
+            if round > 1 {
+                a["titel"] = json!(format!("{ctitle} (Runde {round})"));
+            }
+            let call = json!({ "id": rid, "type": "function", "function": { "name": SUBTASK, "arguments": a.to_string() } });
+            if round > 1 {
+                self.sub_start(&call);
+            }
+            let check = self.run_helper_call(&call, signal).await;
+            let findings = check.ok && has_findings(&check.output);
+            let mut mark = json!({ "ergebnis": if !check.ok { "fehler" } else if findings { "befunde" } else { "ok" } });
+            if round > 1 {
+                mark["bericht"] = json!(clip(&check.output, 4000)); // eigene Karte ohne eigenen Werkzeugeintrag
+            }
+            self.sub_mark(&rid, mark);
+            if !findings || corrected >= CHECK_ROUNDS || signal.is_cancelled() {
+                let state = if !check.ok { "Prüfung fehlgeschlagen".to_string() } else if findings { format!("Befunde offen nach {corrected} Korrekturen") } else if corrected > 0 { format!("ok nach {corrected} Korrektur{}", if corrected == 1 { "" } else { "en" }) } else { "ok".to_string() };
+                let head = format!("[Absprache mit «{wtitle}»: {state}]");
+                let result = ToolResult {
+                    output: format!("{head}\n{}", check.output),
+                    display: Some(format!("{head}\n{}", check.display.as_deref().unwrap_or(&check.output))),
+                    summary: state,
+                    ..check
+                };
+                return (worker, result);
+            }
+            // Befunde an den Worker: Korrektur mit dem ursprünglichen Auftrag und den Befunden
+            corrected += 1;
+            let kid = format!("{cid}~k{corrected}");
+            let mut k = wargs.clone();
+            k["auftrag"] = json!(format!("{}\n\n# Befunde von «{ctitle}» (Runde {round})\n{}\nBehebe sie in deinen Dateien und melde im Bericht, was du geändert hast.",
+                js_string(&wargs["auftrag"]), crate::util::take_chars(&check.output, 4000)));
+            k["korrektur_von"] = json!(wtitle);
+            k["von"] = json!(ctitle);
+            let kcall = json!({ "id": kid, "type": "function", "function": { "name": SUBTASK, "arguments": k.to_string() } });
+            self.sub_start(&kcall);
+            let fixed = self.run_helper_call(&kcall, signal).await;
+            self.sub_mark(&kid, json!({ "bericht": clip(&fixed.output, 4000) }));
+            if !fixed.ok && fixed.summary == "Korrektur nicht möglich" {
+                let head = format!("[Absprache mit «{wtitle}»: Befunde offen, keine weitere Korrektur möglich]");
+                let result = ToolResult { output: format!("{head}\n{}", check.output), display: Some(format!("{head}\n{}", check.display.as_deref().unwrap_or(&check.output))), summary: "Befunde offen".into(), ..check };
+                return (worker, result);
+            }
+            let head = format!("[Nach Absprache mit «{ctitle}» korrigiert, Runde {round}]");
+            worker = ToolResult { output: format!("{head}\n{}", fixed.output), display: Some(format!("{head}\n{}", fixed.display.as_deref().unwrap_or(&fixed.output))), ..fixed };
+            round += 1;
+        }
+    }
+
+    /// Felder einer Karte in «Agents» setzen und melden (z. B. Ergebnis eines Prüfers)
+    fn sub_mark(&self, id: &str, fields: Value) {
+        if let (Some(r), Some(f)) = (self.inner.lock().subs.get_mut(id), fields.as_object()) {
+            for (k, v) in f {
+                r[k] = v.clone();
+            }
+        }
+        let mut ev = json!({ "type": "sub-status", "id": id });
+        ev.as_object_mut().expect("Objekt").extend(fields.as_object().cloned().unwrap_or_default());
+        self.event(ev);
+    }
+
     async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
+        let result = self.run_helper_call_inner(call, signal).await;
+        // Für Prüfer, die diese Arbeit später im Auftrag prüfen (E105)
+        if call["function"]["name"] == SUBTASK && result.ok {
+            let key = js_string(&call_args(call)["titel"]).trim().to_lowercase();
+            if !key.is_empty() && js_string(&call_args(call)["prueft"]).is_empty() {
+                self.inner.lock().sub_done.insert(key, (call.clone(), result.clone()));
+            }
+        }
+        result
+    }
+
+    async fn run_helper_call_inner(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
         let id = js_string(&call["id"]);
         let raw = js_string(&call["function"]["arguments"]);
         let mut deps = self.helper_deps(&id, signal, None);
@@ -3384,7 +3560,7 @@ impl Agent {
             let typ = { let t = js_string(&args["typ"]).trim().to_lowercase(); if t.is_empty() { EXPLORE.to_string() } else { t } };
             let mut writer = typ == IMPLEMENT;
             if typ != EXPLORE && typ != IMPLEMENT {
-                let types = agent_types(&(self.o.get_folder)());
+                let types = all_types(&(self.o.get_folder)());
                 let Some(t) = types.iter().find(|t| t.name == typ) else {
                     self.sub_finish(&id, false, 0);
                     let names: Vec<String> = [EXPLORE.to_string(), IMPLEMENT.to_string()].into_iter().chain(types.iter().map(|t| t.name.clone())).collect();
@@ -3461,7 +3637,13 @@ impl Agent {
             let mut g = self.inner.lock();
             g.sub_count += 1;
             let dateien: Vec<String> = args["dateien"].as_array().map(|a| a.iter().map(js_string).take(30).collect()).unwrap_or_default();
-            let rec = json!({ "nr": g.sub_count, "titel": titel, "typ": typ, "status": "wartet", "schritte": [], "ms": 0, "dateien": dateien });
+            let mut rec = json!({ "nr": g.sub_count, "titel": titel, "typ": typ, "status": "wartet", "schritte": [], "ms": 0, "dateien": dateien });
+            // Absprache (E105): wen der Prüfer prüft, wer die Korrektur verlangt hat
+            for k in ["prueft", "von", "runde"] {
+                if truthy(&args[k]) {
+                    rec[k] = args[k].clone();
+                }
+            }
             g.subs.insert(id.clone(), rec.clone());
             rec
         };
@@ -4988,7 +5170,7 @@ mod tests {
         assert!(js_string(&helper.messages[0]["content"]).contains("# Typ «linkpruefer»\nPrüfe jedes href."));
         let last = requests.iter().rfind(|r| !is_helper(r)).unwrap();
         let unknown = last.messages.iter().find(|m| m["tool_call_id"] == "b").unwrap();
-        assert!(js_string(&unknown["content"]).contains("Den Typ «zaubern» gibt es nicht. Verfügbar: erkunden, umsetzen, linkpruefer."), "{unknown}");
+        assert!(js_string(&unknown["content"]).contains("Den Typ «zaubern» gibt es nicht. Verfügbar: erkunden, umsetzen, linkpruefer, security, reviewer, tester, doku."), "{unknown}");
         assert!(events.lock().iter().any(|e| e["type"] == "sub-end" && e["id"] == "b" && e["status"] == "fehler"));
     }
 
@@ -5211,6 +5393,13 @@ mod tests {
                 "start" => vec![call("w1", "write_file", json!({ "path": "start.html", "content": "<h1>Start</h1>" })), call("w2", "write_file", json!({ "path": "index.html", "content": "fremd" })), call("c1", "run_command", json!({ "command": "npm test" }))],
                 "galerie" => vec![call("g1", "write_file", json!({ "path": "galerie/a.html", "content": "<img>" })), call("c2", "run_command", json!({ "command": "npm test" }))],
                 "galerie2" => vec![call("g2", "write_file", json!({ "path": "galerie/b.html", "content": "<img>" }))],
+                // Absprache (E105): der Worker schreibt erst unsicher, nach den Befunden sicher
+                t if t.starts_with("login") => vec![call("l1", "write_file", json!({ "path": "login.js", "content": if t.contains("# Befunde von") { "sicher" } else { "unsicher" } }))],
+                // Der Prüfer sieht den Inhalt im Auftrag
+                t if t.starts_with("sicherheit") => {
+                    let verdict = if t.contains("unsicher") { "## Probleme\n- login.js:1 Passwort im Klartext\nErgebnis: Befunde" } else { "## Gemacht\ngeprüft\n## Probleme\n–\nErgebnis: ok" };
+                    return Ok(completion(verdict, vec![]));
+                }
                 _ => vec![],
             };
             Ok(if done == 0 && !plan.is_empty() { completion("", plan) } else { completion(&format!("## Gemacht\n{task} erledigt\n## Geänderte Dateien\n- erfunden.txt"), vec![]) })
@@ -5235,6 +5424,65 @@ mod tests {
 
     fn sub_call(id: &str, titel: &str, auftrag: &str, dateien: &[&str]) -> ToolCall {
         call(id, "teilaufgabe", json!({ "titel": titel, "auftrag": auftrag, "typ": "umsetzen", "dateien": dateien }))
+    }
+
+    #[tokio::test]
+    async fn security_prueft_den_worker_und_spricht_sich_mit_ihm_ab() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_srv, term) = writing_terminal(dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let check = call("s", "teilaufgabe", json!({ "titel": "Login prüfen", "auftrag": "sicherheit", "typ": "security", "prueft": "Login" }));
+        let main = vec![completion("", vec![check, sub_call("w", "Login", "login", &["login.js"])]), completion("Fertig zusammengeführt.", vec![])];
+        let (agent, crew, events) = crew_agent(main, &dir, term, |_| {});
+        agent.run_turn("Bau den Login", vec![], json!({})).await;
+        assert_eq!(std::fs::read_to_string(dir.path().join("login.js")).unwrap(), "sicher", "nach den Befunden korrigiert");
+        // Rollen im Werkzeug
+        let first = crew.requests.lock().iter().find(|r| !is_helper(r)).cloned().unwrap();
+        let spec = first.tools.as_ref().unwrap().iter().find(|t| t["function"]["name"] == "teilaufgabe").cloned().unwrap();
+        let typen = spec["function"]["parameters"]["properties"]["typ"]["enum"].to_string();
+        assert!(["security", "reviewer", "tester", "doku"].iter().all(|t| typen.contains(t)), "{typen}");
+        // Der Prüfer liest nur und läuft nach dem Worker, obwohl er zuerst aufgerufen wurde
+        let helpers: Vec<ChatRequest> = crew.requests.lock().iter().filter(|r| is_helper(r)).cloned().collect();
+        let task = |r: &ChatRequest| js_string(&r.messages.iter().find(|m| m["role"] == "user").unwrap()["content"]);
+        let sec = helpers.iter().find(|r| task(r).starts_with("sicherheit")).unwrap();
+        assert!(js_string(&sec.messages[0]["content"]).contains("Security-Agent") && !tool_names(sec).contains(&"write_file".to_string()));
+        assert!(task(sec).contains("# Zu prüfen: die Arbeit von «Login»") && task(sec).contains("### login.js"), "{}", task(sec));
+        let order: Vec<String> = helpers.iter().map(|r| task(r).chars().take(9).collect()).collect();
+        assert_eq!(order.iter().filter(|t| t.starts_with("login")).count(), 4, "Worker, dann Korrektur (je mit Werkzeugschritt): {order:?}");
+        assert!(order[0].starts_with("login"), "{order:?}");
+        // Ergebnisse an den Orchestrator
+        let last = crew.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        let content = |id: &str| js_string(&last.messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]);
+        assert!(content("w").contains("[Nach Absprache mit «Login prüfen» korrigiert, Runde 1]"), "{}", content("w"));
+        assert!(content("s").starts_with("[Absprache mit «Login»: ok nach 1 Korrektur]"), "{}", content("s"));
+        let shown = agent.transcript().as_array().unwrap().iter().find(|m| m["id"] == "s").cloned().unwrap();
+        assert!(js_string(&shown["output"]).starts_with("[Absprache mit «Login»: ok nach 1 Korrektur]"), "auch in der Anzeige: {shown}");
+        // Ansicht: Korrektur und zweite Runde als eigene Karten, gespeichert am Prüfer
+        let ev = events.lock().clone();
+        assert!(ev.iter().any(|e| e["type"] == "sub-start" && e["id"] == "s~k1" && e["von"] == "Login prüfen" && e["titel"] == "Login"), "{ev:?}");
+        assert!(ev.iter().any(|e| e["type"] == "sub-start" && e["id"] == "s~r2" && e["prueft"] == "Login"));
+        assert!(ev.iter().any(|e| e["type"] == "sub-status" && e["id"] == "s" && e["ergebnis"] == "befunde"));
+        assert!(ev.iter().any(|e| e["type"] == "sub-status" && e["id"] == "s~r2" && e["ergebnis"] == "ok"));
+        let msgs = agent.inner.lock().chat["messages"].clone();
+        let saved = msgs.as_array().unwrap().iter().find(|m| m["tool_call_id"] == "s").unwrap()["sub"].clone();
+        let ids: Vec<String> = saved["weitere"].as_array().unwrap().iter().map(|x| js_string(&x["id"])).collect();
+        assert_eq!(ids, vec!["s~k1", "s~r2"]);
+        assert!(js_string(&saved["weitere"][0]["bericht"]).contains("login.js"));
+    }
+
+    #[tokio::test]
+    async fn pruefer_ohne_worker_und_rollen_mit_dateien() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_srv, term) = writing_terminal(dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let main = vec![completion("", vec![
+            call("s", "teilaufgabe", json!({ "titel": "Prüfen", "auftrag": "sicherheit", "typ": "reviewer", "prueft": "Gibt es nicht" })),
+            call("d", "teilaufgabe", json!({ "titel": "Doku", "auftrag": "doku", "typ": "doku" })),
+        ]), completion("Ok.", vec![])];
+        let (agent, crew, _events) = crew_agent(main, &dir, term, |_| {});
+        agent.run_turn("Prüf und dokumentier", vec![], json!({})).await;
+        let last = crew.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        let content = |id: &str| js_string(&last.messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]);
+        assert!(content("s").contains("Eine fertige Teilaufgabe «gibt es nicht» gibt es in diesem Auftrag nicht"), "{}", content("s"));
+        assert!(content("d").contains("braucht «dateien»"), "doku ändert Dateien und braucht darum eine Liste: {}", content("d"));
     }
 
     #[tokio::test]

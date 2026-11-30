@@ -1247,3 +1247,69 @@ Tests in `tests/ui/code.test.mjs`:
 - Startseite: Text und Vorschläge, ein Klick füllt das Eingabefeld
 - Zeichen im Tab
 - Gedanken: live offen, danach zu, Klick klappt auf
+
+## E105 Orchestrator, Rollen und Absprache in ASK Code
+
+Wunsch: In ASK Code soll ASK möglichst viel mit Subagents arbeiten, wie ein Orchestrator mit Rollen. Der Reiter «Agents» soll als Workflow zeigen, wer gerade was tut, zum Beispiel «der Security-Agent spricht sich mit dem Worker ab».
+
+**Orchestrator.**
+- In Code-Sitzungen bekommt der Systemprompt `resources/anweisungen/orchestrator.md`, solange die Einstellung «Aufteilen in ASK Code» auf «So oft wie möglich» steht (`codeSubagents`: `oft`, Standard; `gross` lässt den Teil weg).
+- Der Prompt verlangt:
+  - jeden Auftrag mit mehr als einem Schritt aufteilen: erkunden, planen, umsetzen und prüfen, zusammenführen
+  - Schnittstellen vor dem Aufteilen festlegen, keine Datei an zwei Worker
+  - zu jedem Worker einen Reviewer, und bei Eingaben, Anmeldung, Dateien, Netzwerk oder Datenbanken einen Security-Agent
+- Im normalen ASK bleibt es bei E100: aufteilen, wenn es sich lohnt.
+
+**Rollen** (`builtin_types` in `helpers.rs`). Sie stehen im Werkzeug `teilaufgabe` neben «erkunden» und «umsetzen»:
+
+| Rolle | Werkzeuge | Aufgabe |
+|---|---|---|
+| `security` | lesen | Sicherheitslücken, Injection, unsichere Speicherung, Zugangsdaten im Code; Befund mit Datei, Zeile, Risiko |
+| `reviewer` | lesen | Fehler, Randfälle, Lesbarkeit, Stil des Projekts, Auftrag erfüllt |
+| `tester` | lesen, schreiben, Befehle | Tests schreiben und ausführen; nur seine `dateien` |
+| `doku` | lesen, schreiben | README und Anleitungen; nur seine `dateien` |
+
+Schreibende Rollen brauchen `dateien` wie «umsetzen» (E101). Eine eigene Datei `.ask/agents/<name>.md` mit demselben Namen ersetzt eine Rolle; «erkunden» und «umsetzen» bleiben fest.
+
+**Absprache.**
+- Ein lesender Typ (`security`, `reviewer`, `erkunden` oder ein eigener ohne schreibende Werkzeuge) kann `prueft` bekommen: den Titel eines Workers.
+- **Worker im selben Schritt:** Prüfer und Worker laufen in derselben Aufgabe des Pools (`sub_groups`, `run_sub_group`). Zuerst arbeitet der Worker, danach seine Prüfer der Reihe nach.
+- **Worker schon fertig:** Steht der Worker in einem früheren Schritt desselben Auftrags, prüft der Prüfer dessen letzte Fassung (`sub_done`).
+- **Ablauf** (`check_loop`):
+  1. Der Prüfer bekommt den Auftrag, den Bericht des Workers und den Inhalt der geänderten Dateien (zusammen höchstens 8000 Zeichen, `check_task`). Er schliesst mit «Ergebnis: ok» oder «Ergebnis: Befunde».
+  2. Bei Befunden bessert der Worker nach: eine Korrektur (`korrektur_von`, E101) mit dem ursprünglichen Auftrag und den Befunden.
+  3. Danach prüft der Prüfer nochmals.
+  4. Das geht höchstens zwei Korrekturen lang (`CHECK_ROUNDS`, dieselbe Grenze wie bei Korrekturen des Orchestrators).
+- **Ergebnis an den Orchestrator:** Er bekommt beim Worker die letzte Fassung («[Nach Absprache mit «…» korrigiert, Runde n]»), beim Prüfer das letzte Ergebnis mit «[Absprache mit «…»: ok nach 1 Korrektur]» oder «Befunde offen».
+- **Fehlt der Worker,** meldet der Prüfer das, statt zu raten.
+- **Rechte:** Gleiche Rechte wie jeder Subagent. Prüfer lesen nur, Korrekturen schreiben nur in die Dateien des Workers. Rückfragen an die Person gehen weiter über den Haupt-Agenten. Im Plan- und Lernmodus gibt es keine Korrektur.
+- **Gespeichert:** Runden und Korrekturen sind eigene Karten ohne eigenen Werkzeugeintrag. Sie haben Kennungen `<Prüfer>~k1` und `<Prüfer>~r2` und liegen im Verlauf am Prüfer (`sub.weitere`, mit Bericht).
+
+**Workflow im Reiter «Agents»** (`workflowOf` in `chatModel.mjs`, `Workflow` in `AgentsPane.jsx`):
+- **Orchestrator** oben mit Stand: «verteilt Aufgaben», «hat verteilt, 2 Agents arbeiten», «führt die Ergebnisse zusammen», «fertig».
+- **Pro Worker eine Bahn** mit Rolle, Titel, Status und «↺ n» für Korrekturen. Darunter seine Prüfer mit der Absprache als Pille:
+  - «Security prüft «Login» (Runde 2)», live
+  - ««Login» bessert nach: Befunde von Security», live
+  - «wartet auf «Login»»
+  - «Befunde offen»
+  - «abgesprochen nach 2 Runden» oder «ok, nichts zu beheben»
+- **Verlauf** darunter, wer wem was gegeben hat: «Orchestrator → Worker «Login»: Auftrag», ««Login» → Security: zur Prüfung», «Security → «Login»: Befunde, bitte beheben», ««Login» → Security: korrigiert», «Security → Orchestrator: ok».
+- Ein Klick auf einen Knoten öffnet die Karte des Agents (beim Prüfer die letzte Runde).
+- Die Karten zeigen die Rolle (Worker, Explorer, Security …) und «prüft «…» · Befunde» oder «Korrektur nach Befunden von «…»».
+
+In der Attrappe löst in einer Code-Sitzung ein Auftrag mit «sicher», «Security», «Orchestrator» oder «Absprache» den vorgespielten Ablauf aus.
+
+**Grenzen:**
+- Die Absprache ist kein freies Gespräch zwischen Agents. Sie folgt dem festen Ablauf Prüfung, Befunde, Korrektur, Prüfung, damit Last und Rechte überschaubar bleiben.
+- Mehrere Prüfer am selben Worker laufen nacheinander.
+
+Tests:
+- `agent.rs`:
+  - Security prüft den Worker im selben Schritt, obwohl zuerst aufgerufen: Befunde, Korrektur, zweite Runde ok
+  - Rollen im Werkzeug, Prüfer ohne Schreiben, Ergebnisse an den Orchestrator, gespeicherte Runden
+  - Prüfer ohne Worker; schreibende Rolle ohne Dateien
+- `tests/chatmodel.test.js`: Runden am Prüfer, Workflow, Verlauf, gespeicherter Stand
+- `tests/ui`:
+  - Workflow mit Rollen, Absprache live und danach «abgesprochen nach 2 Runden», Verlauf, Klick auf einen Knoten
+  - Einstellung
+- `tests/e2e`: «Absprache»

@@ -170,6 +170,18 @@ async function main() {
         fs.existsSync(path.join(workdir, 'teil.txt')) && !fs.existsSync(path.join(workdir, 'fremd.txt')) && /## Geänderte Dateien\n- teil\.txt/.test(sub?.output || ''), JSON.stringify(sub));
     });
 
+    await run('Absprache', async () => {
+      await newChat();
+      await api('chatSend("Absprache test")');
+      await idle();
+      const items = (await transcript()).items || [];
+      const check2 = items.find((i) => i.role === 'tool' && i.sub?.prueft === 'Datei');
+      const rounds = (check2?.sub?.weitere || []).map((x) => x.id.split('~')[1]);
+      check('Absprache: Security findet etwas, der Worker bessert nach, zweite Runde ok',
+        fs.readFileSync(path.join(workdir, 'sicher.txt'), 'utf8') === 'sicher' && /^\[Absprache mit «Datei»: ok nach 1 Korrektur\]/.test(check2?.output || '') && rounds.join(',') === 'k1,r2',
+        JSON.stringify({ out: check2?.output, rounds }));
+    });
+
     await run('ASK Code', async () => {
       await newChat();
       await api('chatSend("Code-Sitzung test", [], [], { code: true })');

@@ -26,7 +26,7 @@ let state = {
   webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: true, subagents: 3, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
   version: '0.2.3', update: { state: params.get('update') || 'verfügbar', current: '0.2.3', version: '0.2.4', percent: 42, countdown: 7, beta: false, enabled: true, portable: false, postponed: false },
   prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour'), view: params.get('ansicht') === 'code' ? 'code' : 'ask' }, // ?tour=1 zeigt die Einführung, ?ansicht=code öffnet ASK Code
-  codeMode: 'nachfragen',
+  codeMode: 'nachfragen', codeSubagents: 'oft',
   chat: { id: 'c1', title: 'Ausgaben auswerten', running: false, goal: null, pinned: false, context: { tokens: 18400, estimated: false, limit: 131072 } },
   modsCode: params.get('mods') === 'an', catalogs: [{ repo: 'KIYeager/ASK-Erweiterungen', eigen: false }, { repo: 'anthropics/skills', eigen: false }],
 };
@@ -244,6 +244,7 @@ async function demoRun(c, text) {
   if (/datei schreiben/i.test(text)) return demoDiff(c, ev, ask, finish);
   if (/lange arbeit/i.test(text)) return demoLong(c, ev, pause, finish);
   if (/aufteil|subagent|webseite/i.test(text)) return demoAgents(c, ev, pause, finish, /\bbau|umsetz/i.test(text));
+  if (c.code && /orchestr|security|absprach|sicher/i.test(text)) return demoOrchestrator(c, ev, pause, finish);
   if (c.code) return demoCode(c, ev, pause, finish);
   if (state.mode === 'plan') return demoPlan(c, ev, pause, finish);
   ev({ type: 'assistant-start' });
@@ -381,6 +382,80 @@ async function demoAgents(c, ev, pause, finish, build = false) {
   ev({ type: 'assistant-start' });
   ev({ type: 'assistant-end', content: reply, stats: stats(120) });
   if (build) ev({ type: 'changes', snapshot: 's9', changes: { added: ['start.html', 'kontakt.html', 'galerie.html', 'scripts/kontakt.js', 'scripts/galerie.js'], changed: ['styles/start.css', 'index.html'], removed: [], counts: [5, 2, 0] } });
+  ev({ type: 'phase', phase: 'fertig' });
+  return finish();
+}
+
+// Orchestrator (E105): in ASK Code verteilt ASK an Rollen; Security und Reviewer prüfen den Worker und sprechen sich mit
+// ihm ab (eine Runde Befunde, Korrektur, nochmals prüfen). Auslösen in einer Code-Sitzung mit «sicher», «Security»,
+// «Orchestrator» oder «Absprache» im Auftrag.
+async function demoOrchestrator(c, ev, pause, finish) {
+  const tasks = (st) => ['Projekt erkunden', 'Login bauen', 'Sicherheit und Review', 'Tests', 'Zusammenführen'].map((t, i) => ({ titel: t, status: st[i] }));
+  const taskEv = (id, st, n) => { ev({ type: 'tool-start', id, name: 'update_tasks', label: 'Aufgaben', detail: '5 Aufgaben' }); ev({ type: 'tool-end', id, ok: true, summary: `${n} von 5 erledigt`, output: '', tasks: tasks(st) }); };
+  let nr = 0;
+  const start = (id, titel, typ, extra = {}) => {
+    nr += 1;
+    if (!id.includes('~')) ev({ type: 'tool-start', id, name: 'teilaufgabe', label: 'Teilaufgabe', detail: titel });
+    ev({ type: 'sub-start', id, nr, titel, typ, status: 'wartet', dateien: extra.dateien || [], prueft: extra.prueft || '', von: extra.von || '', runde: extra.runde || 0 });
+  };
+  const work = async (id, steps, status = 'arbeitet') => {
+    ev({ type: 'sub-status', id, status });
+    for (const [i, [label, detail]] of steps.entries()) {
+      if (c.stopped) return false;
+      ev({ type: 'sub-step', id, step: { i, name: 'read_file', label, detail } });
+      await pause(600);
+      ev({ type: 'sub-step', id, step: { i, name: 'read_file', label, detail, ok: true, summary: 'ok' } });
+    }
+    return true;
+  };
+  const end = (id, bericht, extra = {}) => {
+    ev({ type: 'sub-end', id, ok: true, status: 'fertig', ms: 3000, anzahl: 2 });
+    if (extra.ergebnis || id.includes('~')) ev({ type: 'sub-status', id, ...(extra.ergebnis ? { ergebnis: extra.ergebnis } : {}), ...(id.includes('~') ? { bericht } : {}) });
+    if (!id.includes('~')) ev({ type: 'tool-end', id, ok: true, summary: extra.summary || 'fertig', output: bericht });
+  };
+  const report = (gemacht, files = 'keine', probleme = '–') => `## Gemacht\n${gemacht}\n## Geänderte Dateien\n${files}\n## Geprüft\nselbst getestet\n## Offen\n–\n## Probleme\n${probleme}`;
+  taskEv('to1', ['in_arbeit', 'offen', 'offen', 'offen', 'offen'], 0);
+  ev({ type: 'phase', phase: 'abarbeiten' });
+  start('sb1', 'Projekt erkunden', 'erkunden');
+  await work('sb1', [['Ordner', 'src'], ['Lesen', 'src/app.js'], ['Suchen', 'login']]);
+  end('sb1', report('Login gibt es noch nicht; Formulare liegen in src/, Tests mit node --test.'));
+  taskEv('to2', ['erledigt', 'in_arbeit', 'in_arbeit', 'in_arbeit', 'offen'], 1);
+  // Ein Schritt mit Worker, zwei gekoppelten Prüfern und dem Tester
+  start('sb2', 'Login', 'umsetzen', { dateien: ['src/login.js', 'login.html'] });
+  start('sb3', 'Login prüfen', 'security', { prueft: 'Login' });
+  start('sb4', 'Login reviewen', 'reviewer', { prueft: 'Login' });
+  start('sb5', 'Tests für den Login', 'tester', { dateien: ['tests/login.test.js'] });
+  const tester = (async () => {
+    await pause(300);
+    if (!(await work('sb5', [['Schreiben', 'tests/login.test.js'], ['Befehl', 'node --test']]))) return;
+    end('sb5', report('5 Tests für Login, falsches Passwort und leere Felder.', '- tests/login.test.js'));
+  })();
+  if (!(await work('sb2', [['Lesen', 'src/app.js'], ['Schreiben', 'src/login.js'], ['Schreiben', 'login.html']]))) return finish({ stopped: true });
+  end('sb2', report('Login mit Formular und Prüfung gebaut.', '- src/login.js\n- login.html'));
+  // Security prüft, findet etwas, der Worker bessert nach, zweite Runde ok
+  await work('sb3', [['Lesen', 'src/login.js'], ['Suchen', 'password']], 'arbeitet');
+  end('sb3', `[Absprache mit «Login»: ok nach 1 Korrektur]\n${report('Login geprüft.', 'keine', '- src/login.js:14 Passwort wird im Klartext im localStorage gespeichert (hoch)')}\nErgebnis: Befunde`, { ergebnis: 'befunde', summary: 'ok nach 1 Korrektur' });
+  ev({ type: 'sub-status', id: 'sb2', status: 'zurückgewiesen' });
+  start('sb3~k1', 'Login', 'umsetzen', { dateien: ['src/login.js', 'login.html'], von: 'Login prüfen' });
+  ev({ type: 'sub-status', id: 'sb3~k1', status: 'wartet', korrektur: 1, korrekturVon: 'Login' });
+  await work('sb3~k1', [['Bearbeiten', 'src/login.js'], ['Befehl', 'node --test']]);
+  end('sb3~k1', report('Passwort wird nicht mehr gespeichert, nur ein Sitzungs-Token.', '- src/login.js'));
+  start('sb3~r2', 'Login prüfen (Runde 2)', 'security', { prueft: 'Login', runde: 2 });
+  await work('sb3~r2', [['Lesen', 'src/login.js']]);
+  end('sb3~r2', `${report('Befund behoben.')}\nErgebnis: ok`, { ergebnis: 'ok' });
+  await work('sb4', [['Lesen', 'src/login.js'], ['Lesen', 'login.html']]);
+  end('sb4', `[Absprache mit «Login»: ok]\n${report('Lesbar, Namen passen zum Projekt.')}\nErgebnis: ok`, { ergebnis: 'ok', summary: 'ok' });
+  await tester;
+  if (c.stopped) { ev({ type: 'phase', phase: 'gestoppt' }); return finish({ stopped: true }); }
+  taskEv('to3', ['erledigt', 'erledigt', 'erledigt', 'erledigt', 'in_arbeit'], 4);
+  ev({ type: 'phase', phase: 'zusammenführen' });
+  ev({ type: 'tool-start', id: 'om1', name: 'run_command', label: 'Befehl', detail: 'node --test' });
+  await pause(500);
+  ev({ type: 'tool-end', id: 'om1', ok: true, summary: '5 Tests bestanden', output: '5 Tests bestanden' });
+  taskEv('to4', ['erledigt', 'erledigt', 'erledigt', 'erledigt', 'erledigt'], 5);
+  ev({ type: 'assistant-start' });
+  ev({ type: 'assistant-end', content: 'Der Login steht (`src/login.js`, `login.html`). Security fand ein im Klartext gespeichertes Passwort; der Worker hat es nach der Absprache behoben, die zweite Prüfung ist ok. Reviewer ok, 5 Tests laufen durch.', stats: stats(140) });
+  ev({ type: 'changes', snapshot: `o${Date.now()}`, changes: { added: ['src/login.js', 'login.html', 'tests/login.test.js'], changed: [], removed: [], counts: [3, 0, 0] } });
   ev({ type: 'phase', phase: 'fertig' });
   return finish();
 }
