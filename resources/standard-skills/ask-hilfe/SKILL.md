@@ -49,6 +49,7 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Modelle | Reserve zum Zusammenfassen | Zahl in Token (Standard 30000): Ist der Verlauf bis auf diese Reserve voll, fasst ASK die älteren Aufträge zusammen. |
 | Modelle | Subagents | Auswahl des Modells für Subagents (früher Hilfsagenten). Standard «Wie im Chat». |
 | Modelle | Subagents gleichzeitig | 1 bis 3 (Standard 3). Weniger schont die Server von ASK. |
+| Modelle | Aufteilen in ASK Code | «So oft wie möglich» (Standard, Orchestrator) oder «Nur bei grossen Aufträgen». |
 | Gedächtnis | Gedächtnis | Schalter (Hinweis «Nur lokal»): ASK merkt sich Vorlieben, Kenntnisse und Projektwissen für alle Chats. |
 | Gedächtnis | Gespeicherte Einträge | Knopf «Ansehen …»: ansehen, ändern, löschen oder selbst etwas eintragen. |
 | Benachrichtigungen | Meldungen von Windows | Schalter: Meldung, wenn ASK fertig ist oder etwas fragt und du in einem anderen Fenster bist. |
@@ -266,6 +267,11 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - **Hilfe** (F1, `/hilfe` oder Profil → Hilfe): ein Fenster wie die Einstellungen. Links «In der Hilfe suchen», «Übersicht» und die Themen (Erste Schritte; Modus und Rückfragen; Dateien und Rückgängig; Chats, Projekte und Tabs; Gedächtnis, Skills und Mods; Einstellungen und Updates; Probleme lösen), rechts kurze Fragen zum Aufklappen. Viele Antworten haben einen Knopf, der die passende Stelle öffnet (zum Beispiel «Darstellung öffnen»). Die Übersicht hat Karten für «Einführung», «Tastenkombinationen», «ASK fragen» (schreibt die Frage ins Eingabefeld) und «Neu in ASK». Findet die Suche nichts, schreibt «ASK fragen: …» den Suchtext ins Eingabefeld.
 - **Einführung**: Vier Karten beim ersten Start; wieder zeigen unter Profil → Hilfe → Einführung oder Einstellungen → Über ASK → Einführung → Zeigen. «Weiter» (Pfeil nach rechts), «Überspringen» (Esc).
 - **Subagents**: ASK gibt Teile grosser Aufträge mit `teilaufgabe` an Subagents ab (Typ «erkunden»: nur lesen; «umsetzen»: ändert nur die zugeteilten Dateien, Befehle nacheinander, Rückfragen mit «Agent n · Titel:» davor; Rückgängig gilt für den ganzen Auftrag; im Plan- und Lernmodus nur «erkunden»). Passt ein Teil nicht, gibt ASK ihn zur Korrektur zurück (höchstens zweimal, «Korrektur 1» auf der Karte). Rechts im Reiter «Agents» sieht man pro Subagent eine Karte mit Status und aktuellem Schritt, oben die Aufgabenliste und die Phase (abarbeiten, zusammenführen, fertig); Klick auf eine Karte zeigt alle Schritte. Eigene Typen als `.ask/agents/<name>.md` im Projekt. Modell und Anzahl gleichzeitig unter Einstellungen → Modelle.
+- **Orchestrator (ASK Code)**: ASK verteilt die Arbeit so oft wie möglich an Rollen.
+  - Rollen: Worker (umsetzen), Explorer (erkunden), Security (liest, sucht Lücken und Zugangsdaten), Reviewer (liest, prüft Code), Tester (Tests, nur Testdateien), Doku (README).
+  - Security und Reviewer mit `prueft` = Titel eines Workers sprechen sich direkt mit ihm ab: Befunde → Korrektur → nochmals prüfen, höchstens 2 Runden.
+  - Reiter «Agents» zeigt das als Workflow: Orchestrator, Bahn pro Worker mit Prüfern und Stand der Absprache, Verlauf «wer → wem: was». Klick auf einen Knoten öffnet die Karte.
+  - Wie oft ASK aufteilt: Einstellungen → Modelle → «Aufteilen in ASK Code».
 - **Vorlagen der TF Bern**: Gibt es `C:\Vorlagen` (Schullaptops), kennt ASK die Vorlagen darin und arbeitet in einer Kopie im Projekt; in `C:\Vorlagen` schreibt es nie.
 - **Sicherheit im Alltag**: ASK ändert und löscht Dateien im Projektordner direkt. Darum mit Kopien arbeiten und «Rückgängig» kennen. Windows verhindert Schreiben und Löschen ausserhalb des Projektordners. Inhalte gehen an den ASK-Server der Schule.
 

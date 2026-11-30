@@ -163,7 +163,7 @@ export function fromTranscript(items, running = false) {
     } else if (item.role === 'tool') {
       const i = findIndex(m, (e) => e.k === 'tool' && e.id === item.id);
       if (i >= 0) m = finishWithMemory(m, i, item);
-      if (i >= 0 && item.sub) m = update(m, i, { sub: { ...item.sub, steps: item.sub.schritte || [] } });
+      if (i >= 0 && item.sub) m = update(m, i, { sub: savedSub(item.sub) });
     } else if (item.role === 'btw') {
       // Gespeichert wird sie erst nach der Antwort (am Ende): zum Auftrag, der beim Fragen lief (after: Zeit seiner Eingabe)
       const owner = item.after ? m.entries.find((e) => e.k === 'user' && e.time === item.after) : null;
@@ -222,13 +222,22 @@ export function applyEvent(model, ev) {
     }
     // Subagents (E100): Stand am Werkzeugeintrag, damit Chat und Ansicht «Agents» dasselbe zeigen
     case 'sub-start': {
+      const sub = { nr: ev.nr || 0, titel: ev.titel || '', typ: ev.typ || 'erkunden', status: ev.status || 'wartet', steps: [], start: 0, ms: 0, dateien: ev.dateien || [],
+        prueft: ev.prueft || '', von: ev.von || '', runde: ev.runde || 0 };
       const i = findIndex(model, (e) => e.k === 'tool' && e.id === ev.id);
-      if (i < 0) return model;
-      return update(model, i, { sub: { nr: ev.nr || 0, titel: ev.titel || '', typ: ev.typ || 'erkunden', status: ev.status || 'wartet', steps: [], start: 0, ms: 0, dateien: ev.dateien || [] } });
+      if (i >= 0) return update(model, i, { sub });
+      // Runde einer Absprache (E105): hängt am Prüfer «<id>~…»
+      const p = parentOf(model, ev.id);
+      return p < 0 ? model : update(model, p, (e) => ({ sub: { ...e.sub, weitere: { ...(e.sub.weitere || {}), [ev.id]: sub } } }));
     }
-    case 'sub-status': return updateSub(model, ev.id, (sub) => ({ status: ev.status, wartetAuf: ev.status === 'wartet' ? ev.wartetAuf || sub.wartetAuf || '' : '',
-      ...(ev.korrektur ? { korrektur: ev.korrektur, korrekturVon: ev.korrekturVon || '' } : {}),
-      ...(ev.status === 'arbeitet' && !sub.start ? { start: ev.time || Date.now() } : {}) }));
+    case 'sub-status': return updateSub(model, ev.id, (sub) => {
+      const status = ev.status || sub.status;
+      return { status, wartetAuf: status === 'wartet' ? ev.wartetAuf || sub.wartetAuf || '' : '',
+        ...(ev.korrektur ? { korrektur: ev.korrektur, korrekturVon: ev.korrekturVon || '' } : {}),
+        ...(ev.ergebnis ? { ergebnis: ev.ergebnis } : {}),
+        ...(ev.bericht ? { bericht: ev.bericht } : {}),
+        ...(ev.status === 'arbeitet' && !sub.start ? { start: ev.time || Date.now() } : {}) };
+    });
     case 'sub-step': return updateSub(model, ev.id, (sub) => {
       const steps = sub.steps.slice();
       const k = steps.findIndex((x) => x.i === ev.step?.i);
@@ -308,8 +317,25 @@ export function applyEvent(model, ev) {
 
 function updateSub(model, id, patch) {
   const i = findIndex(model, (e) => e.k === 'tool' && e.id === id);
-  if (i < 0 || !model.entries[i].sub) return model;
-  return update(model, i, (e) => ({ sub: { ...e.sub, ...patch(e.sub) } }));
+  if (i >= 0 && model.entries[i].sub) return update(model, i, (e) => ({ sub: { ...e.sub, ...patch(e.sub) } }));
+  const p = parentOf(model, id);
+  if (p < 0 || !model.entries[p].sub?.weitere?.[id]) return model;
+  return update(model, p, (e) => ({ sub: { ...e.sub, weitere: { ...e.sub.weitere, [id]: { ...e.sub.weitere[id], ...patch(e.sub.weitere[id]) } } } }));
+}
+
+// Werkzeugeintrag des Prüfers zu einer Runde «<id>~r2» oder Korrektur «<id>~k1» (E105)
+function parentOf(model, id) {
+  const k = String(id || '').indexOf('~');
+  if (k < 0) return -1;
+  const pid = id.slice(0, k);
+  return findIndex(model, (e) => e.k === 'tool' && e.id === pid && !!e.sub);
+}
+
+// Gespeicherter Stand aus dem Verlauf: «schritte» → steps, «weitere» (Liste) → nach Kennung
+function savedSub(s) {
+  const one = (x) => ({ ...x, steps: x.schritte || x.steps || [] });
+  const weitere = Array.isArray(s.weitere) ? Object.fromEntries(s.weitere.filter((x) => x?.id).map((x) => [x.id, one(x)])) : s.weitere;
+  return { ...one(s), ...(weitere ? { weitere } : {}) };
 }
 
 const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -332,13 +358,16 @@ export function agentsOf(model, running = false) {
   let end = from;
   while (end + 1 < model.entries.length && model.entries[end + 1].k !== 'user') end++;
   const turn = model.entries.slice(start, end + 1);
-  const agents = turn.filter((e) => e.k === 'tool' && e.sub).map((e) => {
-    const steps = e.sub.steps || [];
+  const card = (id, sub, e, bericht) => {
+    const steps = sub.steps || [];
     const live = steps.findLast ? steps.findLast((x) => x.ok === undefined) : [...steps].reverse().find((x) => x.ok === undefined);
     const current = live || steps[steps.length - 1] || null;
-    return { id: e.id, nr: e.sub.nr, titel: e.sub.titel || e.detail, typ: e.sub.typ, status: e.sub.status, current, steps, ms: e.sub.ms || 0, start: e.sub.start || 0,
-      bericht: e.output || '', dateien: e.sub.dateien || [], korrektur: e.sub.korrektur || 0, wartetAuf: e.sub.wartetAuf || '' };
-  });
+    return { id, nr: sub.nr, titel: sub.titel || e.detail, typ: sub.typ, status: sub.status, current, steps, ms: sub.ms || 0, start: sub.start || 0,
+      bericht, dateien: sub.dateien || [], korrektur: sub.korrektur || 0, korrekturVon: sub.korrekturVon || '', wartetAuf: sub.wartetAuf || '',
+      prueft: sub.prueft || '', von: sub.von || '', runde: sub.runde || 0, ergebnis: sub.ergebnis || '' };
+  };
+  const agents = turn.filter((e) => e.k === 'tool' && e.sub).flatMap((e) => [card(e.id, e.sub, e, e.output || ''),
+    ...Object.entries(e.sub.weitere || {}).map(([id, s]) => card(id, s, e, s.bericht || ''))]).sort((a, b) => a.nr - b.nr);
   let tasks = [];
   for (let i = turn.length - 1; i >= 0; i--) if (turn[i].k === 'tool' && turn[i].tasks?.length) { tasks = turn[i].tasks; break; }
   const owner = (text) => {
@@ -552,4 +581,72 @@ export function groupTitle(entries) {
 // Antworten einer Karte mit mehreren Fragen (frage_stellen mit fragen) als ein Text für das Modell
 export function joinAnswers(fragen, answers) {
   return fragen.map((f, i) => `${i + 1}. ${f.frage}\n→ ${answers[i] ? answers[i] : '(übersprungen)'}`).join('\n');
+}
+
+// Workflow in «Agents» (E105): der Orchestrator, pro Worker eine Bahn mit seinen Prüfern und der Absprache dazwischen,
+// dazu ein Verlauf, wer wem was gegeben hat. Grundlage ist agentsOf; reine Funktion.
+export const ROLES = { erkunden: 'Explorer', umsetzen: 'Worker', security: 'Security', reviewer: 'Reviewer', tester: 'Tester', doku: 'Doku' };
+export const roleOf = (typ) => ROLES[typ] || (typ ? typ[0].toUpperCase() + typ.slice(1) : 'Agent');
+const baseTitle = (t) => String(t || '').replace(/\s*\(Runde \d+\)$/, '');
+const busy = (s) => s === 'arbeitet' || s === 'prüft';
+
+export function workflowOf(data) {
+  const { phase, agents } = data || { phase: null, agents: [] };
+  const key = (t) => norm(baseTitle(t));
+  const lanes = [];
+  const byKey = new Map();
+  const laneOf = (k) => {
+    let l = byKey.get(k);
+    if (!l) { l = { key: k, runs: [], checks: [] }; byKey.set(k, l); lanes.push(l); }
+    return l;
+  };
+  for (const a of agents.filter((x) => !x.prueft)) laneOf(key(a.titel)).runs.push(a);
+  for (const c of agents.filter((x) => x.prueft)) {
+    const l = laneOf(norm(c.prueft));
+    let g = l.checks.find((x) => x.key === key(c.titel));
+    if (!g) { g = { key: key(c.titel), rounds: [] }; l.checks.push(g); }
+    g.rounds.push(c);
+  }
+  const roleByTitle = new Map(agents.filter((a) => a.prueft).map((a) => [key(a.titel), roleOf(a.typ)]));
+  const out = lanes.map((l) => {
+    const last = l.runs[l.runs.length - 1];
+    const worker = last ? { ...last, titel: baseTitle(l.runs[0].titel), role: roleOf(l.runs[0].typ), korrekturen: l.runs.length - 1 }
+      : { id: '', titel: l.key, role: 'Worker', status: 'wartet', korrekturen: 0 };
+    const checks = l.checks.map((g) => {
+      const c = g.rounds[g.rounds.length - 1];
+      const role = roleOf(c.typ);
+      const n = g.rounds.length;
+      const fixing = last && busy(last.status) && key(last.von) === g.key;
+      const link = busy(c.status) ? { state: 'live', text: `${role} prüft «${worker.titel}»${n > 1 ? ` (Runde ${n})` : ''}` }
+        : fixing ? { state: 'live', text: `«${worker.titel}» bessert nach: Befunde von ${role}` }
+        : c.status === 'wartet' ? { state: 'wartet', text: `wartet auf «${worker.titel}»` }
+        : c.status === 'fehler' ? { state: 'befunde', text: 'Prüfung fehlgeschlagen' }
+        : c.ergebnis === 'befunde' ? { state: 'befunde', text: 'Befunde offen' }
+        : c.ergebnis === 'ok' ? { state: 'ok', text: n > 1 ? `abgesprochen nach ${n} Runden` : 'ok, nichts zu beheben' }
+        : { state: 'wartet', text: 'gekoppelt' };
+      return { ...c, titel: baseTitle(g.rounds[0].titel), role, runden: n, link };
+    });
+    return { key: l.key, worker, checks };
+  });
+  // Verlauf: wer wem was gegeben hat, in der Reihenfolge der Agents
+  const log = [];
+  for (const a of agents) {
+    const t = baseTitle(a.titel);
+    if (a.prueft) {
+      const w = `«${baseTitle(a.prueft)}»`;
+      if (a.status !== 'wartet') log.push({ from: w, to: roleOf(a.typ), text: a.runde > 1 ? `zur Prüfung (Runde ${a.runde})` : 'zur Prüfung', state: busy(a.status) ? 'live' : 'done', nr: a.nr });
+      if (a.ergebnis === 'befunde') log.push({ from: roleOf(a.typ), to: w, text: 'Befunde, bitte beheben', state: 'bad', nr: a.nr });
+      if (a.ergebnis === 'ok') log.push({ from: roleOf(a.typ), to: 'Orchestrator', text: 'ok', state: 'done', nr: a.nr });
+    } else if (a.von) {
+      log.push({ from: `«${t}»`, to: roleByTitle.get(key(a.von)) || a.von, text: busy(a.status) ? 'bessert nach' : a.status === 'fertig' ? 'korrigiert' : 'Korrektur', state: busy(a.status) ? 'live' : 'done', nr: a.nr });
+    } else {
+      log.push({ from: 'Orchestrator', to: `${roleOf(a.typ)} «${t}»`, text: a.korrektur ? `Korrektur ${a.korrektur}` : 'Auftrag', state: busy(a.status) ? 'live' : a.status === 'fehler' ? 'bad' : 'done', nr: a.nr });
+    }
+  }
+  const working = agents.filter((a) => busy(a.status)).length;
+  const orchestrator = phase === 'zusammenführen' ? { text: 'führt die Ergebnisse zusammen', live: true }
+    : phase === 'abarbeiten' ? { text: working ? `hat verteilt, ${working} ${working === 1 ? 'Agent arbeitet' : 'Agents arbeiten'}` : 'verteilt Aufgaben', live: true }
+    : phase === 'gestoppt' ? { text: 'gestoppt', live: false }
+    : { text: 'fertig', live: false };
+  return { orchestrator, lanes: out, log };
 }

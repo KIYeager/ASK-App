@@ -1042,6 +1042,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "contextReserve": context_reserve(),
             "reviewModel": s.get("reviewModel").and_then(Value::as_str).unwrap_or(""),
             "helperModel": s.get("helperModel").and_then(Value::as_str).unwrap_or(""),
+            "codeSubagents": if s.get("codeSubagents").and_then(Value::as_str) == Some("gross") { "gross" } else { "oft" },
             "subagents": s.get("subagents").and_then(Value::as_u64).map(|n| n.clamp(1, crate::helpers::PARALLEL as u64)).unwrap_or(crate::helpers::PARALLEL as u64),
             "theme": if THEMES.iter().any(|(k, _)| *k == theme) { theme } else { "system".into() },
             "project": settings::find_project(&js_string(&s["folder"])).unwrap_or(Value::Null),
@@ -1269,7 +1270,12 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         o.get_mode = Arc::new({ let me = me.clone(); move || me.upgrade().map(|a| a.chat_mode()).unwrap_or_else(|| "auto".into()) });
         // ASK Code (E102): eigener Modus und Systemprompt fürs Programmieren, mit CLAUDE.md und AGENTS.md des Projekts
         o.get_code_mode = Arc::new({ let me = me.clone(); move || me.upgrade().map(|a| a.code_mode()).unwrap_or_else(|| "nachfragen".into()) });
-        o.get_code_prompt = Arc::new({ let f = f.clone(); move || format!("\n\n{}{}", read_instruction("code.md", &f, ""), project_agent_files(&f)) });
+        o.get_code_prompt = Arc::new({ let f = f.clone(); move || {
+            // Orchestrator (E105): in ASK Code teilt ASK so oft wie möglich auf, ausser in den Einstellungen steht «nur bei grossen Aufträgen»
+            let orchestrate = settings::get("codeSubagents").as_str() != Some("gross");
+            let extra = if orchestrate { format!("\n\n{}", read_instruction("orchestrator.md", &f, "")) } else { String::new() };
+            format!("\n\n{}{extra}{}", read_instruction("code.md", &f, ""), project_agent_files(&f))
+        } });
         o.review = Some(self.reviewer.clone());
         o.file_exists = Arc::new(move |rel: &str| ws.as_ref().is_some_and(|w| w.resolve(rel).is_some()));
         if auto {
@@ -2247,6 +2253,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 }
                 if let Some(m) = v.get("reviewModel").and_then(Value::as_str) { patch.insert("reviewModel".into(), json!(crate::util::take_chars(m, 200))); }
                 if let Some(m) = v.get("helperModel").and_then(Value::as_str) { patch.insert("helperModel".into(), json!(crate::util::take_chars(m, 200))); }
+                if let Some(m) = v.get("codeSubagents").and_then(Value::as_str).filter(|m| ["oft", "gross"].contains(m)) { patch.insert("codeSubagents".into(), json!(m)); }
                 if let Some(n) = v.get("subagents").and_then(Value::as_u64) { patch.insert("subagents".into(), json!(n.clamp(1, crate::helpers::PARALLEL as u64))); }
                 // Schalter aus der Fork: Lernmodus erlaubt, Ziel-Prüfer
                 for key in ["learnMode", "goalJudge", "approveFiles", "tray"] {

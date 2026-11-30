@@ -141,6 +141,17 @@ function script(messages) {
     if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'teil.txt', content: 'vom Subagent' } }, { name: 'write_file', args: { path: 'fremd.txt', content: 'nein' } }]);
     return textChunks('## Gemacht\nteil.txt geschrieben');
   }
+  // Absprache (E105): der Worker schreibt erst unsicher, Security meldet Befunde, nach der Korrektur ok
+  if (text.startsWith('e2e-sicher ')) {
+    if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'sicher.txt', content: text.includes('# befunde von') ? 'sicher' : 'unsicher' } }]);
+    return textChunks('## Gemacht\nsicher.txt geschrieben');
+  }
+  if (text.startsWith('e2e-pruef ')) return textChunks(text.includes('unsicher') ? '## Probleme\n- sicher.txt:1 unsicher\nErgebnis: Befunde' : '## Probleme\n–\nErgebnis: ok');
+  if (text.includes('absprache test')) {
+    if (results === 0) return toolCallChunks([{ name: 'teilaufgabe', args: { titel: 'Datei', auftrag: 'e2e-sicher eine Datei', typ: 'umsetzen', dateien: ['sicher.txt'] } },
+      { name: 'teilaufgabe', args: { titel: 'Datei prüfen', auftrag: 'e2e-pruef die Datei', typ: 'security', prueft: 'Datei' } }]);
+    return textChunks('Abgesprochen und sicher.');
+  }
   if (text.includes('umsetzen test')) {
     if (results === 0) return toolCallChunks([{ name: 'teilaufgabe', args: { titel: 'Datei', auftrag: 'e2e-bau eine Datei', typ: 'umsetzen', dateien: ['teil.txt'] } }]);
     return textChunks('Die Datei ist da.');

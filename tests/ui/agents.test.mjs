@@ -37,13 +37,17 @@ test('Selbst gewählter Reiter bleibt: der Reiter «Agents» drängt sich nicht 
   assert.deepEqual(page.errors, []);
 });
 
-test('Einstellung «Subagents gleichzeitig»', async () => {
+test('Einstellungen «Subagents gleichzeitig» und «Aufteilen in ASK Code»', async () => {
   const page = await h.page();
   await type(page, '/einstellungen');
   await page.click('text=Modelle');
   await page.selectOption('#subagents-parallel', '1');
   const calls = await page.calls('setSettings');
   assert.ok(calls.some((c) => c[0]?.subagents === 1), JSON.stringify(calls));
+  // Orchestrator in ASK Code (E105)
+  assert.equal(await page.locator('#code-subagents').inputValue(), 'oft', 'Standard: so oft wie möglich');
+  await page.selectOption('#code-subagents', 'gross');
+  assert.deepEqual((await page.calls('setSettings')).pop(), [{ codeSubagents: 'gross' }]);
 });
 
 test('Umsetzen: Dateien pro Agent, Korrektur sichtbar, Rückgängig für den ganzen Auftrag (E101)', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
-import { dauer } from '../lib/chatModel.mjs';
+import { dauer, roleOf, workflowOf } from '../lib/chatModel.mjs';
 
 // Ansicht «Agents» (ENTSCHEIDE E100): oben die Aufgabenliste des Haupt-Agenten mit dem zuständigen Subagent und die
 // Phase, darunter pro Subagent eine Karte mit Typ, Status, aktuellem Schritt («● Lesen(…)»), Laufzeit und Schritten.
@@ -37,10 +37,10 @@ function AgentCard({ a, open, onToggle, now }) {
   const ms = a.status === 'arbeitet' && a.start ? now - a.start : a.ms;
   const done = a.steps.filter((s) => s.ok !== undefined).length;
   return (
-    <div className={`agent-card st-${a.status}${open ? ' open' : ''}`} data-agent={a.nr}>
+    <div className={`agent-card st-${a.status}${open ? ' open' : ''}`} data-agent={a.nr} data-id={a.id}>
       <button type="button" className="agent-head" onClick={onToggle} aria-expanded={open}>
         <span className="agent-name">Agent {a.nr} · {a.titel}{a.korrektur ? <span className="agent-fix" title="Teilaufgabe zur Korrektur zurückgegeben">↺ Korrektur {a.korrektur}</span> : null}</span>
-        <span className="agent-typ">{a.typ}</span>
+        <span className="agent-typ">{roleOf(a.typ)}</span>
       </button>
       <div className="agent-meta">
         <span className={`agent-status s-${a.status}`}><Icon name={st.icon} size={12} /> {st.text}{a.status === 'wartet' && a.wartetAuf ? ` auf ${a.wartetAuf}` : ''}</span>
@@ -52,6 +52,8 @@ function AgentCard({ a, open, onToggle, now }) {
           <span className={`dot${a.current.ok === false ? ' bad' : ''}`}>●</span> {stepText(a.current)}
         </div>
       ) : null}
+      {a.prueft ? <div className="agent-link muted">prüft «{a.prueft}»{a.ergebnis ? ` · ${a.ergebnis === 'ok' ? 'ok' : a.ergebnis === 'befunde' ? 'Befunde' : 'Fehler'}` : ''}</div> : null}
+      {a.von ? <div className="agent-link muted">Korrektur nach Befunden von «{a.von}»</div> : null}
       {open ? (
         <div className="agent-detail">
           {a.dateien.length ? <p className="agent-files muted">Dateien: {a.dateien.join(', ')}</p> : null}
@@ -68,6 +70,55 @@ function AgentCard({ a, open, onToggle, now }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+const ROLE_ICON = { Orchestrator: 'target', Explorer: 'search', Worker: 'pen', Security: 'shield', Reviewer: 'eye', Tester: 'check', Doku: 'book' };
+
+function Node({ a, role, onPick, checker }) {
+  return (
+    <button type="button" className={`wf-node st-${a.status || 'wartet'}${checker ? ' checker' : ''}`} onClick={() => a.id && onPick(a.id)} title={`${role} · ${a.titel}: ${STATUS[a.status]?.text || a.status || ''}`}>
+      <span className="wf-role"><Icon name={ROLE_ICON[role] || 'hilfsagent'} size={12} /> {role}</span>
+      <span className="wf-title">{a.titel}</span>
+      <span className="wf-state">{STATUS[a.status]?.text || a.status}{a.korrekturen ? ` · ↺ ${a.korrekturen}` : ''}</span>
+    </button>
+  );
+}
+
+// Workflow (E105): Orchestrator oben, pro Worker eine Bahn mit Prüfern und der Absprache, darunter der Verlauf
+function Workflow({ data, onPick }) {
+  const wf = workflowOf(data);
+  if (!wf.lanes.length) return null;
+  return (
+    <section className="workflow" aria-label="Workflow">
+      <div className={`wf-orch${wf.orchestrator.live ? ' live' : ''}`}>
+        <span className="wf-role"><Icon name="target" size={13} /> Orchestrator</span>
+        <span className="wf-orch-text">{wf.orchestrator.text}</span>
+      </div>
+      <div className="wf-lanes">
+        {wf.lanes.map((l) => (
+          <div key={l.key} className="wf-lane">
+            <Node a={l.worker} role={l.worker.role} onPick={onPick} />
+            {l.checks.map((c) => (
+              <div key={c.id} className="wf-check">
+                <div className={`wf-link s-${c.link.state}`}><span className="wf-arrow" aria-hidden="true">⇄</span> {c.link.text}</div>
+                <Node a={c} role={c.role} onPick={onPick} checker />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      {wf.log.length ? (
+        <details className="wf-log" open>
+          <summary>Verlauf</summary>
+          <ol>
+            {wf.log.map((x, i) => (
+              <li key={i} className={`s-${x.state}`}><span className="wf-from">{x.from}</span> → <span className="wf-to">{x.to}</span>: {x.text}</li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </section>
   );
 }
 
@@ -102,6 +153,7 @@ export default function AgentsPane({ data, running }) {
           </ul>
         </div>
       ) : null}
+      <Workflow data={data} onPick={(id) => { setOpen(id); setTimeout(() => document.querySelector(`.agent-card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }), 0); }} />
       <div className="agents-list">
         {agents.map((a) => <AgentCard key={a.id} a={a} now={now} open={open === a.id} onToggle={() => setOpen(open === a.id ? null : a.id)} />)}
       </div>

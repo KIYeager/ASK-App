@@ -410,3 +410,52 @@ test('ASK Code: Änderungen der Sitzung und Befehle (E102)', async () => {
   const cmds = m.commandsOf(model);
   assert.deepEqual(cmds.map((x) => [x.detail, x.ok]), [['npm run build', null], ['npm test', true]], 'neueste zuerst, laufende mit ok null');
 });
+
+test('Orchestrator: Absprache als Runden am Prüfer, Workflow und Verlauf (E105)', async () => {
+  const m = await load();
+  const apply = (model, evs) => evs.reduce((acc, ev) => m.applyEvent(acc, ev), model);
+  let model = m.fromTranscript([{ role: 'user', content: 'Login' }]);
+  model = apply(model, [
+    { type: 'tool-start', id: 'w', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Login' },
+    { type: 'sub-start', id: 'w', nr: 1, titel: 'Login', typ: 'umsetzen', status: 'wartet', dateien: ['login.js'] },
+    { type: 'tool-start', id: 's', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Login prüfen' },
+    { type: 'sub-start', id: 's', nr: 2, titel: 'Login prüfen', typ: 'security', status: 'wartet', prueft: 'Login' },
+    { type: 'phase', phase: 'abarbeiten' },
+    { type: 'sub-end', id: 'w', ok: true, status: 'fertig', ms: 10 },
+    { type: 'sub-status', id: 's', status: 'arbeitet' },
+  ]);
+  let wf = m.workflowOf(m.agentsOf(model, true));
+  assert.equal(wf.lanes.length, 1, 'Prüfer hängt in der Bahn seines Workers');
+  assert.deepEqual([wf.lanes[0].worker.role, wf.lanes[0].checks[0].role], ['Worker', 'Security']);
+  assert.deepEqual(wf.lanes[0].checks[0].link, { state: 'live', text: 'Security prüft «Login»' });
+  model = apply(model, [
+    { type: 'sub-end', id: 's', ok: true, status: 'fertig', ms: 10 },
+    { type: 'sub-status', id: 's', ergebnis: 'befunde' },
+    { type: 'sub-start', id: 's~k1', nr: 3, titel: 'Login', typ: 'umsetzen', status: 'wartet', von: 'Login prüfen' },
+    { type: 'sub-status', id: 's~k1', status: 'arbeitet' },
+  ]);
+  const v = m.agentsOf(model, true);
+  assert.equal(v.agents.length, 3, 'Korrektur als eigene Karte, obwohl ohne eigenen Werkzeugeintrag');
+  assert.equal(v.agents[1].status, 'fertig', 'sub-status ohne status lässt den Stand');
+  wf = m.workflowOf(v);
+  assert.equal(wf.lanes[0].worker.korrekturen, 1);
+  assert.deepEqual(wf.lanes[0].checks[0].link, { state: 'live', text: '«Login» bessert nach: Befunde von Security' });
+  model = apply(model, [
+    { type: 'sub-end', id: 's~k1', ok: true, status: 'fertig', ms: 10 },
+    { type: 'sub-start', id: 's~r2', nr: 4, titel: 'Login prüfen (Runde 2)', typ: 'security', status: 'wartet', prueft: 'Login', runde: 2 },
+    { type: 'sub-end', id: 's~r2', ok: true, status: 'fertig', ms: 10 },
+    { type: 'sub-status', id: 's~r2', ergebnis: 'ok', bericht: 'Ergebnis: ok' },
+    { type: 'phase', phase: 'fertig' },
+  ]);
+  wf = m.workflowOf(m.agentsOf(model, false));
+  assert.deepEqual(wf.lanes[0].checks[0].link, { state: 'ok', text: 'abgesprochen nach 2 Runden' });
+  assert.equal(wf.orchestrator.text, 'fertig');
+  assert.deepEqual(wf.log.map((x) => `${x.from} → ${x.to}: ${x.text}`), [
+    'Orchestrator → Worker «Login»: Auftrag', '«Login» → Security: zur Prüfung', 'Security → «Login»: Befunde, bitte beheben',
+    '«Login» → Security: korrigiert', '«Login» → Security: zur Prüfung (Runde 2)', 'Security → Orchestrator: ok']);
+  // Gespeichert: «weitere» als Liste am Prüfer
+  const saved = m.fromTranscript([{ role: 'user', content: 'Login' }, { role: 'assistant', content: '', calls: [{ id: 's', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Login prüfen' }] },
+    { role: 'tool', id: 's', ok: true, output: 'ok', sub: { nr: 2, titel: 'Login prüfen', typ: 'security', status: 'fertig', prueft: 'Login', schritte: [], weitere: [{ id: 's~r2', nr: 3, titel: 'Login prüfen (Runde 2)', typ: 'security', status: 'fertig', prueft: 'Login', ergebnis: 'ok', bericht: 'gut', schritte: [] }] } }]);
+  const a = m.agentsOf(saved, false).agents;
+  assert.deepEqual(a.map((x) => [x.id, x.bericht]), [['s', 'ok'], ['s~r2', 'gut']]);
+});

@@ -153,6 +153,11 @@ function rowsOf(state, go, onVerbose, close) {
       control: <label className="s-select"><select id="subagents-parallel" aria-label="Subagents gleichzeitig" value={String(state.subagents || 3)}
         onChange={(e) => api().setSettings({ subagents: Number(e.target.value) })}>
         {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select><Icon name="chevDown" size={13} /></label> },
+    { pane: 'modelle', title: 'Aufteilen in ASK Code', text: 'In ASK Code arbeitet ASK als Orchestrator: Es verteilt die Arbeit an Subagents mit Rollen (Worker, Security, Reviewer, Tester, Doku), Prüfer sprechen sich direkt mit dem Worker ab. «Nur bei grossen Aufträgen» teilt seltener auf und schont die Server.',
+      keywords: 'orchestrator subagents rollen security reviewer tester doku aufteilen workflow',
+      control: <label className="s-select"><select id="code-subagents" aria-label="Aufteilen in ASK Code" value={state.codeSubagents === 'gross' ? 'gross' : 'oft'}
+        onChange={(e) => api().setSettings({ codeSubagents: e.target.value })}>
+        <option value="oft">So oft wie möglich</option><option value="gross">Nur bei grossen Aufträgen</option></select><Icon name="chevDown" size={13} /></label> },
     { pane: 'modelle', title: 'Kontextgrösse', text: 'So viel Verlauf geht höchstens an das Modell. Meldet ASK für ein Modell ein kleineres Fenster, gilt das kleinere. Der Ring im Eingabefeld zeigt, wie voll es ist.', keywords: 'kontext token fenster context verlauf',
       control: <NumberField id="context-size" label="Kontextgrösse in Token" value={state.contextSize ?? 250000} min={8000} max={2000000} onChange={(v) => api().setSettings({ contextSize: v })} /> },
     { pane: 'modelle', title: 'Reserve zum Zusammenfassen', text: 'Ist der Verlauf bis auf diese Reserve voll, fasst ASK die älteren Aufträge zusammen und arbeitet weiter; du siehst weiterhin den ganzen Chat. /zusammenfassen tut es sofort.', keywords: 'kontext komprimieren puffer buffer zusammenfassen kompakt',
