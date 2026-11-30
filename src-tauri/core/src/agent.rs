@@ -4633,4 +4633,20 @@ mod tests {
         let tool = t2.ask.requests()[1].messages.iter().find(|m| m["role"] == "tool").cloned().unwrap();
         assert!(js_string(&tool["content"]).contains("Bitte in Grossbuchstaben"));
     }
+
+    #[tokio::test]
+    async fn frage_stellen_mit_mehreren_fragen_in_einer_karte() {
+        let ask = Fake::new(vec![
+            calls(vec![call("q", "frage_stellen", json!({ "frage": "Website", "fragen": [{ "frage": "Farbe?", "optionen": ["Blau", "Grün"] }, { "frage": "Titel?" }, { "frage": "" }] }))]),
+            text("danke"),
+        ]);
+        let t = make(ask, |_| {});
+        answer_questions(&t, "1. Farbe?\n→ Blau\n2. Titel?\n→ (übersprungen)");
+        t.send("Mach eine Website").await;
+        let q = &t.events_of("question")[0];
+        assert_eq!(q["fragen"].as_array().unwrap().len(), 2, "leere Fragen fallen weg");
+        assert_eq!(q["fragen"][0]["optionen"], json!(["Blau", "Grün"]));
+        let tool = t.ask.requests()[1].messages.iter().find(|m| m["role"] == "tool").cloned().unwrap();
+        assert!(js_string(&tool["content"]).contains("→ Blau"));
+    }
 }
