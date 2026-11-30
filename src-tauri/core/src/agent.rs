@@ -3416,9 +3416,16 @@ mod tests {
 
     #[tokio::test]
     async fn werkzeug_aus_ask_und_datei_in_einem_auftrag() {
+<<<<<<< HEAD
         use crate::asktools::tests::{call as ask_call, mock, output, started, tools_for};
         let owui = mock(vec![json!({ "done": false, "output": [ask_call("x1", "get_device", "{\"name\":\"server-01\"}", "completed"),
             output("x1", "{\"ip\":\"192.0.2.44/24\",\"vlan\":\"120\"}")] })], started()).await;
+=======
+        use crate::asktools::tests::{call as ask_call, exclusive, mock, output, started, tools_for};
+        let _global = exclusive().await;
+        let owui = mock(vec![json!({ "done": false, "output": [ask_call("x1", "get_device", "{\"name\":\"llm-ps04\"}", "completed"),
+            output("x1", "{\"ip\":\"10.20.30.44/24\",\"vlan\":\"120 Server\"}")] })], started()).await;
+>>>>>>> origin/main
         let tools = Arc::new(tools_for(&owui).await);
         crate::settings::set(json!({ "askTools": true }));
         let ask = Fake::new(vec![

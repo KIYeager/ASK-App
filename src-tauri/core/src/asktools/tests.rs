@@ -23,6 +23,15 @@ fn tool_list() -> Value {
     ])
 }
 
+/// Die Funktionen aus ASK (`registry()`, gelesen von `describe` und `run`) und die Einstellungen `askTools` und
+/// `askToolChats` gelten für den ganzen Prozess. Cargo führt Tests parallel aus: Jeder Test, der Werkzeuge anbietet,
+/// ausführt, vergisst oder diese Einstellungen ändert, hält dieses Schloss bis zum Ende, sonst stören sie sich gegenseitig.
+static GLOBAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) async fn exclusive() -> tokio::sync::MutexGuard<'static, ()> {
+    GLOBAL.lock().await
+}
+
 pub(crate) struct Mock {
     pub(crate) server: TestServer,
     /// Kennung der Antwort aus der letzten Anfrage
@@ -115,6 +124,7 @@ fn liste_aus_ask() {
 
 #[tokio::test]
 async fn vorgaben_des_modells_und_auswahl_im_chat() {
+    let _global = exclusive().await;
     let m = mock(vec![], started()).await;
     let t = tools_for(&m).await;
     assert_eq!(t.tools().iter().find(|x| x.mcp && !x.needs_login).unwrap().functions, vec![("host_status".to_string(), "Status eines Hosts".to_string())], "Funktionen eines MCP-Servers");
@@ -143,6 +153,7 @@ async fn vorgaben_des_modells_und_auswahl_im_chat() {
 
 #[tokio::test]
 async fn netbox_laeuft_in_ask_mit_eigener_anfrage() {
+    let _global = exclusive().await;
     let script = vec![
         json!({ "content": "", "done": false, "statusHistory": [{ "description": "Frage NetBox ab", "done": false }] }),
         json!({ "content": "", "done": false, "output": [call("x1", "get_device", "{\"name\":\"server-01\"}", "in_progress")] }),
@@ -176,6 +187,7 @@ async fn netbox_laeuft_in_ask_mit_eigener_anfrage() {
 
 #[tokio::test]
 async fn mcp_server_mit_auftrag() {
+    let _global = exclusive().await;
     let script = vec![json!({ "done": true, "running": false, "content": "server-01 ist erreichbar, Last 12 %.", "output": [
         call("m1", "monitoring_host_status", "{\"host\":\"server-01\"}", "completed"), output("m1", "up, load 0.12"),
         { "type": "message", "content": [{ "type": "output_text", "text": "server-01 ist erreichbar, Last 12 %." }] } ] })];
@@ -194,6 +206,7 @@ async fn mcp_server_mit_auftrag() {
 
 #[tokio::test]
 async fn fehler_des_werkzeugs_verstaendlich() {
+    let _global = exclusive().await;
     let script = vec![json!({ "done": true, "running": false, "output": [call("e1", "get_device", "{\"name\":\"x\"}", "completed"),
         output("e1", "Error: NetBox antwortet nicht (Timeout nach 10 s)")] })];
     let m = mock(script, started()).await;
@@ -233,6 +246,7 @@ async fn fehler_des_werkzeugs_verstaendlich() {
 
 #[tokio::test]
 async fn werkzeug_antwortet_nicht() {
+    let _global = exclusive().await;
     let m = mock(vec![json!({ "done": false, "statusHistory": [{ "description": "Frage NetBox ab" }] })], started()).await;
     let ask = Arc::new(AskSession::with_client(crate::askapi::test_http::client()));
     ask.set_base(&m.server.url);
@@ -249,6 +263,7 @@ async fn werkzeug_antwortet_nicht() {
 
 #[tokio::test]
 async fn stopp_haelt_auch_ask_an() {
+    let _global = exclusive().await;
     let m = mock(vec![json!({ "done": false })], started()).await;
     let t = tools_for(&m).await;
     t.specs(&["server:netbox".into()]);
@@ -262,6 +277,7 @@ async fn stopp_haelt_auch_ask_an() {
 
 #[tokio::test]
 async fn freigabe_in_ask() {
+    let _global = exclusive().await;
     let script = vec![
         json!({ "done": false, "running": false, "output": [call("p1", "get_device", "{\"name\":\"x\"}", "pending")] }),
         json!({ "done": false, "running": false, "output": [call("p1", "get_device", "{\"name\":\"x\"}", "pending")] }),
