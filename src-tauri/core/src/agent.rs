@@ -3494,8 +3494,10 @@ impl Agent {
             self.sub_mark(&rid, mark);
             if !findings || corrected >= CHECK_ROUNDS || signal.is_cancelled() {
                 let state = if !check.ok { "Prüfung fehlgeschlagen".to_string() } else if findings { format!("Befunde offen nach {corrected} Korrekturen") } else if corrected > 0 { format!("ok nach {corrected} Korrektur{}", if corrected == 1 { "" } else { "en" }) } else { "ok".to_string() };
+                let head = format!("[Absprache mit «{wtitle}»: {state}]");
                 let result = ToolResult {
-                    output: format!("[Absprache mit «{wtitle}»: {state}]\n{}", check.output),
+                    output: format!("{head}\n{}", check.output),
+                    display: Some(format!("{head}\n{}", check.display.as_deref().unwrap_or(&check.output))),
                     summary: state,
                     ..check
                 };
@@ -3514,10 +3516,12 @@ impl Agent {
             let fixed = self.run_helper_call(&kcall, signal).await;
             self.sub_mark(&kid, json!({ "bericht": clip(&fixed.output, 4000) }));
             if !fixed.ok && fixed.summary == "Korrektur nicht möglich" {
-                let result = ToolResult { output: format!("[Absprache mit «{wtitle}»: Befunde offen, keine weitere Korrektur möglich]\n{}", check.output), summary: "Befunde offen".into(), ..check };
+                let head = format!("[Absprache mit «{wtitle}»: Befunde offen, keine weitere Korrektur möglich]");
+                let result = ToolResult { output: format!("{head}\n{}", check.output), display: Some(format!("{head}\n{}", check.display.as_deref().unwrap_or(&check.output))), summary: "Befunde offen".into(), ..check };
                 return (worker, result);
             }
-            worker = ToolResult { output: format!("[Nach Absprache mit «{ctitle}» korrigiert, Runde {round}]\n{}", fixed.output), ..fixed };
+            let head = format!("[Nach Absprache mit «{ctitle}» korrigiert, Runde {round}]");
+            worker = ToolResult { output: format!("{head}\n{}", fixed.output), display: Some(format!("{head}\n{}", fixed.display.as_deref().unwrap_or(&fixed.output))), ..fixed };
             round += 1;
         }
     }
@@ -5450,6 +5454,8 @@ mod tests {
         let content = |id: &str| js_string(&last.messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]);
         assert!(content("w").contains("[Nach Absprache mit «Login prüfen» korrigiert, Runde 1]"), "{}", content("w"));
         assert!(content("s").starts_with("[Absprache mit «Login»: ok nach 1 Korrektur]"), "{}", content("s"));
+        let shown = agent.transcript().as_array().unwrap().iter().find(|m| m["id"] == "s").cloned().unwrap();
+        assert!(js_string(&shown["output"]).starts_with("[Absprache mit «Login»: ok nach 1 Korrektur]"), "auch in der Anzeige: {shown}");
         // Ansicht: Korrektur und zweite Runde als eigene Karten, gespeichert am Prüfer
         let ev = events.lock().clone();
         assert!(ev.iter().any(|e| e["type"] == "sub-start" && e["id"] == "s~k1" && e["von"] == "Login prüfen" && e["titel"] == "Login"), "{ev:?}");
