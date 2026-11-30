@@ -1172,3 +1172,49 @@ Tests:
 - `tests/e2e`: «Code-Sitzung test».
 
 In der Attrappe (`npm run dev:ui`, `?ansicht=code`) gibt es die Code-Sitzung «Login-Seite mit Validierung».
+
+## E103 Hooks in ASK Code
+
+Ein Projekt legt in `.ask/hooks.json` Befehle fest, die ASK in Code-Sitzungen selbst ausführt (`src-tauri/core/src/hooks.rs`, Anschluss in `agent.rs`). Vorbild sind die Hooks von Claude Code, aber nur als Befehle im Terminal.
+
+```json
+{ "vor":  [{ "werkzeug": "write_file|edit_file", "befehl": "npm run lint" }],
+  "nach": [{ "werkzeug": "edit_file", "befehl": "npx prettier --write {pfad}" }],
+  "ende": ["npm test"] }
+```
+
+**Aufbau.**
+- Drei Arten mit je höchstens 10 Hooks; ein Befehl hat höchstens 500 Zeichen und eine Zeile, die Datei höchstens 20 KB.
+- Ein Eintrag ist `{ werkzeug, befehl }` oder nur der Befehl als Text. Text gilt bei `vor` und `nach` für `write_file` und `edit_file`.
+- `werkzeug` nennt Namen, getrennt mit `|`. `*` heisst jedes Werkzeug. Ausgenommen sind die Werkzeuge der Arbeitsschleife (`frage_stellen`, `goal_done`, `plan_vorlegen`, `denkaufwand`), Subagents und die Werkzeuge aus ASK.
+- `{pfad}` wird durch den Pfad des Schritts in Anführungszeichen ersetzt. Ohne Pfad, oder mit `"` im Pfad, fällt der Hook für diesen Schritt aus.
+
+**Ablauf.**
+- **vor:** Läuft, nachdem der Schritt freigegeben ist. Schlägt ein Befehl fehl (Exitcode ≠ 0, nach 300 s noch nicht fertig oder abgelehnt), läuft der Schritt nicht. Das Modell bekommt «[Hook vor] `…` ist fehlgeschlagen:» mit der Ausgabe.
+- **nach:** Läuft nach einem erfolgreichen Schritt. Seine Ausgabe kommt zum Ergebnis dazu; der Schritt bleibt erfolgreich.
+- **ende:** Läuft, wenn das Modell fertig ist, aber nur in einem Auftrag, in dem eine Datei geschrieben, ein Befehl ausgeführt oder ein Subagent gearbeitet hat. Schlägt ein Befehl fehl, bekommt das Modell die Ausgabe als automatische Nachricht und einen Versuch, es zu beheben. Danach meldet ein Hinweis den Fehler, ohne neue Runde.
+- Die Ausgabe an das Modell ist auf 3000 Zeichen gekürzt.
+
+**Sicherheit.**
+- Jeder Befehl läuft als `run_command` im Terminal (Low Integrity, Ordnersperre). Er bekommt dieselbe Rückfrage wie ein Befehl des Modells, mit dem Vorsatz «Hook:», nach dem Modus der Sitzung: «Alles erlauben» fragt nicht, «Nachfragen» vor jedem Befehl.
+- Das Modell kann `hooks.json` selbst schreiben. Darum gilt eine neue oder geänderte Datei erst, wenn die Person sie bestätigt; die Rückfrage zeigt alle Befehle. Gemerkt wird der SHA-256 des Inhalts pro Projektordner (`hooksOk` in den Einstellungen). Jede Änderung fragt neu.
+- Ist Code eines Mods eingeschaltet, kommt diese Rückfrage von Windows (E72, `App::confirm`).
+- «Nein» gilt für diese Fassung bis zum Neustart der App. ASK fragt dann nicht bei jedem Auftrag neu, sondern zeigt einen Hinweis.
+- Eine kaputte Datei lässt alle Hooks aus und meldet das in einem Hinweis.
+- Geladen wird die Datei einmal zu Beginn eines Auftrags. Schreibt das Modell sie während des Auftrags, gilt das erst ab dem nächsten Auftrag, nach der Bestätigung.
+
+**Wo nicht:**
+- Im normalen ASK, in Chats ohne Projekt und im Planmodus laufen keine Hooks.
+- Für die Schritte von Subagents laufen keine `vor`- und `nach`-Hooks. `ende` läuft nach dem ganzen Auftrag, also auch nach ihrer Arbeit.
+
+**Skills als /-Befehl (Teil D.1).** Beim Nachprüfen zeigte sich, dass die Liste der Skills nach jeder Installation aus einem Katalog schon neu lädt (`memory:changed` aus `changed_mods` und `katalog_hinzufuegen`). Ein Nachtrag war darum nicht nötig.
+
+Tests:
+- `hooks.rs`: Datei lesen, Fehler in der Datei, `{pfad}`, Bestätigen und Ablehnen pro Fassung.
+- `agent.rs`:
+  - `vor`, `nach` und `ende` in der richtigen Reihenfolge, mit Rückfrage «Hook:»
+  - `ende` mit Fehler und zweitem Versuch
+  - keine neue Rückfrage bei gleicher Datei; ohne Änderung kein `ende`
+  - geänderte Datei fragt neu, ein fehlgeschlagener `vor`-Hook stoppt das Schreiben
+  - «Nein»; keine Hooks in normalen Chats und im Planmodus
+- `tests/e2e`: «Hooks».

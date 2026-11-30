@@ -344,7 +344,9 @@ Aufgaben
    - Sie laufen als `run_command` im Terminal mit `assess_risk`.
    - Ein Hook mit Exitcode ≠ 0 vor einem Werkzeug stoppt das Werkzeug. Das Modell bekommt die Ausgabe.
    - Weil das Modell die Datei selbst schreiben könnte, gilt eine geänderte `hooks.json` erst, wenn die Person sie bestätigt. Gemerkt wird ein Fingerabdruck wie bei Mods. Läuft Mod-Code, bestätigt Windows (E72).
-3. **Vorschläge mit Aufwand:** siehe Tabelle am Ende von Teil A.
+3. **Vorschläge mit Aufwand:** siehe Tabelle am Ende von Teil A. Nach Absprache weggelassen.
+
+Umgesetzt in PR 4 (E103). Zu D.1 zeigte sich beim Nachprüfen: Die Liste der Skills lädt nach jeder Installation schon neu (`memory:changed`), ein Nachtrag war nicht nötig.
 
 ## Reihenfolge der PRs
 
