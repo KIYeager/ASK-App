@@ -12,7 +12,7 @@ use serde_json::Value;
 
 /// Werkzeuge im Lernmodus und beim Abgabe-Check: nichts, was den Ordner oder etwas ausserhalb verändert
 pub const READ_ONLY: &[&str] = &[
-    "read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER,
+    "read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER, crate::helpers::SUBTASK,
     "chat_search", "chat_read", "skill_lesen", "update_tasks", "frage_stellen", "denkaufwand", "doc_liste", "doc_lesen", "goal_done",
 ];
 

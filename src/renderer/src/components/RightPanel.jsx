@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
+import AgentsPane from './AgentsPane.jsx';
 import GithubPane from './GithubPane.jsx';
 import DocsPane from './DocsPane.jsx';
 import { api } from '../api.js';
@@ -392,7 +393,7 @@ function ModPanel({ el }) {
 
 // ---------- Panel ----------
 
-export default function RightPanel({ tab, setTab, root, free, files, marks, removed, selected, onSelect, onBig, browser, browserActive, onBrowserClose, onBrowserBig, browserBig, onMention, notice,
+export default function RightPanel({ tab, setTab, agents, root, free, files, marks, removed, selected, onSelect, onBig, browser, browserActive, onBrowserClose, onBrowserBig, browserBig, onMention, notice,
   servers = [], running, dialogOpen, onGithub, modPanels = [], docs = {} }) {
   const serversUp = servers.some((s) => s.state === 'läuft' || s.state === 'startet');
   // Seite und Zeitpunkt des Öffnens (Verweis auf eine Unterlage, E84) bleiben, auch wenn die Datei in «recent» steht
@@ -407,6 +408,11 @@ export default function RightPanel({ tab, setTab, root, free, files, marks, remo
           <Icon name="browser" size={15} /> Browser{browser.running ? <span className="live-dot" aria-hidden="true" />
             : serversUp ? <span className="srv-dot up" title="Ein Server läuft" aria-hidden="true" /> : null}
         </button>
+        {agents?.agents?.length || tab === 'agents' ? (
+          <button id="tab-agents" type="button" role="tab" aria-selected={tab === 'agents'} className={tab === 'agents' ? 'on' : ''} onClick={() => setTab('agents')}>
+            <Icon name="spark" size={15} /> Agents{agents?.agents?.some((a) => a.status === 'arbeitet' || a.status === 'wartet') ? <span className="tab-dot" aria-label="arbeitet" /> : null}
+          </button>
+        ) : null}
         {free ? null : <button id="tab-github" type="button" role="tab" aria-selected={tab === 'github'} className={tab === 'github' ? 'on' : ''} onClick={() => setTab('github')}><Icon name="github" size={15} /> GitHub</button>}
         {modPanels.map((p) => (
           <button key={p.key} type="button" role="tab" aria-selected={tab === `mod:${p.key}`} className={`mod-tab${tab === `mod:${p.key}` ? ' on' : ''}`}
@@ -438,6 +444,7 @@ export default function RightPanel({ tab, setTab, root, free, files, marks, remo
         ) : null}
         {tab === 'browser' ? <BrowserTab browser={browser} active={browserActive} onClose={onBrowserClose} onBig={onBrowserBig} big={browserBig}
           servers={servers} root={free ? '' : root} notice={notice} /> : null}
+        {tab === 'agents' ? <AgentsPane data={agents} running={running} /> : null}
         {tab === 'docs' ? <DocsPane root={root} free={free} files={files} running={running} notice={notice} {...docs} /> : null}
         {tab === 'github' && !free ? <GithubPane root={root} files={files} running={running} dialogOpen={dialogOpen} onConnect={onGithub} /> : null}
         {modPanels.filter((p) => tab === `mod:${p.key}`).map((p) => <ModPanel key={p.key} el={p.el} />)}

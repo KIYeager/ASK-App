@@ -993,3 +993,61 @@ Tests: `chatsync/tests.rs` mit einem Nachbau des Chat-Speichers von Open WebUI 0
 - Gleichzeitig geändert.
 - Verschieben.
 - Chat aus dem Browser ohne doppelte Nachrichten.
+
+## E100 Subagents «erkunden» und Ansicht «Agents»
+
+Erster Teil von ASK Code und Subagents (Plan und Vergleich mit Claude Code: `docs/ASK_CODE_PLAN.md`). Grosse Aufträge sollen sich in Teilaufgaben zerlegen lassen, die Subagents abarbeiten, mit einer guten Ansicht, was sie gerade tun.
+
+**Aufbau.** Die Subagents laufen in der App, nicht in Open WebUI; dessen Subagents liefen auf dem Server und kämen nicht an die lokalen Werkzeuge (E19). Ein Subagent ist eine erweiterte Schleife der Hilfsagenten (`helpers.rs`, E55): eigener Verlauf, Anfragen an `/api/chat/completions`, dieselben Werkzeuge (`run_tool`, `tool_specs`) im selben Terminal, Textmodus und Schrittlimit.
+
+Entschieden wurde gegen ein zweites `Agent`-Objekt. Ein `Agent` hängt an einem gespeicherten Chat (Datei, Titel, eigene Sicherung pro Auftrag, Ereignisse an die Ansicht, Gedächtnis). Bei einem Subagent entstünden so eigene Rückgängig-Punkte und Chat-Dateien, und Freigaben liefen auf zwei Wegen.
+
+**Werkzeug `teilaufgabe`** (`titel`, `auftrag`, `typ`) ersetzt `hilfsagent`. Der alte Name bleibt für gespeicherte Chats und Modelle gültig und läuft als «erkunden».
+- **Typen:** In diesem Teil gibt es nur «erkunden», also nur lesende Werkzeuge: Dateien auflisten, suchen und lesen, Quellen, Websuche und Webseiten.
+- **Eigene Typen:** Sie liegen als Markdown unter `.ask/agents/<name>.md` im Projekt, wie `.claude/agents` in Claude Code. Höchstens 20 Dateien zu je 20 KB. Der Kopf hat `name`, `beschreibung`, `werkzeuge` und `anweisungen`, darunter folgen längere Anweisungen.
+  - `werkzeuge` werden mit denen von «erkunden» geschnitten. Ein Typ darf nie mehr als der Haupt-Agent.
+  - «erkunden» und «umsetzen» lassen sich nicht ersetzen.
+  - Ein unbekannter Typ gibt die Liste der vorhandenen zurück.
+- **Beschreibung:** Werkzeugbeschreibung und Systemprompt sind kurz gehalten, damit auch kleine Modelle (Qwen3.8 Flash Next) und der Textmodus sie richtig nutzen. Aufgeteilt wird nur, wenn es sich lohnt (mehrere unabhängige Teile, viele Dateien, viel Recherche); Kleines macht der Haupt-Agent selbst.
+- **Grenzen:** Subagents starten keine Subagents, fragen die Person nicht und haben ein Schrittlimit (20).
+
+**Bericht.** Jeder Subagent schliesst mit einem festen Aufbau: `## Gemacht`, `## Geänderte Dateien`, `## Geprüft`, `## Offen`, `## Probleme` (`normalize_report`). Fehlende Abschnitte ergänzt die App mit «–». Die geänderten Dateien setzt die App selbst ein, damit das Modell keine erfinden oder vergessen kann; bei «erkunden» heisst es «keine». Danach prüft der Haupt-Agent laut Systemprompt, ob die Berichte zusammenpassen, und antwortet mit einem zusammenhängenden Ergebnis statt einer Liste von Berichten.
+
+**Gleichzeitig und Überlast.**
+- Mehrere `teilaufgabe` im selben Schritt laufen gleichzeitig, höchstens so viele wie unter Einstellungen → Modelle → «Subagents gleichzeitig» eingestellt (1 bis 3, Standard 3, Einstellung `subagents`). Grund sind die gemeinsamen GPU-Server.
+- Antwortet ASK mit 429, 502, 503 oder 504, wartet der Subagent (2, 5, 10, 20 s) und arbeitet dann weiter, statt abzubrechen. In seiner Zeile steht «ASK ist ausgelastet».
+- Stopp hält alle an.
+- Freigaben, Planmodus und Lernmodus gelten wie für den Haupt-Agenten: `teilaufgabe` steht in `PLAN_ALLOWED` und `modes::READ_ONLY`, die Mod-Regel «web» fragt wie bei Hilfsagenten.
+
+**Ereignisse.** Neben den gewohnten `tool-start`, `tool-progress` und `tool-end`:
+- `sub-start`: Nummer, Titel, Typ, Status «wartet»
+- `sub-status`: arbeitet
+- `sub-step`: Schritt mit `label`, `detail`; beim Start ohne `ok`, am Ende mit `ok` und `summary`
+- `sub-end`: ok, Status, Dauer
+- `phase`: abarbeiten, zusammenführen, fertig, gestoppt
+
+Der Stand jedes Subagents wird am Ergebnis gespeichert (`sub` an der `tool`-Nachricht, höchstens 200 Schritte). So zeigt ein geladener Chat dasselbe wie live.
+
+**Ansicht «Agents»** (`AgentsPane.jsx`, Daten aus `agentsOf` in `chatModel.mjs`). Rechter Reiter, nur sichtbar, wenn der Chat Subagents hat.
+- **Öffnen:** Beim ersten `sub-start` geht der Reiter von selbst auf, ausser die Person hat in den letzten 10 Sekunden selbst einen Reiter gewählt.
+- **Oben:** die Phase und die Aufgabenliste des Haupt-Agenten (`update_tasks`), live abgehakt. Der zuständige Agent wird über den Titel zugeordnet, sonst steht «Haupt-Agent».
+- **Darunter:** pro Subagent eine Karte mit Nummer, Titel, Typ, Status, Laufzeit, Zahl der Schritte und dem aktuellen Schritt im Stil «● Lesen(src/index.html)». Ein Klick zeigt alle Schritte und den Bericht.
+- **Im Chat:** Jeder Subagent steht weiter als zugeklappte Zeile «Teilaufgabe», die Schlussantwort gibt der Haupt-Agent.
+- **Tab-Zeile:** Die Reiter lassen sich waagrecht verschieben, wenn sie nicht mehr in die Breite passen.
+
+**Später (E101):** Typ «umsetzen» mit Sperre pro Datei, Freigaben über den Haupt-Agenten, Befehle nacheinander, Korrekturrunden und Zusammenführen mit Test.
+
+Tests:
+- `helpers.rs`: eigene Typen, Bericht, Warten bei 429, Schritte.
+- `agent.rs`:
+  - Ereignisse und Phasen
+  - Einstellung «gleichzeitig»
+  - Stand im Verlauf
+  - eigener und unbekannter Typ
+  - Textmodus
+  - Stopp
+- `tests/chatmodel.test.js`: `agentsOf`.
+- `tests/ui/agents.test.mjs`: aufgeteilter Auftrag in der Attrappe, Reiter drängt sich nicht vor, Einstellung.
+- `tests/e2e`: Ablauf «Teilaufgaben test» im Nachbau von ASK.
+
+In der Attrappe (`npm run dev:ui`) zeigt ein Auftrag mit «Webseite», «aufteilen» oder «Subagent» drei Subagents, Aufgaben und Zusammenführen.

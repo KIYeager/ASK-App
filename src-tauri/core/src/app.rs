@@ -1025,6 +1025,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "contextReserve": context_reserve(),
             "reviewModel": s.get("reviewModel").and_then(Value::as_str).unwrap_or(""),
             "helperModel": s.get("helperModel").and_then(Value::as_str).unwrap_or(""),
+            "subagents": s.get("subagents").and_then(Value::as_u64).map(|n| n.clamp(1, crate::helpers::PARALLEL as u64)).unwrap_or(crate::helpers::PARALLEL as u64),
             "theme": if THEMES.iter().any(|(k, _)| *k == theme) { theme } else { "system".into() },
             "project": settings::find_project(&js_string(&s["folder"])).unwrap_or(Value::Null),
             "modsCode": self.mods_code(),
@@ -1233,6 +1234,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         o.get_ask_before = Arc::new({ let mods = self.knowledge.mods.clone(); move || mods.ask_before() });
         o.get_chat_memory = Arc::new(|| truthy(&settings::get("chatMemory")));
         // Hilfsagenten (ENTSCHEIDE E55): eigenes Modell aus den Einstellungen, sonst das Modell des Chats
+        // Subagents gleichzeitig (E100): 1 bis 3, Standard 3
+        o.get_parallel = Arc::new(|| settings::get("subagents").as_u64().map(|n| n.clamp(1, crate::helpers::PARALLEL as u64) as usize).unwrap_or(crate::helpers::PARALLEL));
         o.get_helper_model = Arc::new({ let me = me.clone(); move || {
             let wanted = js_string(&settings::get("helperModel"));
             if me.upgrade().is_some_and(|a| a.ask.models().iter().any(|m| m.id == wanted)) { wanted } else { String::new() }
@@ -2220,6 +2223,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(m) = v.get("mode").and_then(Value::as_str).filter(|m| CHAT_MODES.contains(m)) { patch.insert("mode".into(), json!(m)); }
                 if let Some(m) = v.get("reviewModel").and_then(Value::as_str) { patch.insert("reviewModel".into(), json!(crate::util::take_chars(m, 200))); }
                 if let Some(m) = v.get("helperModel").and_then(Value::as_str) { patch.insert("helperModel".into(), json!(crate::util::take_chars(m, 200))); }
+                if let Some(n) = v.get("subagents").and_then(Value::as_u64) { patch.insert("subagents".into(), json!(n.clamp(1, crate::helpers::PARALLEL as u64))); }
                 // Schalter aus der Fork: Lernmodus erlaubt, Ziel-Prüfer
                 for key in ["learnMode", "goalJudge", "approveFiles", "tray"] {
                     if let Some(b) = v.get(key).and_then(Value::as_bool) { patch.insert(key.into(), json!(b)); }

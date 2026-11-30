@@ -134,6 +134,16 @@ function script(messages) {
   const after = messages.slice(lastUser + 1);
   const results = after.filter((m) => m.role === 'tool' || textOf(m.content).startsWith('<tool_response>')).length;
   // Aus der Fork (ENTSCHEIDE E91–E97), für tests/e2e/tauri-smoke.js
+  // Subagents (E100): Haupt-Agent teilt auf, jeder Subagent antwortet mit einem Bericht
+  if (text.startsWith('e2e-teil ')) return textChunks(`## Gemacht\n${text.slice(9)} gelesen.\n## Geprüft\nnur gelesen`);
+  if (text.includes('teilaufgaben test')) {
+    const calls = [1, 2].map((n) => ({ name: 'teilaufgabe', args: { titel: `Teil ${n}`, auftrag: `e2e-teil ${n}`, typ: 'erkunden' } }));
+    if (results === 0) {
+      if (text.includes('textmodus')) return textChunks(`Ich teile auf.\n${calls.map((c) => `<tool_call>\n${JSON.stringify({ name: c.name, arguments: c.args })}\n</tool_call>`).join('\n')}`);
+      return toolCallChunks(calls);
+    }
+    return textChunks('Beide Teile passen zusammen.');
+  }
   if (text.includes('nachricht der person, während du arbeitest')) return textChunks('Verstanden, ich nehme Blau.');
   if (text.includes('lernmodus test')) {
     if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'loesung.py', content: 'print(42)' } }]);

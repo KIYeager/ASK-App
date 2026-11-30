@@ -23,6 +23,16 @@ use std::future::Future;
 use std::sync::Arc;
 
 pub const HELPER: &str = "hilfsagent";
+/// Werkzeug für Subagents (ENTSCHEIDE E100); `hilfsagent` bleibt für alte Chats gültig und läuft als «erkunden»
+pub const SUBTASK: &str = "teilaufgabe";
+/// Typ, der nur liest
+pub const EXPLORE: &str = "erkunden";
+/// Ordner im Projekt mit eigenen Typen (wie .claude/agents in Claude Code)
+pub const TYPES_DIR: &str = ".ask/agents";
+/// Ist das ein Aufruf eines Subagents (neu oder alt)?
+pub fn is_sub(name: &str) -> bool {
+    name == SUBTASK || name == HELPER
+}
 pub const HELPER_TOOLS: [&str; 8] = ["read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "web_search", "web_fetch"];
 /// danach muss der Hilfsagent ohne Werkzeuge zusammenfassen
 pub const MAX_STEPS: usize = 20;
@@ -33,7 +43,81 @@ const RESULT_CHARS: usize = 8000;
 /// so viel von einem Werkzeugergebnis sieht der Hilfsagent
 const TOOL_CHARS: usize = 20000;
 
-/// Werkzeug des Chats, mit dem das Modell einen Hilfsagenten startet
+/// Eigener Typ eines Subagents aus `.ask/agents/<name>.md` (Frontmatter name, beschreibung, werkzeuge, anweisungen)
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentType {
+    pub name: String,
+    pub beschreibung: String,
+    /// Werkzeuge des Typs, geschnitten mit den erlaubten (leer: alle erlaubten)
+    pub werkzeuge: Vec<String>,
+    pub anweisungen: String,
+}
+
+/// Eigene Typen eines Projekts. Höchstens 20 Dateien zu je 20 KB; Name klein, nur Buchstaben, Ziffern und Bindestrich.
+pub fn agent_types(folder: &str) -> Vec<AgentType> {
+    if folder.is_empty() {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(std::path::Path::new(folder).join(TYPES_DIR)) else { return Vec::new() };
+    let mut files: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect();
+    files.sort();
+    files.into_iter().take(20).filter_map(|p| {
+        if std::fs::metadata(&p).ok()?.len() > 20_000 {
+            return None;
+        }
+        parse_agent_type(&std::fs::read_to_string(&p).ok()?, &p.file_stem()?.to_string_lossy())
+    }).collect()
+}
+
+/// Eine Datei mit Frontmatter lesen; fehlt der Name, gilt der Dateiname
+pub fn parse_agent_type(text: &str, file_stem: &str) -> Option<AgentType> {
+    let text = text.trim_start_matches('\u{feff}');
+    let (head, body) = match text.strip_prefix("---") {
+        Some(rest) => { let end = rest.find("\n---")?; (&rest[..end], rest[end + 4..].trim()) }
+        None => ("", text.trim()),
+    };
+    let field = |key: &str| head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(key)).map(|(_, v)| v.trim().trim_matches('"').to_string())).unwrap_or_default();
+    let raw = { let n = field("name"); if n.is_empty() { file_stem.to_string() } else { n } };
+    let name: String = raw.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect::<String>().trim_matches('-').to_string();
+    if name.is_empty() || name == EXPLORE || name == "umsetzen" {
+        return None; // feste Typen lassen sich nicht ersetzen
+    }
+    let werkzeuge = field("werkzeuge").split([',', ' ']).map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect();
+    let anweisungen = [field("anweisungen"), body.to_string()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    Some(AgentType { name, beschreibung: take_chars(&field("beschreibung"), 200), werkzeuge, anweisungen: take_chars(&anweisungen, 4000) })
+}
+
+/// Werkzeug des Chats für Subagents (E100). Kurz und eindeutig, damit auch kleine Modelle und der Textmodus es richtig nutzen.
+pub fn subtask_tool(types: &[AgentType]) -> Value {
+    let mut typen = vec![EXPLORE.to_string()];
+    typen.extend(types.iter().map(|t| t.name.clone()));
+    let eigene = if types.is_empty() { String::new() } else {
+        format!(" Eigene Typen: {}.", types.iter().map(|t| if t.beschreibung.is_empty() { t.name.clone() } else { format!("{} ({})", t.name, t.beschreibung) }).collect::<Vec<_>>().join("; "))
+    };
+    json!({
+        "type": "function",
+        "function": {
+            "name": SUBTASK,
+            "description": format!(
+                "Gibt einen Teil eines grossen Auftrags an einen Subagent, der ihn selbständig erledigt und einen Bericht zurückgibt. \
+Lohnt sich nur bei mehreren unabhängigen Teilen, vielen Dateien oder viel Recherche; Kleines machst du selbst. Der Subagent \
+sieht diesen Chat nicht: beschreibe Ziel, Ort und gewünschte Antwort vollständig. Typ «erkunden» liest nur (Dateien, Suche, \
+Web). Mehrere Aufrufe im selben Schritt laufen gleichzeitig (höchstens {PARALLEL}).{eigene}"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "titel": { "type": "string", "description": "Kurzer Titel für die Anzeige" },
+                    "auftrag": { "type": "string", "description": "Vollständiger Auftrag: Ziel, wo suchen, was zurückmelden" },
+                    "typ": { "type": "string", "enum": typen, "description": "erkunden oder ein eigener Typ" },
+                },
+                "required": ["titel", "auftrag"],
+            },
+        },
+    })
+}
+
+/// Werkzeug des Chats, mit dem das Modell einen Hilfsagenten startet (alt, E55; heute `subtask_tool`)
 pub fn helper_tool() -> Value {
     json!({
         "type": "function",
@@ -72,8 +156,43 @@ Zeilennummern oder Adressen als Beleg. Sag ehrlich, was du nicht gefunden hast."
     )
 }
 
+/// Fester Bericht eines Subagents (E100)
+const REPORT_PROMPT: &str = "\n\nSchliesse mit einem Bericht in genau diesem Aufbau, ohne Werkzeugaufruf:\n## Gemacht\n## Geänderte Dateien\n## Geprüft\n## Offen\n## Probleme\nUnter jede Überschrift kurz und konkret (Pfade, Zeilen, Adressen); «–», wenn es nichts gibt.";
+/// Überschriften des Berichts
+pub const REPORT_HEADINGS: [&str; 5] = ["Gemacht", "Geänderte Dateien", "Geprüft", "Offen", "Probleme"];
+
+/// Bericht in festen Aufbau bringen: fehlende Überschriften mit «–»; Text ohne Überschrift kommt unter «Gemacht».
+/// `changed`: Dateien, die der Subagent wirklich geändert hat (von der App, nicht vom Modell)
+pub fn normalize_report(text: &str, changed: &[String]) -> String {
+    let mut parts: Vec<(String, String)> = REPORT_HEADINGS.iter().map(|h| (h.to_string(), String::new())).collect();
+    let mut current = 0usize;
+    for line in text.lines() {
+        let t = line.trim();
+        let head = t.trim_start_matches('#').trim().trim_end_matches(':').trim();
+        if t.starts_with('#') || REPORT_HEADINGS.iter().any(|h| h.eq_ignore_ascii_case(head)) {
+            if let Some(i) = REPORT_HEADINGS.iter().position(|h| h.eq_ignore_ascii_case(head)) {
+                current = i;
+                continue;
+            }
+        }
+        let body = &mut parts[current].1;
+        if !body.is_empty() || !t.is_empty() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    parts[1].1 = if changed.is_empty() { "keine".to_string() } else { changed.iter().map(|c| format!("- {c}")).collect::<Vec<_>>().join("\n") };
+    parts.iter().map(|(h, b)| format!("## {h}\n{}", { let b = b.trim(); if b.is_empty() { "–" } else { b } })).collect::<Vec<_>>().join("\n\n")
+}
+
 const FINAL_PROMPT: &str = "\n\nDu hast die Höchstzahl an Schritten erreicht. Rufe kein Werkzeug mehr auf und fasse jetzt zusammen, \
 was du herausgefunden hast und was offen bleibt.";
+
+/// Ein Schritt eines Subagents für die Oberfläche: `{ i, name, label, detail, ok?, summary? }` (ok fehlt, solange er läuft)
+pub type StepFn = Arc<dyn Fn(Value) + Send + Sync>;
+
+/// Wartezeiten bei Überlast von ASK (429, 502, 503, 504), in Sekunden
+pub const BUSY_WAITS: [f64; 4] = [2.0, 5.0, 10.0, 20.0];
 
 /// `apiMessages(system, messages, textMode)` aus agent.js: die Nachrichten für ASK
 pub type ApiMessagesFn = Arc<dyn Fn(&str, &[Value], bool) -> Vec<Value> + Send + Sync>;
@@ -100,12 +219,21 @@ pub struct HelperDeps {
     pub strict: bool,
     /// Eigener Systemprompt statt `helper_prompt` (Prüfer für /review und /goal, modes.rs)
     pub system: Option<String>,
+    /// Nur diese Werkzeuge (eigener Typ, E100); geschnitten mit `HELPER_TOOLS`
+    pub tools: Option<Vec<String>>,
+    /// Schritte für die Ansicht «Agents» (E100)
+    pub on_step: Option<StepFn>,
+    /// Subagent: schliesst mit dem festen Bericht statt mit einem freien Ergebnis
+    pub report: bool,
+    /// Wartezeiten bei Überlast; leer: keine Wiederholung
+    pub busy_waits: Vec<f64>,
 }
 
 impl HelperDeps {
     /// Darf der Hilfsagent dieses Werkzeug benutzen?
     fn allowed(&self, name: &str) -> bool {
         HELPER_TOOLS.contains(&name)
+            && self.tools.as_ref().is_none_or(|t| t.is_empty() || t.iter().any(|x| x == name))
             && (self.sources || !matches!(name, "quellen_suchen" | "quelle_lesen"))
             && !(self.strict && matches!(name, "web_search" | "web_fetch"))
     }
@@ -164,8 +292,9 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
         let last = n == MAX_STEPS;
         let text_mode = deps.text_mode;
         let system = format!(
-            "{}{}",
+            "{}{}{}",
             deps.system.clone().unwrap_or_else(|| helper_prompt(&deps.folder)),
+            if deps.report { REPORT_PROMPT } else { "" },
             if last { FINAL_PROMPT.to_string() } else if text_mode { (deps.text_mode_prompt)(&specs) } else { String::new() }
         );
         let request = ChatRequest {
@@ -177,7 +306,27 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
             signal: deps.signal.clone(),
             on_delta: Some(Arc::new(|_, _| {})),
         };
-        let completion = match deps.ask.chat(request).await {
+        // Überlast der gemeinsamen GPU-Server: warten und weitermachen statt abbrechen (E100)
+        let mut attempt = 0;
+        let result = loop {
+            let r = deps.ask.chat(request.clone()).await;
+            match &r {
+                Err(e) if attempt < deps.busy_waits.len() && !cancelled() && crate::askapi::status_of(e).is_some_and(|s| [429, 502, 503, 504].contains(&s)) => {
+                    let wait = deps.busy_waits[attempt];
+                    attempt += 1;
+                    if let Some(f) = &deps.on_progress {
+                        f(&format!("{title}\nASK ist ausgelastet, nächster Versuch in {wait} s …"));
+                    }
+                    let pause = tokio::time::sleep(std::time::Duration::from_secs_f64(wait));
+                    match deps.signal.as_ref() {
+                        Some(sig) => tokio::select! { _ = sig.cancelled() => {}, _ = pause => {} },
+                        None => pause.await,
+                    }
+                }
+                _ => break r,
+            }
+        };
+        let completion = match result {
             Ok(c) => c,
             Err(err) => {
                 if cancelled() {
@@ -198,6 +347,7 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
         }
         if last || calls.is_empty() {
             let text = if content.trim().is_empty() { "Der Hilfsagent hat kein Ergebnis geschrieben.".to_string() } else { content.trim().to_string() };
+            let text = if deps.report { normalize_report(&text, &[]) } else { text };
             let summary = format!(
                 "{} {}{}",
                 steps.len(),
@@ -206,7 +356,7 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
             );
             return ToolResult {
                 ok: !content.trim().is_empty(),
-                output: format!("Ergebnis des Hilfsagenten «{title}»:\n{}", clip(&text, RESULT_CHARS)),
+                output: format!("{} «{title}»:\n{}", if deps.report { "Bericht der Teilaufgabe" } else { "Ergebnis des Hilfsagenten" }, clip(&text, RESULT_CHARS)),
                 summary,
                 display: Some(format!("{title}\n\n{}Ergebnis:\n{text}", if steps.is_empty() { String::new() } else { format!("Schritte:\n{}\n\n", steps.join("\n")) })),
                 ..Default::default()
@@ -224,6 +374,11 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
             let name = js_string(&call["function"]["name"]);
             let arguments = js_string(&call["function"]["arguments"]);
             let parsed: Value = serde_json::from_str(&arguments).unwrap_or_else(|_| json!({})); // roh
+            let d0 = describe(&name, &parsed);
+            let step_no = steps.len();
+            if let Some(f) = &deps.on_step {
+                f(json!({ "i": step_no, "name": name, "label": d0.label, "detail": clip(&d0.detail, 120) }));
+            }
             let result = if deps.allowed(&name) {
                 let ctx = ToolCtx { signal: deps.signal.clone(), web: deps.web.clone(), folder: deps.folder.clone(), chat: deps.chat.clone(), ..Default::default() };
                 run_tool(deps.terminal.as_deref(), &name, &Value::String(arguments), &ctx).await
@@ -239,6 +394,9 @@ pub async fn run_helper(raw_args: &str, deps: &HelperDeps) -> ToolResult {
                 clip(&d.detail, 80),
                 if result.summary.is_empty() { String::new() } else { format!(" – {}", clip(&result.summary, 80)) }
             ));
+            if let Some(f) = &deps.on_step {
+                f(json!({ "i": step_no, "name": name, "label": d.label, "detail": clip(&d.detail, 120), "ok": result.ok, "summary": clip(&result.summary, 120) }));
+            }
             progress(&steps);
             if cancelled() {
                 break;
@@ -298,6 +456,58 @@ mod tests {
     }
 
     #[test]
+    fn eigene_typen_und_bericht() {
+        let t = parse_agent_type("---\nname: Link Prüfer\nbeschreibung: Findet Links\nwerkzeuge: read_file, search_text\nanweisungen: kurz\n---\nLang.", "x").unwrap();
+        assert_eq!(t.name, "link-pr-fer");
+        assert_eq!(t.werkzeuge, ["read_file", "search_text"]);
+        assert_eq!(t.anweisungen, "kurz\n\nLang.");
+        assert_eq!(parse_agent_type("Nur Text", "tester").unwrap().name, "tester", "ohne Frontmatter: Dateiname");
+        assert!(parse_agent_type("---\nname: erkunden\n---\n", "x").is_none(), "feste Typen nicht ersetzbar");
+        assert!(parse_agent_type("---\nname: umsetzen\n---\n", "x").is_none());
+        let r = normalize_report("Ich habe alles gelesen.\n## Offen\nFrage zu X", &[]);
+        assert_eq!(r, "## Gemacht\nIch habe alles gelesen.\n\n## Geänderte Dateien\nkeine\n\n## Geprüft\n–\n\n## Offen\nFrage zu X\n\n## Probleme\n–");
+        let r = normalize_report("## Gemacht\nx\n## Geänderte Dateien\n- erfunden.js", &["a.html".into()]);
+        assert!(r.contains("## Geänderte Dateien\n- a.html") && !r.contains("erfunden"), "geänderte Dateien kommen von der App");
+        let spec = subtask_tool(&[t]);
+        assert_eq!(spec["function"]["parameters"]["properties"]["typ"]["enum"], json!(["erkunden", "link-pr-fer"]));
+    }
+
+    #[tokio::test]
+    async fn ueberlast_wartet_und_macht_weiter_schritte_fuer_die_ansicht() {
+        struct Busy { n: AtomicUsize }
+        #[async_trait]
+        impl ChatApi for Busy {
+            async fn chat(&self, _req: ChatRequest) -> Result<Completion> {
+                let n = self.n.fetch_add(1, Ordering::SeqCst);
+                if n < 2 {
+                    return Err(crate::askapi::AskError::new("Too many requests").with_status(429).into());
+                }
+                let mut c = Completion::new();
+                if n == 2 { c.calls = vec![call("x", "list_files", json!({}))]; } else { c.content = "Fertig.".into(); }
+                Ok(c)
+            }
+        }
+        let ask = Arc::new(Busy { n: AtomicUsize::new(0) });
+        let mut d = deps(ask.clone());
+        d.busy_waits = vec![0.01, 0.01];
+        d.report = true;
+        let steps: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let st = steps.clone();
+        d.on_step = Some(Arc::new(move |v| st.lock().push(v)));
+        let r = run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &d).await;
+        assert!(r.ok, "{}", r.output);
+        assert!(r.output.starts_with("Bericht der Teilaufgabe «T»:\n## Gemacht\nFertig."));
+        assert_eq!(ask.n.load(Ordering::SeqCst), 4, "zweimal 429, dann weiter");
+        let s = steps.lock().clone();
+        assert_eq!(s.len(), 2, "Beginn und Ende des Schritts");
+        assert!(s[0].get("ok").is_none() && s[1]["ok"].is_boolean() && s[1]["label"] == s[0]["label"]);
+        // Ohne Wartezeiten: Fehler
+        let mut d2 = deps(Arc::new(Busy { n: AtomicUsize::new(0) }));
+        d2.busy_waits = vec![];
+        assert!(!run_helper(&json!({ "titel": "T", "auftrag": "A" }).to_string(), &d2).await.ok);
+    }
+
+    #[test]
     fn nur_aus_quellen_gilt_auch_fuer_hilfsagenten() {
         let mut d = deps(Arc::new(Script { answers: Mutex::new(vec![]), requests: Mutex::new(vec![]) }));
         assert!(d.allowed("web_search") && d.allowed("quellen_suchen"));
@@ -324,6 +534,10 @@ mod tests {
             sources: true,
             strict: false,
             system: None,
+            tools: None,
+            on_step: None,
+            report: false,
+            busy_waits: Vec::new(),
         }
     }
 

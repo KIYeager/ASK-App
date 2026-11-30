@@ -13,7 +13,7 @@ import { useSkillCommands } from './components/Knowledge.jsx';
 import { Turn } from './components/Chat.jsx';
 import Guard from './components/Crash.jsx';
 import { QuickSwitcher } from './components/Extras.jsx';
-import { applyEvent, buildTurns, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
+import { agentsOf, applyEvent, buildTurns, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
 import { emitMod, fillTemplate, loadMods, modCommandFor, modsChanged, setModHost, takeDialogAfterReload, useMods } from './lib/mods.js';
@@ -136,7 +136,10 @@ export default function App() {
   const [dialog, setDialog] = useState(null);
   const [startError, setStartError] = useState('');
   const [selected, setSelected] = useState(null);
-  const [tab, setTab] = useState('dateien');
+  const [tab, setTabRaw] = useState('dateien');
+  // Reiter «Agents» geht beim Aufteilen von selbst auf (E100), aber nicht, wenn die Person gerade selbst einen Reiter gewählt hat
+  const tabChosenAt = useRef(0);
+  const setTab = useCallback((t) => { tabChosenAt.current = Date.now(); setTabRaw(t); }, []);
   // ASK Docs (ENTSCHEIDE E81): offenes Doc im Reiter und letzte Änderung durch ASK
   const [docPath, setDocPath] = useState('');
   const [switching, setSwitching] = useState(false); // Ctrl+K
@@ -247,6 +250,7 @@ export default function App() {
     const evs = buf.current;
     buf.current = [];
     dispatch({ type: 'events', evs });
+    if (evs.some((e) => e.type === 'sub-start') && Date.now() - tabChosenAt.current > 10000) setTabRaw('agents');
   }, []);
 
   // Browser-Bereich: Live-Ereignisse von browser (visual.js)
@@ -430,6 +434,7 @@ export default function App() {
   const prevTurns = useRef([]);
   const turns = useMemo(() => { prevTurns.current = reuseTurns(prevTurns.current, buildTurns(model, running)); return prevTurns.current; }, [model, running]);
   const tasksAll = useMemo(() => lastTasks(model), [model]);
+  const agentsData = useMemo(() => agentsOf(model, running), [model, running]);
   const lastTurn = turns[turns.length - 1];
   const tasksLive = running && !!lastTurn && lastTurn.steps.some((s) => s.type === 'tool' && s.entry.tasks?.length);
   const tasks = tasksAll && (tasksLive || tasksAll.some((t) => t.status !== 'erledigt')) ? tasksAll : null;
@@ -1071,7 +1076,7 @@ export default function App() {
         {rightOpen ? <div className="resizer" data-panel="sidebar" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Breite der Seitenleiste"
           title="Ziehen: Breite ändern · Doppelklick: Standardbreite" onPointerDown={startResize('sidebar')} onDoubleClick={resetWidth('sidebar')} onKeyDown={keyResize('sidebar')} /> : <span />}
         {rightOpen ? (
-          <Guard label="Die rechte Seite" appState={state} resetKey={`${tab}:${selected?.path || ''}:${docPath}`}><RightPanel tab={tab} setTab={setTab} root={state.folder} free={free} files={files} marks={marks} removed={removed} selected={selected}
+          <Guard label="Die rechte Seite" appState={state} resetKey={`${tab}:${selected?.path || ''}:${docPath}`}><RightPanel tab={tab} setTab={setTab} agents={agentsData} root={state.folder} free={free} files={files} marks={marks} removed={removed} selected={selected}
             onSelect={setSelected} onBig={() => setDialog({ name: 'preview' })} browser={browser} browserActive={browserActive}
             onBrowserClose={() => { api().browserClose(); setBrowser(BROWSER0); setBrowserBig(false); setTab('dateien'); }}
             onBrowserBig={() => setBrowserBig(!browserBig)} browserBig={browserBig}

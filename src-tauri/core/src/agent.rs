@@ -30,7 +30,7 @@ use crate::approvals::{assess_risk, Risk, RiskCtx};
 use crate::askapi::{is_abort, is_auth, parse_text_tool_calls, partial_of, status_of, AskError, ChatApi, ChatRequest, Completion, DeltaFn, Signal, Source};
 use crate::cleanup::WORK_DIRS;
 use crate::github::GitHub;
-use crate::helpers::{pool, run_helper, helper_tool, ApiMessagesFn, HelperDeps, TextModePromptFn, HELPER, PARALLEL};
+use crate::helpers::{agent_types, is_sub, pool, run_helper, subtask_tool, ApiMessagesFn, HelperDeps, TextModePromptFn, BUSY_WAITS, EXPLORE, HELPER, PARALLEL, SUBTASK};
 use crate::host::{fixed_confirm, ConfirmFn, ConfirmOptions, Confirmed};
 use crate::memorytools::{KnowledgeCtx, MEMORY_TOOLS};
 use crate::review::{ReviewFn, ReviewRequest};
@@ -152,7 +152,7 @@ pub fn plan_tool() -> Value {
 }
 
 /// Werkzeuge, die im Planmodus erlaubt sind: nichts, was den Ordner oder etwas ausserhalb verändert
-const PLAN_ALLOWED: &[&str] = &["read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER,
+const PLAN_ALLOWED: &[&str] = &["read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER, SUBTASK,
     "chat_search", "chat_read", "github_status", "server_liste", "skill_lesen", "mod_liste", "mod_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
     "doc_liste", "doc_lesen"];
 /// Chat ohne Projekt (ENTSCHEIDE E78): Gespräch, Web, Bilder, Anhänge lesen und Gedächtnis. Nichts, was Dateien
@@ -625,8 +625,8 @@ fn describe_call(call: &Value) -> Map<String, Value> {
     let args = serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw }).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
     let text_of = |keys: &[&str]| keys.iter().filter_map(|k| args.get(*k)).find(|v| truthy(v)).map(js_string).unwrap_or_default();
     let mut out = Map::new();
-    if name == HELPER {
-        out.insert("label".into(), json!("Hilfsagent"));
+    if is_sub(&name) {
+        out.insert("label".into(), json!(if name == SUBTASK { "Teilaufgabe" } else { "Hilfsagent" }));
         out.insert("detail".into(), json!(clip(&text_of(&["titel", "auftrag"]), 120)));
     } else if name == "frage_stellen" {
         let optionen: Vec<String> = arr(&args["optionen"]).iter().map(|o| js_string(o).trim().to_string()).filter(|o| !o.is_empty()).take(6).collect();
@@ -706,6 +706,8 @@ pub struct AgentOptions {
     pub get_siblings: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
     /// Modell der Hilfsagenten; leer: Modell des Chats
     pub get_helper_model: Arc<dyn Fn() -> String + Send + Sync>,
+    /// So viele Subagents gleichzeitig (1 bis `PARALLEL`, Einstellung «Subagents gleichzeitig», E100)
+    pub get_parallel: Arc<dyn Fn() -> usize + Send + Sync>,
     /// Regeln eingeschalteter Mods: vor diesen Arten von Schritten immer fragen (mods.rs, E72)
     pub get_ask_before: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
     /// Nach der ersten Antwort einen Titel von ASK schreiben lassen (in Tests aus, sonst bekäme die Attrappe eine Anfrage mehr)
@@ -763,6 +765,7 @@ impl AgentOptions {
             knowledge: None,
             get_siblings: Arc::new(Vec::new),
             get_helper_model: Arc::new(String::new),
+            get_parallel: Arc::new(|| PARALLEL),
             get_ask_before: Arc::new(Vec::new),
             auto_title: false,
             free: false,
@@ -805,7 +808,7 @@ pub fn mod_rule_risk(name: &str, args: &Value, kinds: &[String]) -> Option<Risk>
             risk("schreiben", format!("Darf ASK das Doc «{path}» schreiben?"), path)
         }
         // Hilfsagenten suchen und lesen selbst im Web (helpers.rs), ohne eigene Rückfrage: darum einmal vor dem Start
-        HELPER if has("web") => {
+        HELPER | SUBTASK if has("web") => {
             let what = ["titel", "auftrag"].iter().find_map(|k| args.get(*k).filter(|v| truthy(v)).map(js_string)).unwrap_or_default();
             risk("web", "Darf der Hilfsagent ins Internet?".into(), take_chars(&what, 300))
         }
@@ -857,6 +860,10 @@ struct Inner {
     /// /loop (aus der Fork): denselben Auftrag in diesem Chat wiederholen
     looping: Option<LoopState>,
     turn_sources: Option<TurnSources>,
+    /// Subagents dieses Auftrags (E100): Kennung des Aufrufs → Stand für die Ansicht «Agents»
+    subs: HashMap<String, Value>,
+    /// so viele Subagents hat dieser Auftrag gestartet (Nummer für «Agent 2»)
+    sub_count: usize,
     /// Grösse des Verlaufs: (Chat, Anzahl Nachrichten, Token), nur für die Schätzung in `context`
     /// Schätzung der Token: (Chat, Anzahl Nachrichten, Stelle der Zusammenfassung, Token)
     sized: Option<(String, usize, usize, i64)>,
@@ -935,6 +942,8 @@ impl Agent {
                 steer: Vec::new(),
                 looping: None,
                 turn_sources: None,
+                subs: HashMap::new(),
+                sub_count: 0,
                 sized: None,
                 summaries: HashMap::new(),
             }),
@@ -1914,6 +1923,8 @@ impl Agent {
         {
             let mut g = self.inner.lock();
             g.turn_sources = Some(TurnSources::default()); // web_fetch und web_search in diesem Auftrag
+            g.subs.clear();
+            g.sub_count = 0;
             g.made_this_turn = HashSet::new();
             g.allowed_turn = HashSet::new();
             g.auto_effort = String::new(); // «Automatisch»: jeder Auftrag beginnt bei «mittel»
@@ -2015,6 +2026,9 @@ impl Agent {
         // Nicht mehr angekommene Nachrichten zum Steuern gehen zurück ins Eingabefeld
         let steer_left = std::mem::take(&mut self.inner.lock().steer);
         self.save();
+        if self.inner.lock().sub_count > 0 {
+            self.event(json!({ "type": "phase", "phase": if signal.is_cancelled() { "gestoppt" } else { "fertig" } }));
+        }
         self.event(json!({ "type": "done", "stopped": signal.is_cancelled(), "failed": failed, "steerLeft": steer_left }));
         self.plan_loop(signal.is_cancelled(), failed); // main.js: danach im Hintergrund merken (memory.rs)
         self.emit_changed();
@@ -2111,7 +2125,7 @@ impl Agent {
         let name_of = |s: &Value| s["function"]["name"].as_str().unwrap_or("").to_string();
         let mut specs: Vec<Value> = tool_specs(&(self.o.get_command_hint)(&chat_id)).into_iter().filter(|s| offered(&name_of(s))).collect();
         specs.push(question_tool());
-        specs.push(helper_tool());
+        specs.push(subtask_tool(&agent_types(&(self.o.get_folder)())));
         if goal.is_some() {
             specs.push(goal_tool());
         }
@@ -2282,25 +2296,30 @@ impl Agent {
                 continue;
             }
             // Hilfsagenten, die direkt hintereinander aufgerufen werden, laufen gleichzeitig (höchstens 3, helpers.rs)
-            if name == HELPER && !free && !helper_runs.contains_key(&id) && !decided.contains_key(&id) {
-                let batch: Vec<&Value> = tool_calls[ci..].iter().take_while(|c| c["function"]["name"] == HELPER).collect();
+            if is_sub(&name) && !free && !helper_runs.contains_key(&id) && !decided.contains_key(&id) {
+                let batch: Vec<&Value> = tool_calls[ci..].iter().take_while(|c| is_sub(c["function"]["name"].as_str().unwrap_or(""))).collect();
                 for b in &batch {
-                    let mut ev = json!({ "type": "tool-start", "id": b["id"], "name": HELPER });
+                    let mut ev = json!({ "type": "tool-start", "id": b["id"], "name": b["function"]["name"] });
                     ev.as_object_mut().expect("Objekt").extend(describe_call(b));
                     self.event(ev);
+                    self.sub_start(b);
                 }
+                self.event(json!({ "type": "phase", "phase": "abarbeiten" }));
                 // Erst prüfen, dann starten: Sonst liefe ein abgelehnter Hilfsagent trotzdem (mit Web- und Modellaufrufen)
                 let mut approved: Vec<&Value> = Vec::new();
                 for b in &batch {
                     let v = if plan && !PLAN_ALLOWED.contains(&HELPER) { "plan".to_string() } else { self.approve(b, signal).await };
                     if v == "yes" {
                         approved.push(b);
+                    } else {
+                        self.sub_finish(&js_string(&b["id"]), false, 0);
                     }
                     decided.insert(js_string(&b["id"]), v);
                 }
                 if !approved.is_empty() {
                     let futures: Vec<_> = approved.iter().map(|b| { let (me, b, sig) = (self.clone(), (*b).clone(), signal.clone()); async move { me.run_helper_call(&b, &sig).await } }).collect();
-                    let handle = tokio::spawn(async move { pool(futures, PARALLEL).await });
+                    let parallel = (self.o.get_parallel)().clamp(1, PARALLEL);
+                    let handle = tokio::spawn(async move { pool(futures, parallel).await });
                     let shared = Arc::new(HelperBatch { handle: tokio::sync::Mutex::new(Some(handle)), results: tokio::sync::OnceCell::new() });
                     for (k, b) in approved.iter().enumerate() {
                         helper_runs.insert(js_string(&b["id"]), (shared.clone(), k));
@@ -2389,6 +2408,9 @@ impl Agent {
                 tool_msg["tasks"] = json!(t);
             }
             tool_msg["images"] = json!(result.images);
+            if let Some(sub) = self.inner.lock().subs.get(&id).cloned() {
+                tool_msg["sub"] = sub;
+            }
             tool_msg["textMode"] = json!(text_mode);
             tool_msg["ms"] = json!(ms);
             if let Some(p) = result.plan.as_ref().filter(|p| truthy(p)) {
@@ -2404,6 +2426,10 @@ impl Agent {
                 let detail = describe_call(call).get("detail").map(js_string).unwrap_or_default();
                 seen.push((format!("{name}({detail})"), result.images.clone()));
             }
+        }
+        // Nach Teilaufgaben prüft der Haupt-Agent, ob die Teile zusammenpassen (E100)
+        if !helper_runs.is_empty() && !signal.is_cancelled() {
+            self.event(json!({ "type": "phase", "phase": "zusammenführen" }));
         }
         if !seen.is_empty() && !signal.is_cancelled() {
             let attachments: Vec<Value> = seen.iter().flat_map(|s| s.1.iter()).map(|p| json!({ "path": p, "name": win_basename(p), "image": true })).collect();
@@ -3132,13 +3158,98 @@ impl Agent {
             sources,
             strict,
             system,
+            tools: None,
+            on_step: None,
+            report: false,
+            busy_waits: BUSY_WAITS.to_vec(),
         }
     }
 
     /// Einen Hilfsagenten ausführen (helpers.rs), mit eigenem Modell aus den Einstellungen
     async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
-        let deps = self.helper_deps(&js_string(&call["id"]), signal, None);
-        run_helper(&js_string(&call["function"]["arguments"]), &deps).await
+        let id = js_string(&call["id"]);
+        let raw = js_string(&call["function"]["arguments"]);
+        let mut deps = self.helper_deps(&id, signal, None);
+        // Subagent (E100): Typ, fester Bericht, Schritte für die Ansicht «Agents»
+        if call["function"]["name"] == SUBTASK {
+            let args: Value = serde_json::from_str(if raw.is_empty() { "{}" } else { &raw }).unwrap_or_else(|_| json!({}));
+            let typ = { let t = js_string(&args["typ"]).trim().to_lowercase(); if t.is_empty() { EXPLORE.to_string() } else { t } };
+            if typ != EXPLORE {
+                let types = agent_types(&(self.o.get_folder)());
+                let Some(t) = types.iter().find(|t| t.name == typ) else {
+                    self.sub_finish(&id, false, 0);
+                    let names: Vec<String> = std::iter::once(EXPLORE.to_string()).chain(types.iter().map(|t| t.name.clone())).collect();
+                    return ToolResult::new(false, format!("Den Typ «{typ}» gibt es nicht. Verfügbar: {}.", names.join(", ")), "unbekannter Typ");
+                };
+                deps.tools = Some(t.werkzeuge.clone());
+                if !t.anweisungen.is_empty() {
+                    deps.system = Some(format!("{}\n\n# Typ «{}»\n{}", crate::helpers::helper_prompt(&deps.folder), t.name, t.anweisungen));
+                }
+            }
+            deps.report = true;
+        }
+        let me = self.clone();
+        let sid = id.clone();
+        deps.on_step = Some(Arc::new(move |step| me.sub_step(&sid, step)));
+        self.sub_status(&id, "arbeitet");
+        let started = now_ms();
+        let result = run_helper(&raw, &deps).await;
+        self.sub_finish(&id, result.ok, now_ms() - started);
+        result
+    }
+
+    /// Subagent angelegt (wartet, bis er an der Reihe ist)
+    fn sub_start(&self, call: &Value) {
+        let id = js_string(&call["id"]);
+        let raw = js_string(&call["function"]["arguments"]);
+        let args: Value = serde_json::from_str(if raw.is_empty() { "{}" } else { &raw }).unwrap_or_else(|_| json!({}));
+        let titel = [&args["titel"], &args["title"], &args["auftrag"]].into_iter().find(|v| truthy(v)).map(|v| clip(&js_string(v), 80)).unwrap_or_default();
+        let typ = { let t = js_string(&args["typ"]); if t.is_empty() { EXPLORE.to_string() } else { t } };
+        let rec = {
+            let mut g = self.inner.lock();
+            g.sub_count += 1;
+            let rec = json!({ "nr": g.sub_count, "titel": titel, "typ": typ, "status": "wartet", "schritte": [], "ms": 0 });
+            g.subs.insert(id.clone(), rec.clone());
+            rec
+        };
+        let mut ev = json!({ "type": "sub-start", "id": id });
+        ev.as_object_mut().expect("Objekt").extend(rec.as_object().cloned().unwrap_or_default());
+        self.event(ev);
+    }
+
+    fn sub_status(&self, id: &str, status: &str) {
+        if let Some(r) = self.inner.lock().subs.get_mut(id) {
+            r["status"] = json!(status);
+            if status == "arbeitet" {
+                r["start"] = json!(now_ms());
+            }
+        }
+        self.event(json!({ "type": "sub-status", "id": id, "status": status }));
+    }
+
+    /// Schritt eines Subagents (beim Start ohne `ok`, am Ende mit); höchstens 200 pro Subagent gemerkt
+    fn sub_step(&self, id: &str, step: Value) {
+        if let Some(list) = self.inner.lock().subs.get_mut(id).and_then(|r| r["schritte"].as_array_mut()) {
+            let i = step["i"].as_u64().unwrap_or(0) as usize;
+            match list.iter().position(|s| s["i"].as_u64() == Some(i as u64)) {
+                Some(k) => list[k] = step.clone(),
+                None if list.len() < 200 => list.push(step.clone()),
+                None => {}
+            }
+        }
+        self.event(json!({ "type": "sub-step", "id": id, "step": step }));
+    }
+
+    fn sub_finish(&self, id: &str, ok: bool, ms: i64) {
+        let status = if ok { "fertig" } else { "fehler" };
+        let steps = {
+            let mut g = self.inner.lock();
+            let Some(r) = g.subs.get_mut(id) else { return };
+            r["status"] = json!(status);
+            r["ms"] = json!(ms);
+            r["schritte"].as_array().map(Vec::len).unwrap_or(0)
+        };
+        self.event(json!({ "type": "sub-end", "id": id, "ok": ok, "status": status, "ms": ms, "anzahl": steps }));
     }
 
     /// Ergebnistext eines Prüfers ohne die Kopfzeile «Ergebnis des Hilfsagenten …»
@@ -3305,6 +3416,9 @@ impl Agent {
                     "output": if m["display"].is_null() { m["content"].clone() } else { m["display"].clone() }, "images": or(&m["images"], json!([])), "plan": or(&m["plan"], Value::Null) });
                 if let Some(tasks) = m.get("tasks").filter(|t| !t.is_null()) {
                     t["tasks"] = tasks.clone();
+                }
+                if let Some(sub) = m.get("sub").filter(|v| v.is_object()) {
+                    t["sub"] = sub.clone();
                 }
                 return t;
             }
@@ -4456,7 +4570,7 @@ mod tests {
         let requests = fake.requests.lock().clone();
         assert!(requests.iter().filter(|r| is_helper(r)).all(|r| r.model == "klein"));
         assert!(requests.iter().filter(|r| !is_helper(r)).all(|r| r.model == "gross"));
-        assert!(tool_names(&requests[0]).contains(&"hilfsagent".to_string()), "Werkzeug angeboten");
+        assert!(tool_names(&requests[0]).contains(&"teilaufgabe".to_string()), "Werkzeug angeboten (hilfsagent bleibt als alter Name gültig)");
         let last = requests.iter().rfind(|r| !is_helper(r)).unwrap();
         let results: Vec<&Value> = last.messages.iter().filter(|m| m["role"] == "tool").collect();
         assert_eq!(results.iter().map(|m| js_string(&m["tool_call_id"])).collect::<Vec<_>>(), ["h1", "h2", "h3", "h4"]);
@@ -4465,6 +4579,89 @@ mod tests {
         assert_eq!(events.iter().filter(|e| e["type"] == "tool-start").count(), 4, "jeder Hilfsagent einmal gestartet");
         assert!(events.iter().any(|e| e["type"] == "tool-progress" && e["id"] == "h1"));
         assert!(!events.iter().any(|e| e["type"] == "approval"), "keine Rückfrage");
+    }
+
+    // ---------- Subagents (E100) ----------
+
+    #[tokio::test]
+    async fn teilaufgaben_melden_sich_bei_der_ansicht_agents_und_bleiben_im_verlauf() {
+        let three: Vec<ToolCall> = ["Startseite", "Kontakt", "Galerie"].iter().enumerate()
+            .map(|(n, t)| call(&format!("s{n}"), "teilaufgabe", json!({ "titel": t, "auftrag": format!("Untersuche {t}"), "typ": "erkunden" }))).collect();
+        let fake = helper_fake(vec![completion("", three), completion("Alles passt zusammen.", vec![])]);
+        let (agent, _folder, events) = helper_agent(fake.clone(), |o| o.get_parallel = Arc::new(|| 2));
+        agent.run_turn("Untersuche die Webseite", vec![], json!({})).await;
+        assert_eq!(fake.most.load(Ordering::SeqCst), 2, "Einstellung «Subagents gleichzeitig»");
+        // Bericht im festen Aufbau, Schritte und Phasen als Ereignisse
+        let last = fake.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        let result = last.messages.iter().find(|m| m["role"] == "tool").unwrap();
+        let text = js_string(&result["content"]);
+        assert!(text.starts_with("Bericht der Teilaufgabe «Startseite»:\n## Gemacht\nAntwort zu Untersuche Startseite"), "{text}");
+        assert!(text.contains("## Geänderte Dateien\nkeine") && text.contains("## Probleme\n–"), "{text}");
+        let helper_req = fake.requests.lock().iter().find(|r| is_helper(r)).cloned().unwrap();
+        assert!(js_string(&helper_req.messages[0]["content"]).contains("## Gemacht"), "Bericht im Systemprompt verlangt");
+        let ev = events.lock().clone();
+        let starts: Vec<&Value> = ev.iter().filter(|e| e["type"] == "sub-start").collect();
+        assert_eq!(starts.iter().map(|e| e["nr"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(starts[2]["titel"], "Galerie");
+        assert_eq!(starts[0]["status"], "wartet");
+        assert_eq!(ev.iter().filter(|e| e["type"] == "sub-status" && e["status"] == "arbeitet").count(), 3);
+        assert_eq!(ev.iter().filter(|e| e["type"] == "sub-end" && e["ok"] == true).count(), 3);
+        let phases: Vec<String> = ev.iter().filter(|e| e["type"] == "phase").map(|e| js_string(&e["phase"])).collect();
+        assert_eq!(phases, ["abarbeiten", "zusammenführen", "fertig"]);
+        // Gespeichert: der Stand jedes Subagents an seinem Ergebnis, damit ein geladener Chat dasselbe zeigt
+        let saved = agent.transcript();
+        let tools: Vec<&Value> = saved.as_array().unwrap().iter().filter(|m| m["role"] == "tool").collect();
+        assert_eq!(tools[1]["sub"]["titel"], "Kontakt");
+        assert_eq!(tools[1]["sub"]["status"], "fertig");
+        assert_eq!(tools[1]["sub"]["nr"], 2);
+    }
+
+    #[tokio::test]
+    async fn eigener_typ_aus_ask_agents_und_unbekannter_typ() {
+        let calls = vec![
+            call("a", "teilaufgabe", json!({ "titel": "Links prüfen", "auftrag": "Finde kaputte Links", "typ": "linkpruefer" })),
+            call("b", "teilaufgabe", json!({ "titel": "Bauen", "auftrag": "Bau alles", "typ": "umsetzen" })),
+        ];
+        let fake = helper_fake(vec![completion("", calls), completion("Ok.", vec![])]);
+        let (agent, folder, events) = helper_agent(fake.clone(), |_| {});
+        std::fs::create_dir_all(folder.path().join(".ask/agents")).unwrap();
+        std::fs::write(folder.path().join(".ask/agents/linkpruefer.md"),
+            "---\nname: linkpruefer\nbeschreibung: Findet kaputte Links\nwerkzeuge: read_file, search_text, write_file\n---\nPrüfe jedes href.").unwrap();
+        agent.run_turn("Prüf die Links", vec![], json!({})).await;
+        let requests = fake.requests.lock().clone();
+        assert!(js_string(&requests[0].tools.as_ref().unwrap().iter().find(|t| t["function"]["name"] == "teilaufgabe").unwrap()["function"]["description"]).contains("linkpruefer (Findet kaputte Links)"));
+        let helper = requests.iter().find(|r| is_helper(r)).unwrap();
+        let names = tool_names(helper);
+        assert_eq!(names, ["read_file", "search_text"], "Werkzeuge des Typs, nur lesende (write_file fällt weg)");
+        assert!(js_string(&helper.messages[0]["content"]).contains("# Typ «linkpruefer»\nPrüfe jedes href."));
+        let last = requests.iter().rfind(|r| !is_helper(r)).unwrap();
+        let unknown = last.messages.iter().find(|m| m["tool_call_id"] == "b").unwrap();
+        assert!(js_string(&unknown["content"]).contains("Den Typ «umsetzen» gibt es nicht. Verfügbar: erkunden, linkpruefer."), "{unknown}");
+        assert!(events.lock().iter().any(|e| e["type"] == "sub-end" && e["id"] == "b" && e["status"] == "fehler"));
+    }
+
+    #[tokio::test]
+    async fn teilaufgaben_im_textmodus() {
+        // Kleine Modelle ohne native Werkzeuge schreiben die Aufrufe als <tool_call> in den Text (E19)
+        let text = "Ich teile auf.\n<tool_call>\n{\"name\": \"teilaufgabe\", \"arguments\": {\"titel\": \"A\", \"auftrag\": \"Lies A\"}}\n</tool_call>\n<tool_call>\n{\"name\": \"teilaufgabe\", \"arguments\": {\"titel\": \"B\", \"auftrag\": \"Lies B\"}}\n</tool_call>";
+        let fake = helper_fake(vec![completion(text, vec![]), completion("Fertig.", vec![])]);
+        let (agent, _folder, events) = helper_agent(fake.clone(), |_| {});
+        agent.run_turn("Teil das auf", vec![], json!({})).await;
+        assert_eq!(fake.requests.lock().iter().filter(|r| is_helper(r)).count(), 2, "beide Subagents liefen");
+        assert_eq!(events.lock().iter().filter(|e| e["type"] == "sub-end" && e["ok"] == true).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn stopp_haelt_die_subagents_an() {
+        let two: Vec<ToolCall> = (1..=2).map(|n| call(&format!("s{n}"), "teilaufgabe", json!({ "titel": format!("Teil {n}"), "auftrag": "x" }))).collect();
+        let fake = helper_fake(vec![completion("", two), completion("nie", vec![])]);
+        let (agent, _folder, events) = helper_agent(fake.clone(), |_| {});
+        let a2 = agent.clone();
+        tokio::spawn(async move { tokio::time::sleep(Duration::from_millis(5)).await; a2.stop(); });
+        agent.run_turn("Los", vec![], json!({})).await;
+        let ev = events.lock().clone();
+        assert!(ev.iter().any(|e| e["type"] == "phase" && e["phase"] == "gestoppt"), "{ev:?}");
+        assert!(!fake.requests.lock().iter().any(|r| !is_helper(r) && r.messages.iter().any(|m| js_string(&m["content"]) == "nie")));
     }
 
     #[tokio::test]
@@ -4500,7 +4697,7 @@ mod tests {
         let (agent, _folder, _events) = helper_agent(fake.clone(), |o| o.get_mode = Arc::new(|| "plan".into()));
         agent.run_turn("Plane das", vec![], json!({})).await;
         let requests = fake.requests.lock().clone();
-        assert!(tool_names(&requests[0]).contains(&"hilfsagent".to_string()));
+        assert!(tool_names(&requests[0]).contains(&"teilaufgabe".to_string()));
         assert_eq!(requests.iter().find(|r| is_helper(r)).unwrap().model, "gross");
         let result = requests.last().unwrap().messages.iter().find(|m| m["role"] == "tool").unwrap();
         assert!(js_string(&result["content"]).contains("Antwort zu a"), "{result}");

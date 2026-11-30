@@ -487,8 +487,9 @@ button.work-head:hover { background: var(--hover); }
 
 /* ---------- Rechts: Dateien, Vorschau, Browser ---------- */
 .sidebar { background: var(--side); display: grid; grid-template-rows: 42px minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden; }
-.rt { display: flex; align-items: flex-end; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line); }
-.rt button { display: flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); padding: 9px 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
+.rt { display: flex; align-items: flex-end; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.rt::-webkit-scrollbar { display: none; }
+.rt button { display: flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; border: 0; background: none; color: var(--muted); padding: 9px 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
 .rt button:hover { color: var(--text); }
 .rt button.on { color: var(--text); border-bottom-color: var(--acc); }
 .rp-body { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -1518,3 +1519,39 @@ html[data-theme="dark"][data-accent="blau"] { --acc-soft: #1e2a40; --acc-text: #
 html[data-theme="dark"][data-accent="gruen"] { --acc-soft: #1b3229; --acc-text: #7fd0aa; }
 html[data-theme="dark"][data-accent="orange"] { --acc-soft: #3a2a1d; --acc-text: #f3a56d; }
 html[data-theme="dark"][data-accent="pink"] { --acc-soft: #3b2130; --acc-text: #f08fbd; }
+
+/* Ansicht «Agents» (E100): Phase, Aufgaben mit zuständigem Agenten, Karten der Subagents */
+.tab-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--acc); margin-left: 6px; vertical-align: middle; animation: agent-pulse 1.4s ease-in-out infinite; }
+@keyframes agent-pulse { 50% { opacity: .35; } }
+.agents-pane { padding: 12px; overflow-y: auto; height: 100%; display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.agents-pane.empty { justify-content: center; text-align: center; padding: 24px; }
+.agents-phase { display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
+.agents-phase .phase { color: var(--text); }
+.agents-phase .p-zusammenführen { color: var(--acc); }
+.agents-label { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.agents-tasks ul, .agent-steps { list-style: none; margin: 0; padding: 0; }
+.agents-tasks li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+.agents-tasks li .text { flex: 1; min-width: 0; }
+.agents-tasks li .who { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.agents-tasks li.done .text { color: var(--muted); text-decoration: line-through; }
+.agents-tasks li.busy .box { color: var(--acc); }
+.agents-list { display: flex; flex-direction: column; gap: 8px; }
+.agent-card { border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; background: var(--pane); }
+.agent-card.st-arbeitet { border-color: var(--acc); }
+.agent-head { all: unset; cursor: pointer; display: flex; width: 100%; justify-content: space-between; gap: 8px; font-weight: 600; }
+.agent-head:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 6px; }
+.agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-typ { color: var(--muted); font-weight: 400; font-size: 12px; }
+.agent-meta { display: flex; gap: 10px; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.agent-status { display: inline-flex; gap: 4px; align-items: center; }
+.agent-status.s-arbeitet { color: var(--acc); }
+.agent-status.s-fehler, .agent-status.s-zurückgewiesen { color: var(--bad); }
+.agent-step { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-step .dot, .agent-steps .dot { color: var(--acc); }
+.agent-step .dot.bad, .agent-steps li.bad .dot { color: var(--bad); }
+.agent-steps li.live .dot { animation: agent-pulse 1.4s ease-in-out infinite; }
+.agent-detail { margin-top: 8px; border-top: 1px solid var(--line-2); padding-top: 8px; }
+.agent-steps li { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; padding: 2px 0; overflow-wrap: anywhere; }
+.agent-report { white-space: pre-wrap; font-size: 12px; background: var(--hover); border-radius: 8px; padding: 8px; margin: 8px 0 0; max-height: 300px; overflow: auto; }
+.agents-tasks li .box { width: 14px; text-align: center; flex: none; }
+.busy-ring { display: inline-block; width: 9px; height: 9px; border: 2px solid var(--acc); border-right-color: transparent; border-radius: 50%; }
