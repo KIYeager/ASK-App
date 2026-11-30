@@ -357,10 +357,10 @@ Aufgaben
 
 Vor jedem PR laufen `npm run lint`, `npm test`, `npm run test:rust` und `npm run test:ui`. README, Hilfe (`helpTopics.mjs`) und Skill `ask-hilfe` werden jeweils nachgeführt.
 
-## Entscheide, die ich von dir brauche
+## Entscheide (30.11.2026)
 
-1. Subagents als Erweiterung der Hilfsagenten-Schleife (`helpers.rs`) statt als zweites `Agent` (Begründung oben)?
-2. Chats merken sich ihren Modus (`chat.code`), und die Liste links zeigt pro Modus nur dessen Chats. Einverstanden, oder sollen beide Modi alle Chats zeigen?
-3. Reiter «Terminal» zeigt Befehle und Server mit Ausgabe, keine interaktive Shell (die gibt es seit E39 nicht mehr). Reicht das?
-4. Modus-Wahl in ASK Code: die vier Stufen plus «Auto (ASK prüft)» als fünfte?
-5. Welche Vorschläge aus Teil A (D.3) willst du, und wann?
+1. Subagents erweitern die Hilfsagenten-Schleife (`helpers.rs`), kein zweites `Agent`.
+2. Chats merken sich ihren Modus (`chat.code`). Die Liste links zeigt pro Modus nur dessen Chats.
+3. Der Reiter «Terminal» zeigt Befehle und Server mit Ausgabe, ohne eigene Eingabe.
+4. Modus-Wahl in ASK Code mit fünf Stufen: Nachfragen, Änderungen erlauben, Planmodus, Auto (ASK prüft), Alles erlauben.
+5. Vorschläge aus Teil A (D.3): noch offen.
