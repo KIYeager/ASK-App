@@ -23,7 +23,7 @@ let state = {
   terminal: { state: 'läuft', folder: FOLDER, lowIntegrity: true }, ask: { state: 'angemeldet', user: 'Lea Muster' },
   models: [{ id: 'qwen3-coder', name: 'Qwen3 Coder' }, { id: 'gpt-oss', name: 'GPT-OSS 120B' }], model: 'qwen3-coder',
   contextSize: 250000, contextReserve: 30000,
-  webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: true, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
+  webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: true, subagents: 3, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
   version: '0.2.3', update: { state: params.get('update') || 'verfügbar', current: '0.2.3', version: '0.2.4', percent: 42, countdown: 7, beta: false, enabled: true, portable: false, postponed: false },
   prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour') }, // ?tour=1 zeigt die Einführung
   chat: { id: 'c1', title: 'Ausgaben auswerten', running: false, goal: null, pinned: false, context: { tokens: 18400, estimated: false, limit: 131072 } },
@@ -241,6 +241,7 @@ async function demoRun(c, text) {
   if (/mehrere fragen/i.test(text)) return demoMulti(c, ev, ask, finish);
   if (/datei schreiben/i.test(text)) return demoDiff(c, ev, ask, finish);
   if (/lange arbeit/i.test(text)) return demoLong(c, ev, pause, finish);
+  if (/aufteil|subagent|webseite/i.test(text)) return demoAgents(c, ev, pause, finish);
   if (state.mode === 'plan') return demoPlan(c, ev, pause, finish);
   ev({ type: 'assistant-start' });
   for (const w of 'Ich räume den Ordner auf. '.split(' ')) { ev({ type: 'reasoning', text: `${w} ` }); await pause(40); }
@@ -275,6 +276,56 @@ async function demoRun(c, text) {
   ev({ type: 'changes', snapshot: 's2', changes: { added: [], changed: [], removed: denied ? [] : ['entwurf_alt.xlsx'], counts: [0, 0, denied ? 0 : 1] } });
   return finish();
 }
+// Subagents (E100): ein aufgeteilter Auftrag mit drei Subagents «erkunden», Aufgabenliste, Zusammenführen.
+// Auslösen mit einem Auftrag, der «aufteilen», «Subagent» oder «Webseite» enthält.
+async function demoAgents(c, ev, pause, finish) {
+  const teile = [
+    { id: 'sa1', titel: 'Startseite', schritte: [['Ordner', 'src'], ['Lesen', 'src/index.html'], ['Suchen', 'class="hero"']] },
+    { id: 'sa2', titel: 'Kontaktformular', schritte: [['Lesen', 'src/kontakt.html'], ['Lesen', 'scripts/kontakt.js'], ['Suchen', 'fetch(']] },
+    { id: 'sa3', titel: 'Galerie', schritte: [['Ordner', 'bilder'], ['Lesen', 'src/galerie.html'], ['Web', 'Lightbox ohne Bibliothek'], ['Lesen', 'styles/galerie.css']] },
+  ];
+  const tasks = (st) => ['Startseite', 'Kontaktformular', 'Galerie', 'Zusammenführen und prüfen'].map((t, i) => ({ titel: t, status: st[i] }));
+  ev({ type: 'tool-start', id: 'tk1', name: 'update_tasks', label: 'Aufgaben', detail: '4 Aufgaben' });
+  ev({ type: 'tool-end', id: 'tk1', ok: true, summary: '0 von 4 erledigt', output: '', tasks: tasks(['in_arbeit', 'in_arbeit', 'offen', 'offen']) });
+  for (const t of teile) {
+    ev({ type: 'tool-start', id: t.id, name: 'teilaufgabe', label: 'Teilaufgabe', detail: t.titel });
+    ev({ type: 'sub-start', id: t.id, nr: teile.indexOf(t) + 1, titel: t.titel, typ: 'erkunden', status: 'wartet' });
+  }
+  ev({ type: 'phase', phase: 'abarbeiten' });
+  const run = async (t, delay) => {
+    await pause(delay);
+    ev({ type: 'sub-status', id: t.id, status: 'arbeitet' });
+    for (const [i, [label, detail]] of t.schritte.entries()) {
+      if (c.stopped) return;
+      ev({ type: 'sub-step', id: t.id, step: { i, name: 'read_file', label, detail } });
+      await pause(700);
+      ev({ type: 'sub-step', id: t.id, step: { i, name: 'read_file', label, detail, ok: true, summary: 'gelesen' } });
+    }
+    const bericht = `Bericht der Teilaufgabe «${t.titel}»:\n## Gemacht\n${t.titel} untersucht.\n\n## Geänderte Dateien\nkeine\n\n## Geprüft\nLinks und Klassen gelesen.\n\n## Offen\n–\n\n## Probleme\n–`;
+    ev({ type: 'sub-end', id: t.id, ok: true, status: 'fertig', ms: 2400 + delay, anzahl: t.schritte.length });
+    ev({ type: 'tool-end', id: t.id, ok: true, summary: `${t.schritte.length} Schritte`, output: bericht });
+  };
+  // höchstens zwei gleichzeitig, der dritte wartet
+  await Promise.all([run(teile[0], 0), run(teile[1], 200)]);
+  ev({ type: 'tool-start', id: 'tk2', name: 'update_tasks', label: 'Aufgaben', detail: '4 Aufgaben' });
+  ev({ type: 'tool-end', id: 'tk2', ok: true, summary: '2 von 4 erledigt', output: '', tasks: tasks(['erledigt', 'erledigt', 'in_arbeit', 'offen']) });
+  await run(teile[2], 0);
+  if (c.stopped) { ev({ type: 'phase', phase: 'gestoppt' }); return finish({ stopped: true }); }
+  ev({ type: 'phase', phase: 'zusammenführen' });
+  ev({ type: 'tool-start', id: 'tk3', name: 'update_tasks', label: 'Aufgaben', detail: '4 Aufgaben' });
+  ev({ type: 'tool-end', id: 'tk3', ok: true, summary: '3 von 4 erledigt', output: '', tasks: tasks(['erledigt', 'erledigt', 'erledigt', 'in_arbeit']) });
+  ev({ type: 'tool-start', id: 'mg1', name: 'search_text', label: 'Suchen', detail: 'href=' });
+  await pause(500);
+  ev({ type: 'tool-end', id: 'mg1', ok: true, summary: '12 Treffer', output: '' });
+  ev({ type: 'tool-start', id: 'tk4', name: 'update_tasks', label: 'Aufgaben', detail: '4 Aufgaben' });
+  ev({ type: 'tool-end', id: 'tk4', ok: true, summary: '4 von 4 erledigt', output: '', tasks: tasks(['erledigt', 'erledigt', 'erledigt', 'erledigt']) });
+  const reply = 'Die Webseite hat drei Teile, die zusammenpassen: Startseite mit Hero-Bereich, Kontaktformular mit Prüfung im Browser und eine Galerie mit Lightbox. Alle Links zeigen auf vorhandene Seiten.';
+  ev({ type: 'assistant-start' });
+  ev({ type: 'assistant-end', content: reply, stats: stats(120) });
+  ev({ type: 'phase', phase: 'fertig' });
+  return finish();
+}
+
 // Aus der Fork: mehrere Fragen in einer Karte, Rückfrage mit Vorschau, langer Auftrag zum Steuern
 async function demoMulti(c, ev, ask, finish) {
   const fragen = [{ frage: 'Welche Farbe?', optionen: ['Blau', 'Grün'] }, { frage: 'Welcher Titel?', optionen: [] }, { frage: 'Mit Fusszeile?', optionen: ['Ja', 'Nein'] }];
@@ -627,7 +678,7 @@ export function install() {
       if (p && typeof patch.nurQuellen === 'boolean') { p.nurQuellen = patch.nurQuellen; state = { ...state, project: { folder, name: p.name, color: p.color, nurQuellen: p.nurQuellen } }; push(); }
       return true;
     },
-    setSettings: async (v) => { state = { ...state, ...v }; push(); },
+    setSettings: async (v) => { record('setSettings', v); state = { ...state, ...v }; push(); },
     updateAction: async () => emit('ui:ask', params.get('meldung')
       ? { id: Date.now(), type: 'warning', message: 'Die Suche nach Updates hat nicht geklappt.', detail: 'Ist der Laptop mit dem Internet verbunden?\n\nnet::ERR_INTERNET_DISCONNECTED', buttons: ['OK'] }
       : { id: Date.now(), type: 'question', message: 'ASK 0.2.4 ist da. Jetzt aktualisieren?', buttons: ['Jetzt aktualisieren', 'Später'], defaultId: 0, cancelId: 1,

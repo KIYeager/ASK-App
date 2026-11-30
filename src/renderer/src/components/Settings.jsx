@@ -145,8 +145,14 @@ function rowsOf(state, go, onVerbose, close) {
         <button type="button" className="btn small" onClick={() => api().refreshAskTools()}>Neu laden</button></span> },
     { pane: 'modelle', title: 'Prüfung im Modus «Auto»', text: 'Ein Modell in ASK prüft jeden Befehl und fragt nur bei Gefährlichem. Ein schnelles Modell genügt.',
       control: <ModelSelect id="review-model" label="Modell für die Prüfung" value={state.reviewModel} models={state.models} onChange={(v) => api().setSettings({ reviewModel: v })} /> },
-    { pane: 'modelle', title: 'Hilfsagenten', text: 'ASK kann Teilfragen an Hilfsagenten abgeben, die nur lesen und recherchieren (bis 3 gleichzeitig). Ein schnelles Modell spart Zeit.',
-      control: <ModelSelect id="helper-model" label="Modell für Hilfsagenten" value={state.helperModel} models={state.models} onChange={(v) => api().setSettings({ helperModel: v })} /> },
+    { pane: 'modelle', title: 'Subagents', text: 'ASK kann Teile grosser Aufträge an Subagents abgeben, die selbständig arbeiten und einen Bericht zurückgeben (früher «Hilfsagenten»). Ein schnelles Modell spart Zeit.',
+      keywords: 'hilfsagenten teilaufgabe agents parallel',
+      control: <ModelSelect id="helper-model" label="Modell für Subagents" value={state.helperModel} models={state.models} onChange={(v) => api().setSettings({ helperModel: v })} /> },
+    { pane: 'modelle', title: 'Subagents gleichzeitig', text: 'So viele Subagents arbeiten in einem Chat gleichzeitig. Weniger schont die gemeinsamen Server von ASK.',
+      keywords: 'parallel hilfsagenten teilaufgabe last',
+      control: <label className="s-select"><select id="subagents-parallel" aria-label="Subagents gleichzeitig" value={String(state.subagents || 3)}
+        onChange={(e) => api().setSettings({ subagents: Number(e.target.value) })}>
+        {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select><Icon name="chevDown" size={13} /></label> },
     { pane: 'modelle', title: 'Kontextgrösse', text: 'So viel Verlauf geht höchstens an das Modell. Meldet ASK für ein Modell ein kleineres Fenster, gilt das kleinere. Der Ring im Eingabefeld zeigt, wie voll es ist.', keywords: 'kontext token fenster context verlauf',
       control: <NumberField id="context-size" label="Kontextgrösse in Token" value={state.contextSize ?? 250000} min={8000} max={2000000} onChange={(v) => api().setSettings({ contextSize: v })} /> },
     { pane: 'modelle', title: 'Reserve zum Zusammenfassen', text: 'Ist der Verlauf bis auf diese Reserve voll, fasst ASK die älteren Aufträge zusammen und arbeitet weiter; du siehst weiterhin den ganzen Chat. /zusammenfassen tut es sofort.', keywords: 'kontext komprimieren puffer buffer zusammenfassen kompakt',

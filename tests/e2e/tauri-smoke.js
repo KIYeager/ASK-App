@@ -150,6 +150,17 @@ async function main() {
       check('/review: Prüfer ohne Verlauf, nur lesende Werkzeuge, Karte im Chat', j && j.task.includes('Bitte teste die Werkzeuge') && !j.tools.includes('write_file') && !j.tools.includes('run_command'), JSON.stringify(j));
     });
 
+    await run('Subagents', async () => {
+      await newChat();
+      await api('chatSend("Teilaufgaben test")');
+      await idle();
+      const items = (await transcript()).items || [];
+      const subs = items.filter((i) => i.role === 'tool' && i.sub);
+      check('Subagents: zwei Berichte im festen Aufbau, Stand gespeichert', subs.length === 2 && subs.every((i) => i.sub.status === 'fertig' && /## Geänderte Dateien\nkeine/.test(i.output || '')), JSON.stringify(subs.map((i) => i.sub)));
+      check('Subagents: Reiter «Agents» mit zwei Karten', await ui('document.querySelectorAll(".agent-card").length === 2 && document.querySelector("#tab-agents") !== null'));
+      check('Subagents: Schlussantwort vom Haupt-Agenten', /passen zusammen/.test(await lastAssistant()));
+    });
+
     await run('Lernmodus', async () => {
       await newChat();
       if (!(await api('chatLearn(true)'))) throw new Error('chatLearn abgelehnt');

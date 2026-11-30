@@ -322,3 +322,51 @@ test('Mehrere Fragen in einer Karte und Vorschau einer Dateiänderung (aus der F
   model = apply(model, [{ type: 'approval-end', id: 'a1', answer: 'task' }]);
   assert.equal(model.entries.find((e) => e.k === 'approval').answer, 'task');
 });
+
+test('Subagents: Stand am Werkzeug, Ansicht «Agents» mit Aufgaben und Phase (E100)', async () => {
+  const m = await load();
+  const apply = (model, evs) => evs.reduce((acc, ev) => m.applyEvent(acc, ev), model);
+  let model = apply(m.emptyChat(), [
+    { type: 'user', text: 'Bau mir eine Webseite' },
+    { type: 'tool-start', id: 't', name: 'update_tasks', label: 'Aufgaben' },
+    { type: 'tool-end', id: 't', ok: true, summary: '', tasks: [{ titel: 'Startseite bauen', status: 'in_arbeit' }, { titel: 'Galerie', status: 'offen' }, { titel: 'Zusammenführen', status: 'offen' }] },
+    { type: 'tool-start', id: 's1', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Startseite' },
+    { type: 'sub-start', id: 's1', nr: 1, titel: 'Startseite', typ: 'erkunden', status: 'wartet' },
+    { type: 'tool-start', id: 's2', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Galerie' },
+    { type: 'sub-start', id: 's2', nr: 2, titel: 'Galerie', typ: 'erkunden', status: 'wartet' },
+    { type: 'phase', phase: 'abarbeiten' },
+    { type: 'sub-status', id: 's1', status: 'arbeitet', time: 1000 },
+    { type: 'sub-step', id: 's1', step: { i: 0, name: 'read_file', label: 'Lesen', detail: 'index.html' } },
+  ]);
+  let v = m.agentsOf(model, true);
+  assert.equal(v.phase, 'abarbeiten');
+  assert.deepEqual(v.agents.map((a) => [a.nr, a.titel, a.status]), [[1, 'Startseite', 'arbeitet'], [2, 'Galerie', 'wartet']]);
+  assert.deepEqual(v.agents[0].current, { i: 0, name: 'read_file', label: 'Lesen', detail: 'index.html' }, 'laufender Schritt');
+  assert.deepEqual(v.tasks.map((t) => [t.text, t.agent, t.done]), [['Startseite bauen', 1, false], ['Galerie', 2, false], ['Zusammenführen', 0, false]], 'zuständiger Agent über den Titel');
+  model = apply(model, [
+    { type: 'sub-step', id: 's1', step: { i: 0, name: 'read_file', label: 'Lesen', detail: 'index.html', ok: true, summary: '84 Zeilen' } },
+    { type: 'sub-end', id: 's1', ok: true, status: 'fertig', ms: 2500 },
+    { type: 'tool-end', id: 's1', ok: true, summary: '1 Schritt', output: 'Bericht der Teilaufgabe «Startseite»:\n## Gemacht\nx' },
+    { type: 'sub-end', id: 's2', ok: false, status: 'fehler', ms: 10 },
+    { type: 'phase', phase: 'zusammenführen' },
+  ]);
+  v = m.agentsOf(model, true);
+  assert.equal(v.phase, 'zusammenführen');
+  assert.equal(v.agents[0].steps.length, 1, 'derselbe Schritt ersetzt, nicht doppelt');
+  assert.equal(v.agents[0].ms, 2500);
+  assert.match(v.agents[0].bericht, /## Gemacht/);
+  assert.equal(v.agents[1].status, 'fehler');
+  // Neue Eingabe ohne Subagents: die Ansicht zeigt weiter den letzten Auftrag mit Subagents
+  model = apply(model, [{ type: 'done' }, { type: 'user', text: 'Danke' }]);
+  assert.equal(m.agentsOf(model).agents.length, 2);
+  // Gespeicherter Chat zeigt dasselbe
+  const saved = m.fromTranscript([
+    { role: 'user', content: 'Untersuche' },
+    { role: 'assistant', content: '', calls: [{ id: 'h', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Links' }] },
+    { role: 'tool', id: 'h', ok: true, summary: '2 Schritte', output: 'Bericht', sub: { nr: 1, titel: 'Links', typ: 'erkunden', status: 'fertig', ms: 900, schritte: [{ i: 0, label: 'Suchen', detail: 'href', ok: true }] } },
+  ]);
+  v = m.agentsOf(saved);
+  assert.equal(v.phase, 'fertig');
+  assert.equal(v.agents[0].steps[0].label, 'Suchen');
+  assert.deepEqual(m.agentsOf(m.emptyChat()), { phase: null, tasks: [], agents: [] });
+});

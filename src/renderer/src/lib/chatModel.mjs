@@ -6,8 +6,11 @@
 export const READ_ONLY = new Set(['read_file', 'list_files', 'find_files', 'search_text', 'chat_search', 'chat_read', 'quellen_suchen', 'quelle_lesen']);
 
 export function emptyChat() {
-  return { entries: [], turnStats: [], seq: 0, streaming: null, btw: [] };
+  return { entries: [], turnStats: [], seq: 0, streaming: null, btw: [], phase: null };
 }
+
+// Subagents (ENTSCHEIDE E100): Werkzeuge, die einen Subagent starten (hilfsagent ist der alte Name)
+export const SUB_TOOLS = new Set(['teilaufgabe', 'hilfsagent']);
 
 const firstLine = (text) => String(text || '').split('\n').map((l) => l.trim()).find((l) => l && l !== '(keine Ausgabe)') || '';
 
@@ -160,6 +163,7 @@ export function fromTranscript(items, running = false) {
     } else if (item.role === 'tool') {
       const i = findIndex(m, (e) => e.k === 'tool' && e.id === item.id);
       if (i >= 0) m = finishWithMemory(m, i, item);
+      if (i >= 0 && item.sub) m = update(m, i, { sub: { ...item.sub, steps: item.sub.schritte || [] } });
     } else if (item.role === 'btw') {
       // Gespeichert wird sie erst nach der Antwort (am Ende): zum Auftrag, der beim Fragen lief (after: Zeit seiner Eingabe)
       const owner = item.after ? m.entries.find((e) => e.k === 'user' && e.time === item.after) : null;
@@ -216,6 +220,21 @@ export function applyEvent(model, ev) {
       const i = findIndex(model, (e) => e.k === 'tool' && e.id === ev.id);
       return i < 0 ? model : finishWithMemory(model, i, ev);
     }
+    // Subagents (E100): Stand am Werkzeugeintrag, damit Chat und Ansicht «Agents» dasselbe zeigen
+    case 'sub-start': {
+      const i = findIndex(model, (e) => e.k === 'tool' && e.id === ev.id);
+      if (i < 0) return model;
+      return update(model, i, { sub: { nr: ev.nr || 0, titel: ev.titel || '', typ: ev.typ || 'erkunden', status: ev.status || 'wartet', steps: [], start: 0, ms: 0 } });
+    }
+    case 'sub-status': return updateSub(model, ev.id, (sub) => ({ status: ev.status, ...(ev.status === 'arbeitet' ? { start: ev.time || Date.now() } : {}) }));
+    case 'sub-step': return updateSub(model, ev.id, (sub) => {
+      const steps = sub.steps.slice();
+      const k = steps.findIndex((x) => x.i === ev.step?.i);
+      if (k >= 0) steps[k] = ev.step; else steps.push(ev.step);
+      return { steps };
+    });
+    case 'sub-end': return updateSub(model, ev.id, () => ({ status: ev.status || (ev.ok ? 'fertig' : 'fehler'), ms: ev.ms || 0 }));
+    case 'phase': return { ...model, phase: { turn: lastUserKey(model), name: ev.phase } };
     case 'question': {
       const i = findIndex(model, (e) => e.k === 'tool' && e.id === ev.id);
       const question = { frage: ev.frage, optionen: ev.optionen || [], mehrfach: !!ev.mehrfach, open: true, ...(Array.isArray(ev.fragen) && ev.fragen.length > 1 ? { fragen: ev.fragen } : {}) };
@@ -283,6 +302,52 @@ export function applyEvent(model, ev) {
     }
     default: return model;
   }
+}
+
+function updateSub(model, id, patch) {
+  const i = findIndex(model, (e) => e.k === 'tool' && e.id === id);
+  if (i < 0 || !model.entries[i].sub) return model;
+  return update(model, i, (e) => ({ sub: { ...e.sub, ...patch(e.sub) } }));
+}
+
+const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Ansicht «Agents» (E100): Subagents des letzten Auftrags mit Subagents, die Aufgabenliste mit dem zuständigen Agenten
+// und die Phase. Reine Funktion, damit sie sich ohne Oberfläche prüfen lässt.
+// { phase, tasks: [{ text, done, agent }], agents: [{ id, nr, titel, typ, status, current, steps, ms, start }] }
+export function agentsOf(model, running = false) {
+  let from = -1;
+  let turnKey = 'start';
+  for (let i = model.entries.length - 1; i >= 0; i--) {
+    const e = model.entries[i];
+    if (e.k === 'user') { turnKey = e.key; if (from >= 0) break; continue; }
+    if (e.k === 'tool' && e.sub) from = i;
+  }
+  if (from < 0) return { phase: null, tasks: [], agents: [] };
+  // Einträge dieses Auftrags (bis zur nächsten Eingabe)
+  let start = from;
+  while (start > 0 && model.entries[start - 1].k !== 'user') start--;
+  let end = from;
+  while (end + 1 < model.entries.length && model.entries[end + 1].k !== 'user') end++;
+  const turn = model.entries.slice(start, end + 1);
+  const agents = turn.filter((e) => e.k === 'tool' && e.sub).map((e) => {
+    const steps = e.sub.steps || [];
+    const live = steps.findLast ? steps.findLast((x) => x.ok === undefined) : [...steps].reverse().find((x) => x.ok === undefined);
+    const current = live || steps[steps.length - 1] || null;
+    return { id: e.id, nr: e.sub.nr, titel: e.sub.titel || e.detail, typ: e.sub.typ, status: e.sub.status, current, steps, ms: e.sub.ms || 0, start: e.sub.start || 0,
+      bericht: e.output || '' };
+  });
+  let tasks = [];
+  for (let i = turn.length - 1; i >= 0; i--) if (turn[i].k === 'tool' && turn[i].tasks?.length) { tasks = turn[i].tasks; break; }
+  const owner = (text) => {
+    const t = norm(text);
+    const a = agents.find((x) => { const n = norm(x.titel); return n && (t === n || t.includes(n) || n.includes(t)); });
+    return a ? a.nr : 0;
+  };
+  const phaseNow = model.phase && model.phase.turn === turnKey ? model.phase.name : null;
+  const phase = phaseNow || (running ? 'abarbeiten' : agents.some((a) => a.status === 'fehler') && !agents.some((a) => a.status === 'fertig') ? 'gestoppt' : 'fertig');
+  const text = (t) => (typeof t === 'string' ? t : t.titel ?? t.text ?? '');
+  return { phase, tasks: tasks.map((t) => ({ text: text(t), done: t.status === 'erledigt', status: t.status || 'offen', agent: owner(text(t)) })), agents };
 }
 
 // Letzte Aufgabenliste des Chats (update_tasks), solange noch etwas offen ist
