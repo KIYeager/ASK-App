@@ -135,6 +135,10 @@ fn releases_url() -> String {
     }
 }
 
+/// Warnung vor «Alles erlauben» in ASK Code (E112)
+const ALL_WARNING_TITLE: &str = "«Alles erlauben» einschalten?";
+const ALL_WARNING: &str = "ASK führt dann Befehle aus und ändert, schreibt und löscht Dateien im Projekt, ohne nachzufragen, bis zum nächsten Neustart der App.\n\nGeschützt bleibt: Ausserhalb des Projektordners ändert ASK nichts, und das Terminal läuft mit eingeschränkten Rechten. Regeln von Mods und «Vor jeder Dateiänderung fragen» gelten weiter.\n\nSchalte es nur ein, wenn du weisst, was der Auftrag tut, und eine Sicherung hast (Rückgängig oder Git). Sonst ist «Änderungen erlauben» die sicherere Wahl.";
+
 /// Zusatz in Rückfragen von Windows, solange Code eines Mods läuft (E72)
 const MOD_NOTE: &str = "Diese Abfrage kommt von Windows, weil ein Mod mit Code eingeschaltet ist; ein Mod kann sie nicht beantworten. Hast du das nicht selbst ausgelöst, wähle «Nein» und schalte die Mods aus (Ctrl+Shift+M).";
 const NOTES_MAX: usize = 6000;
@@ -2343,6 +2347,12 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(m) = v.get("approvals").and_then(Value::as_str).filter(|m| crate::approvals::MODES.contains(m)) { patch.insert("approvals".into(), json!(m)); }
                 if let Some(m) = v.get("mode").and_then(Value::as_str).filter(|m| CHAT_MODES.contains(m)) { patch.insert("mode".into(), json!(m)); }
                 if let Some(m) = v.get("codeMode").and_then(Value::as_str).filter(|m| CODE_MODES.contains(m)) {
+                    // «Alles erlauben» nur nach einer Warnung (E112); bei «Nein» bleibt der bisherige Modus
+                    let already = self.code_mode() == "alles";
+                    if m == "alles" && !already && !self.confirm(ALL_WARNING_TITLE, ALL_WARNING, ConfirmOptions { danger: true, ..Default::default() }).await.ok {
+                        self.push_state();
+                        return Ok(json!({ "ok": false, "canceled": true }));
+                    }
                     self.code_all.store(m == "alles", std::sync::atomic::Ordering::SeqCst);
                     patch.insert("codeMode".into(), json!(m));
                 }
