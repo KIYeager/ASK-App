@@ -471,6 +471,12 @@ impl App {
         crate::portable::cleanup_old_versions();
         self.updater.start();
         self.start_scheduler();
+        // Autostart (E96): den Eintrag bei jedem Start erneuern. Die einzelne EXE liegt nach einem Update in einem neuen
+        // Ordner (E39); der alte Eintrag zeigte sonst ins Leere, und «Mit Windows starten» wäre still aus.
+        if truthy(&settings::get("autostart")) {
+            // im Hintergrund (ruft reg.exe auf); das Ergebnis ist nicht wichtig genug für eine Meldung
+            drop(tokio::task::spawn_blocking(|| { let _ = crate::autostart::set(true); }));
+        }
         self.init_groups(); // Dokumente von Gruppen (E109)
         // Geteilte Docs (ENTSCHEIDE E82) abgleichen; geänderte Docs der Oberfläche melden
         let me = self.me.clone();
@@ -550,12 +556,30 @@ impl App {
             return;
         }
         let mut runs = Vec::new();
+        let signed_in = self.ask.status()["state"] == "angemeldet";
+        let mut touched = false;
         for (i, missed) in due {
+            if !signed_in {
+                // Nicht angemeldet: Kurz nach dem Start von ASK (Autostart, noch kein Netz) läuft die Anmeldung oft noch.
+                // Der Lauf wartet darum bis zu 10 Minuten, statt verbraucht zu sein (eine einmalige Aufgabe wäre sonst
+                // für immer aus). Danach gilt er als verpasst, und eine Meldung sagt, warum.
+                if !missed {
+                    continue;
+                }
+                self.host.notify("ASK: Geplante Aufgabe", &format!("«{}» ist nicht gelaufen: nicht bei ASK angemeldet", str_of(&list[i], "name")), false, Box::new(|| {}));
+                crate::schedule::advance(&mut list[i], false, now);
+                touched = true;
+                continue;
+            }
             let run = !missed || truthy(&list[i]["nachholen"]);
             if run {
                 runs.push(list[i].clone());
             }
             crate::schedule::advance(&mut list[i], run, now);
+            touched = true;
+        }
+        if !touched {
+            return;
         }
         // Zuerst speichern: Scheitert ein Lauf, läuft er nicht alle 30 Sekunden wieder
         let _ = crate::schedule::save_to(&path, &list);
@@ -1138,6 +1162,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "defaultId": 0, "cancelId": 1, "message": message, "detail": detail });
         if options.danger {
             opts["dangerId"] = json!(0);
+            // Bei heiklen Fragen ist «Nein» vorgewählt: Enter beim Tippen bestätigt sie nicht versehentlich
+            opts["defaultId"] = json!(1);
         }
         if let Some(c) = &options.checkbox {
             opts["checkboxLabel"] = json!(c);

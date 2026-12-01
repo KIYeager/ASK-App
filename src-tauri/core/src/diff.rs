@@ -134,7 +134,13 @@ pub fn for_call(name: &str, args: &Value, folder: &str) -> Option<Value> {
             if o.is_empty() || !before.contains(o) {
                 return None;
             }
-            if args["replace_all"] == json!(true) { before.replace(o, n) } else { before.replacen(o, n, 1) }
+            // Wie das Werkzeug selbst: «replace_all» auch als Text "true"; ohne es muss die Stelle eindeutig sein, sonst
+            // scheitert der Schritt, und eine Vorschau zeigte etwas, das nie geschieht
+            let all = args.get("replace_all").is_some_and(crate::util::truthy);
+            if !all && before.matches(o).count() > 1 {
+                return None;
+            }
+            if all { before.replace(o, n) } else { before.replacen(o, n, 1) }
         }
         _ => return None,
     };

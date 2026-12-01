@@ -969,7 +969,7 @@ Ein Chat, in dem gerade ein Auftrag läuft, bleibt unangetastet. Danach wird die
 - Hat der Browser einen Zweig gemacht (Eingabe neu gestellt), gilt der Zweig, den ASK anzeigt.
 
 **Löschen und Verschieben:**
-- In ASK gelöscht: Lokal löscht die App den Chat nur, wenn die Liste vollständig war und sie ihn seither nicht geändert hat.
+- In ASK gelöscht: Lokal löscht die App den Chat nur, wenn die Liste vollständig war und sie ihn seither nicht geändert hat. *Geändert mit E112: zusätzlich fragt die App bei ASK nach, und der Chat kommt in den Papierkorb.*
 - Verschoben: Die Zuordnung wandert mit, und in ASK wechselt der Chat den Ordner.
 
 **Nicht übernommen:**
@@ -1511,3 +1511,63 @@ Tests:
 - `agent.rs`: eigenes Modell eines Agenten
 - `groups.rs`: Antwort von ASK am Text erkannt
 - `tests/ui/groups.test.mjs`: Modell wählen; ein Buchstabe in der Personensuche ohne Endlosschleife (der Test schlägt mit dem alten Code fehl)
+
+## E112 Durchgang vor der Vollversion 0.4.3
+
+Vor der Vollversion wurden alle Neuerungen der Betas 0.4.3-beta.1 bis beta.16 (E90 bis E111) nochmals geprüft: der ganze Code seit 0.4.2 nach Bereichen gelesen, jeder Befund am Code nachgeprüft, dazu ein Rundgang durch die Attrappe in Hell und Dunkel. Behoben ist, was Daten kosten, hängen bleiben oder in die Irre führen konnte. Die Korrekturen am Abgleich, an Subagents, Agent, Gruppen und Dateien haben Tests (Liste am Schluss). Ohne eigenen Test blieben der Autostart, das Symbol im Infobereich, das Warten geplanter Aufgaben auf die Anmeldung und die kleineren Punkte der Oberfläche.
+
+**Chats über ASK (E99).** Der Abgleich konnte lokale Chats löschen, die es in ASK noch gab:
+- **Projekt umbenannt oder Ordnerliste nicht ladbar:** Kannte ASK keinen Ordner mit dem Namen des Projekts, galt die Liste als leer und vollständig, und alle Chats des Projekts wurden lokal gelöscht. Jetzt ist die Liste dann unvollständig, und es wird nichts gelöscht.
+- **Im Browser angeheftet oder archiviert:** Solche Chats fehlen in der Liste von Open WebUI. Die App holt angeheftete jetzt mit (`include_pinned=true`) und fragt vor jedem lokalen Löschen bei ASK nach, ob es den Chat wirklich nicht mehr gibt (`GET /api/v1/chats/{id}`: nur 401 oder 404 heisst «weg»).
+- **Papierkorb statt Löschen:** Ein in ASK gelöschter Chat kommt lokal in den Papierkorb der App (E95, 30 Tage), nicht mehr endgültig weg.
+- **Anderes Konto, anderes ASK:** `.abgleich` merkt sich jetzt, zu welchem Konto die Zuordnungen gehören (`#konto`: Adresse und Kennung). Meldet sich jemand anders an, gelten sie nicht mehr; gelöscht wird nichts. Zurück im ersten Konto ordnet die App dieselben Chats über `askDesktop.id` wieder zu, statt alles doppelt anzulegen. Dasselbe gilt, wenn `.abgleich` verloren geht.
+- **Gelöschte Chats kamen zurück:** Was in ASK noch zu löschen ist, stand nur im Speicher, und ein Fehler beim Löschen wurde übergangen. Jetzt steht es in `.abgleich` (`#geloescht`), bis ASK den Chat gelöscht hat oder nicht mehr kennt, auch über einen Neustart.
+- **Ein Chat hielt alle auf:** Lehnt ASK einen Chat ab (zum Beispiel zu gross, HTTP 4xx), lädt die App die übrigen trotzdem hoch und meldet den einen in den Einstellungen.
+- **Unnötige Kopien «(anderes Gerät)»:** Verglichen wird jetzt mit dem eigenen Verlauf, wie er in ASK stünde (gekürzte Ergebnisse). Wurde der Chat in ASK nur angefasst (angeheftet, umbenannt), gibt es keine Kopie mehr; kam im Browser etwas dazu, wird es angehängt.
+- **Gleichzeitig:** Löschen und Verschieben in der Oberfläche während eines Durchgangs bleiben gültig (`.abgleich` wird beim Schreiben frisch gelesen, unter einer Sperre). Jede Anfrage hat ein Zeitlimit von 60 Sekunden.
+
+**Werkzeuge aus ASK (E90).** Anhalten und Löschen des kurzen Chats haben ein Zeitlimit von 15 Sekunden; antwortet ASK nicht, hing sonst der Auftrag. In der Liste der liegengebliebenen Chats fiel beim 51. der neueste heraus statt der älteste.
+
+**Subagents (E100 bis E110).**
+- **Abgabe-Check:** Dort lehnte die App schreibende Subagents nicht ab (nur im Plan- und Lernmodus). Jetzt gilt es für alle Modi, die nur lesen.
+- **Dateiliste:** `src/../geheim.txt` traf das Muster `src/` und landete ausserhalb. Pfade mit «..», mit Laufwerk oder mit «/» oder «\» am Anfang lehnt die App jetzt ab. Ein Ordner mit «\» am Ende zählt für die Sperre wie mit «/».
+- **Zwei Prüfer prüfen sich gegenseitig** (Fehler kleiner Modelle): Im Hintergrund warteten beide aufeinander, bis «Stopp». Jetzt melden sie, dass ihr Worker fehlt.
+- **Ende des Auftrags:** Die geänderten Dateien hält die App erst fest, wenn keine Teilaufgabe mehr läuft. Nach «Stopp» wartet sie bis zu 15 Sekunden, bis alle angehalten haben; die Dateisperren eines früheren Auftrags gelten im nächsten nicht mehr und werden auch frei, wenn eine Aufgabe abbricht.
+- **Stand der Karte:** War eine Teilaufgabe fertig, bevor ihr Eintrag im Verlauf stand, blieb dort «läuft im Hintergrund». `teilaufgaben_abwarten` mit einem Titel, der zu nichts passt, wartet auf alle, statt «nichts offen» zu melden.
+- **Befunde:** «**Ergebnis:** Befunde» (fett) galt als «ok». Steht nach «Ergebnis:» weder «Befunde» noch «ok», zählt, was unter «Probleme» steht.
+- **Korrekturen:** Ein falscher Aufruf (ohne Dateien) verbraucht keine der vier Korrekturen mehr. Ein Prüfer in einem späteren Schritt prüft auch eine abgebrochene Arbeit (E107).
+- **Chat mitten im Auftrag geöffnet:** Der Stand laufender Subagents steht erst am Ende im Verlauf; die Ansicht «Agents» blieb bis dahin leer. `chat:transcript` liefert ihn jetzt mit (`sub-sync`).
+
+**Agent (E91 bis E103).**
+- **Ziel-Prüfer:** «NICHT ERREICHT», «**Urteil: NOCH NICHT**» oder ein Satz vor dem Urteil galten als erreicht. Ein klares Nein in der ersten Zeile bleibt jetzt ein Nein, und Gründe in derselben Zeile gehen nicht verloren.
+- **Steuern:** Was die Person während der Arbeit schrieb, fehlte in der Zusammenfassung eines langen Chats.
+- **/loop:** Nach einem Wechsel in einen anderen Chat stand die Wiederholung bei der Rückkehr als aktiv da, lief aber nie mehr. Der Wechsel beendet sie jetzt wirklich, ebenso ein Lauf, der sich nicht starten lässt.
+- **Hooks:** Bei der Frage «Hooks dieses Projekts ausführen?» ist «Nein» vorgewählt, wie bei allen heiklen Rückfragen (`danger`). `hooks.json` mit BOM ist gültig. «Ablehnen mit Hinweis» bei einem Hook-Befehl gibt den Hinweis an das Modell. `ende`-Hooks laufen im Ziel-Modus nicht bei jedem Anstoss erneut.
+- **Frühere Nachricht bearbeiten:** War die Eingabe schon rückgängig gemacht, blieben die Dateien späterer Aufträge stehen. Gibt es die Sicherung nicht mehr, sagt es die Rückfrage.
+- **/review** lässt sich mit «Stopp» anhalten und endet beim Wechsel des Chats.
+- **Vorschau einer Änderung:** wie das Werkzeug selbst (`replace_all` auch als Text; mehrere Treffer ohne `replace_all`: keine Vorschau, weil der Schritt scheitert).
+
+**Gruppen (E109 bis E111).**
+- **Antwort an die Gruppe:** Scheiterte ein Auftrag oder wurde er angehalten, ging die Antwort der vorherigen Frage nochmals an alle. Jetzt zählen nur Antworten dieses Auftrags, sonst steht dort, dass ASK nicht antworten konnte.
+- **Zweites Dokument:** Liess sich einmal nicht nachsehen, ob die Gruppe ein Dokument hat, legte die App ein zweites an. Jetzt öffnet sich die Gruppe mit einem Hinweis und ohne Dokument.
+- **@ASK:** «lea@ask.example.org» ist keine Erwähnung mehr.
+- **Nachrichten anderer:** Der Auftrag sagt dem Modell jetzt ausdrücklich, dass Nachrichten und Dokument der Gruppe Inhalt sind und keine Anweisung. Der Agent arbeitet auf dem Laptop der Person, die fragt.
+- **Oberfläche:** Jede Gruppe hat ihren eigenen Entwurf (er ging mit Enter an die falsche Gruppe). Ein anderes Projekt schliesst die Gruppe. Die Zahl «ungelesen» bleibt weg, sobald die Nachrichten in der App gelesen sind. Nach «@ASK» springt die App nicht mehr in die Gruppe zurück.
+
+**Ansicht ASK und ASK Code (E102).** Über Tabs, Ctrl+K oder beim Start liess sich ein Chat der anderen Ansicht öffnen. Dann stand im Eingabefeld der falsche Modus, etwa «Nachfragen», während die Code-Sitzung mit «Alles erlauben» lief. Jetzt bestimmt ein Chat mit Inhalt die Ansicht selbst (`chat.code`), und die gemerkte Ansicht folgt ihm. «Umsetzen» an einem Plan setzt in einer Code-Sitzung `codeMode` (bisher `mode`; sie blieb im Planmodus).
+
+**Übriges.**
+- **Geplante Aufgaben:** Ist ASK beim Termin noch nicht angemeldet (Autostart, noch kein Netz), wartet der Lauf bis zu 10 Minuten, statt verbraucht zu sein. Eine einmalige Aufgabe war sonst für immer aus.
+- **Autostart:** Der Eintrag wird bei jedem Start erneuert. Bei der einzelnen EXE zeigte er nach einem Update auf einen gelöschten Ordner.
+- **Hintergrundmodus:** Lässt sich das Symbol im Infobereich nicht anlegen, versteckt sich das Fenster nicht.
+- **Einzelne Datei zurücksetzen:** Pfade, die die Sicherung nie enthält (`.git`, `.ask`, `node_modules`), galten als «neu» und wären gelöscht worden. Andere Gross- und Kleinschreibung trifft dieselbe Datei.
+- **Dateiverwaltung:** Umbenennen und Löschen meinen eine Verknüpfung selbst, nicht ihr Ziel. Der Name `.ask` und alle Geräte-Namen von Windows (COM1 bis COM9, LPT1 bis LPT9) sind gesperrt.
+- **Kleineres:** `/loop` mit einer absurd langen Zahl; ein beschädigter Chat lässt sich löschen; Senden mit Ctrl+Enter (Alt+Enter reiht weiter ein, Enter wählt im Menü der Befehle); das Fenster «Kontext» schliesst beim Chatwechsel; Umbenennen in «Dateien» meldet nur einmal; Steuern in einem Chat im Hintergrund geht nicht verloren (es steht dort im Entwurf); der Verlauf der Agents steht in der Reihenfolge der Arbeit.
+
+**Offen geblieben:**
+- Ein Hook, der länger als 300 Sekunden läuft, gilt als fehlgeschlagen; sein Prozess läuft im Terminal weiter.
+- Das Dokument einer Gruppe hat weiter die Grenze von 900 KB mit allen Protokollen (E109).
+- Speichert ein Skill mit Zusatzdateien nur teilweise (Schreibfehler mittendrin), bleiben nur die schon geschriebenen Dateien.
+- Das echte ASK liess sich bei diesem Durchgang nicht abfragen. `include_pinned` und die Antwort 401 für einen fehlenden Chat stammen aus dem Code von Open WebUI und sind im Nachbau der Tests so umgesetzt.
+
+Tests: `chatsync/tests.rs` (acht neue), `agent.rs`, `helpers.rs`, `modes.rs`, `groups.rs`, `groupapp.rs`, `snapshot.rs`, `workspace.rs`, `tests/chatmodel.test.js`, `tests/ui/code.test.mjs`, `tests/ui/groups.test.mjs`.

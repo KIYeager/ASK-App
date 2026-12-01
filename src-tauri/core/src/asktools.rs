@@ -43,6 +43,8 @@ const OWN: [&str; 1] = ["bild_erstellen"];
 const OWN_TOOLS: [&str; 1] = ["flux_bild"];
 /// Einstellung mit Chats in ASK, die noch gelöscht werden müssen (App mitten im Aufruf beendet)
 const LEFTOVER_KEY: &str = "askToolChats";
+/// Anhalten und Löschen des kurzen Chats dürfen höchstens so lange dauern
+const TIDY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 const RUN_SYSTEM: &str = "Du führst einen Werkzeugaufruf für eine andere Anwendung aus. Rufe genau die genannte Funktion genau \
 einmal mit genau den angegebenen Argumenten auf, ohne sie zu ändern oder zu ergänzen, und keine anderen Werkzeuge. Danach \
@@ -546,13 +548,19 @@ und sag kurz, welches Werkzeug du benutzt hast. Ergebnisse kannst du danach mit 
         if on {
             left.push(id.to_string());
         }
-        left.truncate(50);
+        // Höchstens 50, die neuesten: Der gerade gemerkte Chat darf nie herausfallen
+        if left.len() > 50 {
+            let over = left.len() - 50;
+            left.drain(..over);
+        }
         crate::settings::set(json!({ LEFTOVER_KEY: left }));
     }
 
     async fn delete_chat(&self, id: &str) {
-        let ok = self.ask.raw(&format!("/api/v1/chats/{}", enc(id)), RequestOptions::default().with_method(reqwest::Method::DELETE)).await
-            .is_ok_and(|r| r.status().is_success() || r.status().as_u16() == 404);
+        // Mit Zeitlimit: Antwortet ASK nicht, hinge sonst der ganze Auftrag am Aufräumen. Der Chat bleibt dann gemerkt
+        // und wird bei der nächsten Anmeldung gelöscht.
+        let sent = tokio::time::timeout(TIDY_TIMEOUT, self.ask.raw(&format!("/api/v1/chats/{}", enc(id)), RequestOptions::default().with_method(reqwest::Method::DELETE))).await;
+        let ok = matches!(sent, Ok(Ok(r)) if r.status().is_success() || r.status().as_u16() == 404);
         if ok {
             self.remember_chat(id, false);
         }
@@ -635,7 +643,7 @@ und sag kurz, welches Werkzeug du benutzt hast. Ergebnisse kannst du danach mit 
         self.remember_chat(&chat, true);
         let outcome = tokio::time::timeout(self.timeout, self.wait(&f, &chat, &answer, ctx, started, &first)).await;
         // Aufgabe anhalten (falls sie noch läuft) und den Chat löschen, auch bei Fehler und Abbruch
-        let _ = self.ask.raw(&format!("/api/tasks/chat/{}/stop", enc(&chat)), RequestOptions::post("{}")).await;
+        let _ = tokio::time::timeout(TIDY_TIMEOUT, self.ask.raw(&format!("/api/tasks/chat/{}/stop", enc(&chat)), RequestOptions::post("{}"))).await;
         self.delete_chat(&chat).await;
         let message = match outcome {
             Ok(m) => m?,

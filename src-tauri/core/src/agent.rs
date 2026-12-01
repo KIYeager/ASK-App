@@ -291,6 +291,8 @@ pub fn compact_text(messages: &[Value], max: usize) -> String {
         }
         match m["role"].as_str().unwrap_or("") {
             "user" if m["note"] == "view" => {}
+            // Steuern während der Arbeit (E93): eine Anweisung der Person, sie gehört in die Zusammenfassung
+            "user" if m["note"] == "steer" => lines.push(format!("Person (während der Arbeit): {}", clip(&js_string(&m["steer"]), 2000))),
             "user" if truthy(&m["auto"]) => {}
             "user" => {
                 let files: Vec<String> = arr(&m["attachments"]).iter().map(|a| js_string(&a["name"])).collect();
@@ -956,6 +958,8 @@ pub struct Agent {
     running: AtomicBool,
     undoing: AtomicBool,
     controller: Mutex<Option<Signal>>,
+    /// Laufende Prüfung mit /review: «Stopp» und ein Chatwechsel halten auch sie an
+    reviewing: Mutex<Option<Signal>>,
     approvals: Mutex<HashMap<String, oneshot::Sender<String>>>,
     /// Titel und Details offener Rückfragen (für die Bestätigung bei eingeschalteten Mods, E72)
     approval_text: Mutex<HashMap<String, (String, String)>>,
@@ -987,6 +991,18 @@ fn blank() -> Value {
     let now = now_ms();
     json!({ "id": new_id(), "title": "", "created": now, "updated": now, "messages": [] })
 }
+
+/// Gibt die Dateisperre eines umsetzenden Subagents frei, sobald seine Aufgabe endet, wie auch immer
+struct SubUnlock(Arc<Agent>, String);
+
+impl Drop for SubUnlock {
+    fn drop(&mut self) {
+        self.0.sub_unlock(&self.1);
+    }
+}
+
+/// So lange wartet das Ende eines Auftrags höchstens darauf, dass Teilaufgaben im Hintergrund anhalten
+const BG_DRAIN: Duration = Duration::from_secs(15);
 
 impl Agent {
     pub fn new(opts: AgentOptions) -> Arc<Agent> {
@@ -1023,6 +1039,7 @@ impl Agent {
             running: AtomicBool::new(false),
             undoing: AtomicBool::new(false),
             controller: Mutex::new(None),
+            reviewing: Mutex::new(None),
             approvals: Mutex::new(HashMap::new()),
             approval_text: Mutex::new(HashMap::new()),
             throttle: Arc::new(crate::helpers::Throttle::default()),
@@ -1071,7 +1088,21 @@ impl Agent {
 
     /// Ereignisse der offenen Fragen und Rückfragen in der Reihenfolge, in der sie gestellt wurden
     pub fn pending_events(&self) -> Value {
-        Value::Array(self.open_events.lock().iter().map(|(_, ev)| ev.clone()).collect())
+        // Laufende Subagents (E100): Ihr Stand steht erst am Ende im Verlauf. Wer den Chat mitten im Auftrag öffnet,
+        // bekäme sonst keine Karten, und alle weiteren Ereignisse liefen ins Leere. Eltern vor ihren Runden («<id>~…»).
+        let mut out: Vec<Value> = Vec::new();
+        if self.running() {
+            let g = self.inner.lock();
+            let mut subs: Vec<(&String, &Value)> = g.subs.iter().collect();
+            subs.sort_by_key(|(id, rec)| (id.contains('~'), rec["nr"].as_u64().unwrap_or(0)));
+            for (id, rec) in subs {
+                let mut ev = json!({ "type": "sub-sync", "id": id });
+                ev.as_object_mut().expect("Objekt").extend(rec.as_object().cloned().unwrap_or_default());
+                out.push(ev);
+            }
+        }
+        out.extend(self.open_events.lock().iter().map(|(_, ev)| ev.clone()));
+        Value::Array(out)
     }
 
     fn open_event(&self, id: &str, ev: &Value) {
@@ -1598,6 +1629,11 @@ impl Agent {
         if self.undoing.swap(true, Ordering::SeqCst) {
             return json!({ "ok": false, "busy": true, "reason": "Es wird schon zurückgesetzt." });
         }
+        // Hat genau jetzt ein Auftrag begonnen, gilt er: Sonst kürzte das Zurücknehmen den Verlauf unter ihm weg
+        if self.running() {
+            self.undoing.store(false, Ordering::SeqCst);
+            return json!({ "ok": false, "reason": "Es läuft gerade ein Auftrag." });
+        }
         self.emit_changed();
         let result = match self.rewind_now(at).await {
             Ok(v) => v,
@@ -1629,9 +1665,14 @@ impl Agent {
         let mut asked = false;
         let snapshots = (self.o.get_snapshots)();
         let mut failed: Vec<String> = Vec::new();
-        if let (true, Some(snapshots), false) = (truthy(&message["snapshot"]), &snapshots, truthy(&message["undone"])) {
+        // Lassen sich die Dateien nicht zurücksetzen (keine Sicherung mehr), sagt es die Rückfrage
+        let mut no_backup = !self.o.free && later > 0 && !truthy(&message["snapshot"]);
+        // Wurde diese Eingabe schon rückgängig gemacht, stimmen die Dateien nur, wenn danach nichts mehr kam: Spätere
+        // Aufträge haben sie wieder geändert, und auch die müssen zurück
+        if let (true, Some(snapshots), true) = (truthy(&message["snapshot"]), &snapshots, !truthy(&message["undone"]) || later > 0) {
             let snap = js_string(&message["snapshot"]);
             let d = snapshots.diff(&snap).await.ok(); // Sicherung gibt es nicht mehr: nur den Chat zurücknehmen
+            no_backup = d.is_none() && later > 0;
             let total = d.as_ref().map(|d| d.changed.len() + d.added.len() + d.removed.len()).unwrap_or(0);
             if let (Some(d), true) = (d, total > 0) {
                 let names: Vec<&String> = d.changed.iter().chain(&d.added).chain(&d.removed).collect();
@@ -1657,7 +1698,8 @@ impl Agent {
         if later > 0 && !asked {
             let answer = (self.confirm_fn())(
                 "Diese Nachricht bearbeiten?".to_string(),
-                format!("Die {} späteren Aufträge dieses Chats fallen dabei weg.", later),
+                format!("Die {} späteren Aufträge dieses Chats fallen dabei weg.{}", later,
+                    if no_backup { "\n\nDie Dateien bleiben, wie sie jetzt sind: Die Sicherung von damals gibt es nicht mehr." } else { "" }),
                 ConfirmOptions::default(),
             )
             .await;
@@ -1701,6 +1743,9 @@ impl Agent {
             let mut g = self.inner.lock();
             g.allowed.clear();
             g.reviewed_safe.clear();
+            g.looping = None; // Wechsel in einen anderen Chat beendet /loop (E96)
+            drop(g);
+            self.stop_review();
         }
         self.reset_modes();
         self.inner.lock().chat = blank();
@@ -1882,6 +1927,15 @@ impl Agent {
             let mut g = self.inner.lock();
             g.allowed.clear();
             g.reviewed_safe.clear();
+            // Wechsel in einen anderen Chat beendet /loop (E96); denselben Chat neu laden (Abgleich) nicht
+            let other = g.chat["id"] != id;
+            if other {
+                g.looping = None;
+            }
+            drop(g);
+            if other {
+                self.stop_review();
+            }
         }
         self.reset_modes();
         let Some(chat) = std::fs::read_to_string(self.chat_dir().join(format!("{id}.json"))).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|c| c["messages"].is_array()) else {
@@ -1895,6 +1949,7 @@ impl Agent {
     pub fn stop(&self) {
         // Stoppen beendet auch eine Wiederholung mit /loop
         self.inner.lock().looping = None;
+        self.stop_review();
         if let Some(c) = self.controller.lock().as_ref() {
             c.cancel();
         }
@@ -1917,6 +1972,13 @@ impl Agent {
         json!({ "ok": true })
     }
 
+    /// Laufende Prüfung mit /review anhalten (Stopp, Chatwechsel): Sonst fragte sie das Modell bis zu 10 Minuten weiter
+    fn stop_review(&self) {
+        if let Some(s) = self.reviewing.lock().take() {
+            s.cancel();
+        }
+    }
+
     pub fn stop_loop(&self) {
         self.inner.lock().looping = None;
         self.emit_changed();
@@ -1930,12 +1992,34 @@ impl Agent {
             match g.looping.as_mut() {
                 Some(l) if l.id == id && l.chat == chat => {
                     l.runs += 1;
-                    l.text.clone()
+                    Some(l.text.clone())
+                }
+                // In einem anderen Chat: Die Wiederholung ist zu Ende (E96), sonst stünde sie bei der Rückkehr als
+                // aktiv da, ohne je wieder zu laufen
+                Some(l) if l.id == id => {
+                    g.looping = None;
+                    None
                 }
                 _ => return,
             }
         };
-        self.send(&text, vec![], json!({}));
+        let started = text.as_ref().and_then(|t| self.begin(t, vec![], &json!({})));
+        match started {
+            Some((signal, index)) => {
+                let me = self.clone();
+                tokio::spawn(async move { me.work(signal, index).await });
+            }
+            None => {
+                // Der Lauf liess sich nicht starten: Wiederholung beenden statt still stehen bleiben
+                {
+                    let mut g = self.inner.lock();
+                    if g.looping.as_ref().is_some_and(|l| l.id == id) {
+                        g.looping = None;
+                    }
+                }
+                self.emit_changed();
+            }
+        }
     }
 
     /// Nach einem Auftrag: nächsten Lauf planen (gestoppt oder Fehler: Wiederholung aus)
@@ -2026,6 +2110,11 @@ impl Agent {
         if self.running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return None;
         }
+        // Hat genau jetzt ein Zurücknehmen begonnen, gilt es (siehe rewind_at)
+        if self.undoing() {
+            self.running.store(false, Ordering::SeqCst);
+            return None;
+        }
         if self.chat_title().is_empty() {
             let source = if text.is_empty() { attachments.iter().map(|a| js_string(&a["name"])).collect::<Vec<_>>().join(", ") } else { text.clone() };
             let mut g = self.inner.lock();
@@ -2064,6 +2153,8 @@ impl Agent {
             g.sub_done.clear();
             g.bg.clear();
             g.bg_sem = None;
+            // Sperren eines früheren Auftrags gelten nicht mehr (dessen Subagents sind fertig oder angehalten)
+            self.sub_locks.lock().clear();
             g.made_this_turn = HashSet::new();
             g.changed_turn = false;
             g.allowed_turn = HashSet::new();
@@ -2184,16 +2275,19 @@ impl Agent {
         if signal.is_cancelled() {
             self.notice("Gestoppt.");
         }
+        // Nichts läuft nach dem Auftrag weiter im Hintergrund (E110): Endet er ohne Schlussantwort (Fehler, Schrittlimit),
+        // arbeiten die Teilaufgaben zu Ende; nach «Stopp» halten sie an, das dauert einen Augenblick. Erst danach die
+        // geänderten Dateien festhalten, sonst fehlte, was sie zuletzt geschrieben haben.
+        if self.bg_open() && !signal.is_cancelled() {
+            let _ = self.wait_bg(&[], &signal).await;
+        }
+        self.drain_bg().await;
         let has_snapshot = truthy(&self.inner.lock().chat["messages"][index]["snapshot"]);
         if let (Some(s), true) = (&snapshots, has_snapshot) {
             self.record_changes(s, index).await;
         }
         // Zuerst das Signal dieses Auftrags weg, dann «arbeitet» aus: Sonst könnte ein Auftrag, der genau dazwischen
         // beginnt, sein eigenes Signal verlieren, und «Stoppen» täte nichts
-        // Nichts läuft nach dem Auftrag weiter im Hintergrund (E110)
-        if self.bg_open() {
-            let _ = self.wait_bg(&[], &signal).await;
-        }
         self.inner.lock().hooks = None;
         *self.controller.lock() = None;
         self.running.store(false, Ordering::SeqCst);
@@ -2519,6 +2613,7 @@ impl Agent {
                 }
             }
             let started = now_ms();
+            let mut bg_pending = false;
             if !helper_runs.contains_key(&id) && !decided.contains_key(&id) {
                 let mut ev = json!({ "type": "tool-start", "id": id, "name": name });
                 ev.as_object_mut().expect("Objekt").extend(describe_call(call));
@@ -2569,12 +2664,18 @@ impl Agent {
                 if let Some(d) = done {
                     r.display = Some(d.display.clone().unwrap_or(d.output.clone()));
                     r.summary = d.summary.clone();
+                } else {
+                    bg_pending = true;
                 }
                 r
             } else if name == WAIT_TOOL {
                 let titles: Vec<String> = serde_json::from_str::<Value>(if arguments.trim().is_empty() { "{}" } else { &arguments }).ok()
-                    .and_then(|a| a["titel"].as_array().map(|t| t.iter().map(|x| js_string(x).to_lowercase()).collect())).unwrap_or_default();
-                let text = self.wait_bg(&titles, signal).await;
+                    .and_then(|a| a["titel"].as_array().map(|t| t.iter().map(|x| js_string(x).trim().to_lowercase()).filter(|x| !x.is_empty()).collect())).unwrap_or_default();
+                let mut text = self.wait_bg(&titles, signal).await;
+                // Passt kein Titel (Tippfehler), aber es laufen noch welche: auf alle warten, statt «nichts offen» zu melden
+                if text.is_empty() && !titles.is_empty() && self.bg_open() {
+                    text = self.wait_bg(&[], signal).await;
+                }
                 if text.is_empty() { ToolResult::new(true, "Es laufen keine Teilaufgaben, und alle Berichte sind abgeholt.", "nichts offen") } else { ToolResult::new(true, text, "Berichte da") }
             } else if let Some(batch) = helper_runs.get(&id) {
                 batch.get(&id).await
@@ -2645,6 +2746,14 @@ impl Agent {
                 end["tasks"] = json!(t);
             }
             self.event(end);
+            // Wurde die Teilaufgabe fertig, bevor ihr Eintrag oben im Verlauf stand, fand `bg_finished` ihn nicht: jetzt
+            // nachtragen, sonst stünde dort für immer «läuft im Hintergrund»
+            if bg_pending {
+                let done = self.inner.lock().bg.iter().find(|b| b.id == id).and_then(|b| b.rx.borrow().clone());
+                if let Some(d) = done {
+                    self.bg_finished(&id, &d);
+                }
+            }
             if can_see && !result.images.is_empty() && result.view != Some(false) {
                 let detail = describe_call(call).get("detail").map(js_string).unwrap_or_default();
                 seen.push((format!("{name}({detail})"), result.images.clone()));
@@ -2751,7 +2860,9 @@ impl Agent {
             crate::hooks::FILE,
             hooks.describe()
         );
-        let answer = confirm("Hooks dieses Projekts ausführen?".into(), detail, ConfirmOptions::default()).await;
+        // Heikel: Die Datei kann das Modell geschrieben haben, und die Frage kommt von selbst zu Beginn eines Auftrags.
+        // Darum ist «Nein» vorgewählt.
+        let answer = confirm("Hooks dieses Projekts ausführen?".into(), detail, ConfirmOptions { danger: true, ..Default::default() }).await;
         if answer.ok {
             crate::hooks::trust(&folder, &hooks.hash);
             Some(hooks)
@@ -2766,8 +2877,11 @@ impl Agent {
     async fn run_hook(self: &Arc<Self>, id: &str, kind: &str, command: &str, signal: &Signal) -> (bool, String) {
         let args = json!({ "command": command, "wait": 300 }).to_string();
         let call = json!({ "id": id, "type": "function", "function": { "name": "run_command", "arguments": args } });
-        if self.approve_as(&call, signal, Some("Hook")).await != "yes" {
-            return (false, format!("[Hook {kind}] `{command}` wurde abgelehnt."));
+        let verdict = self.approve_as(&call, signal, Some("Hook")).await;
+        if verdict != "yes" {
+            // «Ablehnen mit Hinweis» (E92): Der Hinweis der Person geht an das Modell
+            let hint = verdict.strip_prefix("hint:").map(|h| format!(" Die Person schreibt dazu: {h}")).unwrap_or_default();
+            return (false, format!("[Hook {kind}] `{command}` wurde abgelehnt.{hint}"));
         }
         self.event(json!({ "type": "tool-progress", "id": id, "output": format!("Hook {kind}: {command} …") }));
         let r = self.run_plain_tool(id, "run_command", &args, signal, false, false, false).await;
@@ -2830,6 +2944,9 @@ impl Agent {
                 return Some(report);
             }
         }
+        // Gelaufen: erst wieder, wenn sich in diesem Auftrag nochmals etwas ändert (sonst liefen sie im Ziel-Modus bei
+        // jedem Anstoss erneut)
+        self.inner.lock().changed_turn = false;
         None
     }
 
@@ -3541,7 +3658,26 @@ impl Agent {
     fn start_bg(self: &Arc<Self>, approved: &[&Value], signal: &Signal) {
         let parallel = (self.o.get_parallel)().clamp(1, PARALLEL);
         let sem = { let mut g = self.inner.lock(); g.bg_sem.get_or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(parallel))).clone() };
+        // Prüfer, die sich gegenseitig prüfen sollen (A prüft B, B prüft A): Keiner darf auf den anderen warten, sonst
+        // stünden beide bis «Stopp». Sie melden dann, dass ihr Worker fehlt.
+        let chain: HashMap<String, String> = approved.iter().filter_map(|b| {
+            let a = call_args(b);
+            let (t, of) = (js_string(&a["titel"]).trim().to_lowercase(), js_string(&a["prueft"]).trim().to_lowercase());
+            (!of.is_empty() && of != t).then_some((t, of))
+        }).collect();
+        let circular = |start: &str| {
+            let mut at = start.to_string();
+            for _ in 0..chain.len() {
+                match chain.get(&at) {
+                    Some(next) if next == start => return true,
+                    Some(next) => at = next.clone(),
+                    None => return false,
+                }
+            }
+            false
+        };
         for (head, checkers, earlier) in self.sub_groups(approved) {
+            let wait_for = earlier.clone().filter(|_| !circular(&js_string(&call_args(&head)["titel"]).trim().to_lowercase()));
             let members: Vec<Value> = std::iter::once(head.clone()).chain(checkers.iter().cloned()).collect();
             let mut senders = HashMap::new();
             for m in &members {
@@ -3553,11 +3689,14 @@ impl Agent {
             let (me, sig, sem) = (self.clone(), signal.clone(), sem.clone());
             tokio::spawn(async move {
                 // Prüfer einer Arbeit, die selbst noch im Hintergrund läuft: zuerst auf sie warten
-                if let Some(of) = &earlier {
-                    let rx = me.inner.lock().bg.iter().find(|b| b.titel.to_lowercase() == *of).map(|b| b.rx.clone());
+                if let Some(of) = &wait_for {
+                    let rx = me.inner.lock().bg.iter().find(|b| b.titel.trim().to_lowercase() == *of).map(|b| b.rx.clone());
                     if let Some(mut rx) = rx {
                         while rx.borrow().is_none() && !sig.is_cancelled() {
-                            if rx.changed().await.is_err() { break; }
+                            tokio::select! {
+                                r = rx.changed() => if r.is_err() { break },
+                                _ = sig.cancelled() => break,
+                            }
                         }
                     }
                 }
@@ -3578,6 +3717,25 @@ impl Agent {
                 }
             });
         }
+    }
+
+    /// Warten, bis keine Teilaufgabe im Hintergrund mehr läuft (nach «Stopp» halten sie von selbst an). Höchstens
+    /// BG_DRAIN: Hängt eine doch, blockiert sie den Chat nicht.
+    async fn drain_bg(&self) {
+        let open: Vec<BgRun> = self.inner.lock().bg.iter().filter(|b| b.rx.borrow().is_none()).cloned().collect();
+        if open.is_empty() {
+            return;
+        }
+        let all = async {
+            for mut b in open {
+                while b.rx.borrow().is_none() {
+                    if b.rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            }
+        };
+        let _ = tokio::time::timeout(BG_DRAIN, all).await;
     }
 
     /// Eine Teilaufgabe im Hintergrund ist fertig: ihren Werkzeugeintrag nachtragen (Bericht in Karte und Verlauf)
@@ -3608,7 +3766,7 @@ impl Agent {
 
     /// Auf Teilaufgaben im Hintergrund warten (alle oder diese Titel, klein) und ihre Berichte zurückgeben
     async fn wait_bg(self: &Arc<Self>, titles: &[String], signal: &Signal) -> String {
-        let runs: Vec<BgRun> = self.inner.lock().bg.iter().filter(|b| !b.delivered && (titles.is_empty() || titles.contains(&b.titel.to_lowercase()))).cloned().collect();
+        let runs: Vec<BgRun> = self.inner.lock().bg.iter().filter(|b| !b.delivered && (titles.is_empty() || titles.contains(&b.titel.trim().to_lowercase()))).cloned().collect();
         if runs.is_empty() {
             return String::new();
         }
@@ -3674,7 +3832,15 @@ impl Agent {
             let done = self.inner.lock().sub_done.get(&of).cloned();
             let Some((worker, result)) = done else {
                 self.sub_finish(&hid, false, 0);
-                return vec![(hid, ToolResult::new(false, format!("«prueft»: Eine fertige Teilaufgabe «{of}» gibt es in diesem Auftrag nicht. Starte den Worker im selben Schritt wie den Prüfer."), "Worker fehlt"))];
+                // Gab es die Teilaufgabe, ging aber schon ihr Aufruf nicht (keine Dateien, unbekannter Typ)? Dann gibt es
+                // nichts zu prüfen, und «Worker fehlt» führte in die Irre.
+                let tried = self.inner.lock().subs.values().any(|r| js_string(&r["titel"]).trim().to_lowercase() == of && js_string(&r["prueft"]).is_empty());
+                let text = if tried {
+                    format!("«prueft»: Die Teilaufgabe «{of}» ist in diesem Auftrag nicht gelaufen (ihr Aufruf wurde abgelehnt), es gibt nichts zu prüfen. Starte sie zuerst richtig, dann den Prüfer.")
+                } else {
+                    format!("«prueft»: Eine fertige Teilaufgabe «{of}» gibt es in diesem Auftrag nicht. Starte den Worker im selben Schritt wie den Prüfer. Zwei Prüfer können sich nicht gegenseitig prüfen.")
+                };
+                return vec![(hid, ToolResult::new(false, text, "Worker fehlt"))];
             };
             let (_, checked) = self.check_loop(&worker, result, &head, signal).await;
             return vec![(hid, checked)];
@@ -3774,10 +3940,10 @@ impl Agent {
     }
 
     async fn run_helper_call(self: &Arc<Self>, call: &Value, signal: &Signal) -> ToolResult {
+        const FIXED: [&str; 9] = ["abgebrochen", "unbekannter Typ", "ohne Dateien", "Korrektur nicht möglich", "nur erkunden", "Worker fehlt", "ohne Auftrag", "kein Modell", "nicht erlaubt"];
         let mut result = self.run_helper_call_inner(call, signal).await;
         // Abgebrochen (Fehler bei ASK, ohne Ergebnis): automatisch ein zweiter Versuch, der dort weitermacht (E107).
         // Nicht bei «Stopp», bei Fehlern im Aufruf selbst (Typ, Dateien, Korrekturen) und nicht beim zweiten Versuch.
-        const FIXED: [&str; 9] = ["abgebrochen", "unbekannter Typ", "ohne Dateien", "Korrektur nicht möglich", "nur erkunden", "Worker fehlt", "ohne Auftrag", "kein Modell", "nicht erlaubt"];
         let id = js_string(&call["id"]);
         if !result.ok && !signal.is_cancelled() && call["function"]["name"] == SUBTASK && !id.contains("~w") && !FIXED.contains(&result.summary.as_str()) {
             let mut a = call_args(call);
@@ -3796,8 +3962,9 @@ impl Agent {
             let head = if second.ok { "[Im 2. Versuch fertig]" } else { "[Auch der 2. Versuch ist abgebrochen]" };
             result = ToolResult { output: format!("{head}\n{}", second.output), display: Some(format!("{head}\n{}", second.display.as_deref().unwrap_or(&second.output))), ..second };
         }
-        // Für Prüfer, die diese Arbeit später im Auftrag prüfen (E105)
-        if call["function"]["name"] == SUBTASK && result.ok {
+        // Für Prüfer, die diese Arbeit später im Auftrag prüfen (E105). Auch eine abgebrochene Arbeit: Der Prüfer sieht,
+        // was da ist, und gibt sie zur Korrektur zurück (E107). Nicht, wenn schon der Aufruf nicht ging.
+        if call["function"]["name"] == SUBTASK && (result.ok || !FIXED.contains(&result.summary.as_str())) {
             let key = js_string(&call_args(call)["titel"]).trim().to_lowercase();
             if !key.is_empty() && js_string(&call_args(call)["prueft"]).is_empty() {
                 self.inner.lock().sub_done.insert(key, (call.clone(), result.clone()));
@@ -3829,22 +3996,26 @@ impl Agent {
                 }
             }
             deps.report = true;
+            let files: Vec<String> = args["dateien"].as_array().map(|a| a.iter().map(js_string).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()).unwrap_or_default();
+            if writer {
+                // Umsetzen (E101): nur mit Dateien, nie im Planmodus, im Lernmodus oder im Abgabe-Check (alle nur lesend).
+                // Geprüft, bevor der Aufruf als Korrektur zählt: Ein falscher Aufruf verbraucht keine.
+                let read_only = self.read_only_mode();
+                if self.mode() == "plan" || read_only.is_some() {
+                    self.sub_finish(&id, false, 0);
+                    let wo = match read_only { Some("lernen") => "Lernmodus", Some(_) => "Abgabe-Check", None => "Planmodus" };
+                    return ToolResult::new(false, format!("Im {wo} gibt es nur «erkunden»; umsetzen geht hier nicht."), "nur erkunden");
+                }
+                if files.is_empty() || files.len() > 30 || !files.iter().all(|f| valid_pattern(f)) {
+                    self.sub_finish(&id, false, 0);
+                    return ToolResult::new(false, "«umsetzen» braucht «dateien»: die Pfade oder Muster (z. B. src/galerie/*), die der Subagent ändern darf, relativ zum Projekt, ohne «..», höchstens 30.", "ohne Dateien");
+                }
+            }
             if let Some(err) = self.sub_correction(&id, &args) {
                 self.sub_finish(&id, false, 0);
                 return ToolResult::new(false, err, "Korrektur nicht möglich");
             }
             if writer {
-                // Umsetzen (E101): nur mit Dateien, nie im Plan- oder Lernmodus
-                let learn = self.read_only_mode() == Some("lernen");
-                if self.mode() == "plan" || learn {
-                    self.sub_finish(&id, false, 0);
-                    return ToolResult::new(false, format!("Im {} gibt es nur «erkunden»; umsetzen geht hier nicht.", if learn { "Lernmodus" } else { "Planmodus" }), "nur erkunden");
-                }
-                let files: Vec<String> = args["dateien"].as_array().map(|a| a.iter().map(js_string).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()).unwrap_or_default();
-                if files.is_empty() || files.len() > 30 || !files.iter().all(|f| valid_pattern(f)) {
-                    self.sub_finish(&id, false, 0);
-                    return ToolResult::new(false, "«umsetzen» braucht «dateien»: die Pfade oder Muster (z. B. src/galerie/*), die der Subagent ändern darf, relativ zum Projekt, ohne «..», höchstens 30.", "ohne Dateien");
-                }
                 let base = deps.system.clone().unwrap_or_else(|| crate::helpers::helper_prompt(&deps.folder));
                 deps.system = Some(format!("{base}{}", implement_prompt(&files)));
                 let nr = self.inner.lock().subs.get(&id).and_then(|r| r["nr"].as_u64()).unwrap_or(0) as usize;
@@ -3867,8 +4038,10 @@ impl Agent {
                 let sid = id.clone();
                 deps.on_step = Some(Arc::new(move |step| me.sub_step(&sid, step)));
                 self.sub_status(&id, "arbeitet");
+                // Gibt die Sperre auch frei, wenn die Aufgabe mittendrin endet (Absturz, Abbruch der Aufgabe)
+                let unlock = SubUnlock(self.clone(), id.clone());
                 let result = run_helper(&raw, &deps).await;
-                self.sub_unlock(&id);
+                drop(unlock);
                 self.sub_finish(&id, result.ok, now_ms() - started);
                 return result;
             }
@@ -4000,7 +4173,8 @@ impl Agent {
         let args: Value = serde_json::from_str(if arguments.trim().is_empty() { "{}" } else { arguments }).unwrap_or_else(|_| json!({}));
         let path = norm_path(&js_string(&args["path"]));
         let writes = matches!(name, "write_file" | "edit_file");
-        if writes && !pats.iter().any(|p| path_matches(p, &path)) {
+        // Nur Pfade im Projekt ohne «..»: Sonst träfe «src/../geheim.txt» das Muster «src/» und landete ausserhalb davon
+        if writes && (!valid_pattern(&js_string(&args["path"])) || !pats.iter().any(|p| path_matches(p, &path))) {
             return ToolResult::new(false, format!("Nicht in deinen Dateien: {path}. Du darfst nur {} ändern. Nenne die nötige Änderung im Bericht unter «Offen».", pats.join(", ")), "nicht in deinen Dateien");
         }
         let call = json!({ "id": format!("{id}-{}", hex::encode(rand::random::<[u8; 3]>())), "type": "function", "function": { "name": name, "arguments": arguments } });
@@ -4079,8 +4253,12 @@ impl Agent {
         self.event(json!({ "type": "btw-start", "id": id, "question": question, "time": time, "kind": "review" }));
         let me = self.clone();
         let task = crate::modes::review_task(&request, &answer, &changes, &focus);
+        // Eine frühere Prüfung, die noch läuft, endet: Es zählt die neue
+        let signal = Signal::new();
+        if let Some(old) = self.reviewing.lock().replace(signal.clone()) {
+            old.cancel();
+        }
         tokio::spawn(async move {
-            let signal = Signal::new();
             let deps = me.helper_deps(&id, &signal, Some(crate::modes::with_folder(crate::modes::REVIEW_SYSTEM, &(me.o.get_folder)())));
             let args = json!({ "titel": "Unabhängige Prüfung", "auftrag": task }).to_string();
             let (answer, error) = match tokio::time::timeout(Duration::from_secs(600), run_helper(&args, &deps)).await {
@@ -4091,6 +4269,7 @@ impl Agent {
             if me.chat_id() != chat {
                 return;
             }
+            let (answer, error) = if signal.is_cancelled() { (String::new(), "Die Prüfung wurde angehalten.".to_string()) } else { (answer, error) };
             me.push(json!({ "role": "btw", "kind": "review", "id": id, "question": question, "answer": answer, "error": error, "time": time, "after": after }));
             me.save();
             me.event(json!({ "type": "btw-end", "id": id, "question": question, "time": time, "text": answer, "error": error, "kind": "review" }));
@@ -5650,6 +5829,8 @@ mod tests {
                 "start" => vec![call("w1", "write_file", json!({ "path": "start.html", "content": "<h1>Start</h1>" })), call("w2", "write_file", json!({ "path": "index.html", "content": "fremd" })), call("c1", "run_command", json!({ "command": "npm test" }))],
                 "galerie" => vec![call("g1", "write_file", json!({ "path": "galerie/a.html", "content": "<img>" })), call("c2", "run_command", json!({ "command": "npm test" }))],
                 t if t.starts_with("galerie2") => vec![call("g2", "write_file", json!({ "path": "galerie/b.html", "content": "<img>" }))],
+                // Versucht, über «..» aus seinem Ordner zu schreiben
+                "ausbruch" => vec![call("a1", "write_file", json!({ "path": "galerie/../geheim.txt", "content": "x" })), call("a2", "write_file", json!({ "path": "galerie\\..\\geheim2.txt", "content": "x" }))],
                 // Absprache (E105): der Worker schreibt erst unsicher, nach den Befunden sicher
                 t if t.starts_with("login") => vec![call("l1", "write_file", json!({ "path": "login.js", "content": if t.contains("# Befunde von") { "sicher" } else { "unsicher" } }))],
                 // Bricht beim ersten Mal ohne Ergebnis ab (leer, auch nach dem Nachfragen), der zweite Versuch klappt (E107)
@@ -5769,6 +5950,23 @@ mod tests {
         agent.run_turn("Untersuche", vec![], json!({})).await;
         let last = slow.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
         assert!(js_string(&last.messages.iter().find(|m| m["tool_call_id"] == "a").unwrap()["content"]).contains("Teil A erledigt"));
+    }
+
+    #[tokio::test]
+    async fn ask_code_zwei_pruefer_die_sich_gegenseitig_pruefen_blockieren_nicht() {
+        // Fehler kleiner Modelle: A prüft B und B prüft A. Im Hintergrund warteten beide aufeinander, bis «Stopp».
+        let check = |id: &str, t: &str, of: &str| call(id, "teilaufgabe", json!({ "titel": t, "auftrag": t, "typ": "erkunden", "prueft": of }));
+        let main = vec![completion("", vec![check("a", "Teil A", "Teil B"), check("b", "Teil B", "Teil A")]), completion("", vec![call("w", WAIT_TOOL, json!({ "titel": ["Gibt es nicht"] }))]), completion("Fertig.", vec![])];
+        let (agent, slow, _dir) = slow_agent(main);
+        tokio::time::timeout(Duration::from_secs(20), agent.run_turn("Prüft euch", vec![], json!({ "code": true }))).await.expect("der Auftrag endet von selbst");
+        let reqs: Vec<ChatRequest> = slow.requests.lock().iter().filter(|r| !is_helper(r)).cloned().collect();
+        // Der Titel beim Abwarten passt zu nichts: Die App wartet dann auf alle, statt «nichts offen» zu melden
+        let waited = js_string(&reqs[2].messages.iter().find(|m| m["tool_call_id"] == "w").unwrap()["content"]);
+        assert!(waited.contains("«Teil A»") && waited.contains("«Teil B»") && waited.contains("Zwei Prüfer können sich nicht gegenseitig prüfen"), "{waited}");
+        // Der Stand am Werkzeugeintrag stimmt, auch wenn die Teilaufgabe sofort fertig war
+        let shown = agent.transcript().as_array().unwrap().iter().find(|m| m["id"] == "a").cloned().unwrap();
+        assert_eq!(shown["ok"], false, "{shown}");
+        assert!(!js_string(&shown["summary"]).contains("läuft im Hintergrund"), "{shown}");
     }
 
     #[tokio::test]
@@ -5939,6 +6137,28 @@ mod tests {
         assert!(!dir2.path().join("start.html").exists());
         let last = crew2.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
         assert!(js_string(&last.messages.iter().find(|m| m["tool_call_id"] == "p").unwrap()["content"]).contains("Im Planmodus gibt es nur «erkunden»"));
+        // Abgabe-Check: ebenfalls nur lesend. Früher schrieb ein Subagent «umsetzen» dort Dateien.
+        let dir3 = tempfile::tempdir().unwrap();
+        let (_srv3, term3) = writing_terminal(dir3.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let (agent3, crew3, _e) = crew_agent(vec![completion("", vec![sub_call("a", "Start", "start", &["start.html"])]), completion("Bericht.", vec![])], &dir3, term3, |o| o.get_mode = Arc::new(|| "auto".into()));
+        agent3.run_turn("Prüfe meine Arbeit vor der Abgabe.", vec![], json!({ "check": "abgabe" })).await;
+        assert!(!dir3.path().join("start.html").exists(), "im Abgabe-Check ändert auch ein Subagent nichts");
+        let last = crew3.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
+        assert!(js_string(&last.messages.iter().find(|m| m["tool_call_id"] == "a").unwrap()["content"]).contains("Im Abgabe-Check gibt es nur «erkunden»"));
+    }
+
+    #[tokio::test]
+    async fn umsetzen_kommt_mit_punkt_punkt_nicht_aus_seinen_dateien() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_srv, term) = writing_terminal(dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))).await;
+        let (agent, crew, _e) = crew_agent(vec![completion("", vec![sub_call("s", "Galerie", "ausbruch", &["galerie/"])]), completion("Fertig.", vec![])], &dir, term, |o| o.get_mode = Arc::new(|| "auto".into()));
+        agent.run_turn("Bau die Galerie", vec![], json!({})).await;
+        assert!(!dir.path().join("geheim.txt").exists() && !dir.path().join("geheim2.txt").exists(), "«galerie/../x» liegt nicht in «galerie/»");
+        let tools: Vec<Value> = crew.requests.lock().iter().filter(|r| is_helper(r)).flat_map(|r| r.messages.clone()).filter(|m| m["role"] == "tool").collect();
+        for id in ["a1", "a2"] {
+            let m = tools.iter().find(|m| m["tool_call_id"] == id).unwrap();
+            assert!(js_string(&m["content"]).contains("Nicht in deinen Dateien"), "{m}");
+        }
     }
 
     #[tokio::test]
@@ -5952,6 +6172,29 @@ mod tests {
         let ev = events.lock().clone();
         assert!(ev.iter().any(|e| e["type"] == "phase" && e["phase"] == "gestoppt"), "{ev:?}");
         assert!(!fake.requests.lock().iter().any(|r| !is_helper(r) && r.messages.iter().any(|m| js_string(&m["content"]) == "nie")));
+        assert!(agent.pending_events().as_array().unwrap().iter().all(|e| e["type"] != "sub-sync"), "nach dem Auftrag steht der Stand im Verlauf");
+    }
+
+    #[tokio::test]
+    async fn laufende_subagents_stehen_im_stand_fuer_einen_neu_geoeffneten_chat() {
+        let two: Vec<ToolCall> = (1..=2).map(|n| call(&format!("s{n}"), "teilaufgabe", json!({ "titel": format!("Teil {n}"), "auftrag": "x" }))).collect();
+        let fake = helper_fake(vec![completion("", two), completion("nie", vec![])]);
+        let (agent, _folder, _events) = helper_agent(fake.clone(), |_| {});
+        let (a2, seen) = (agent.clone(), Arc::new(Mutex::new(Vec::new())));
+        let s2 = seen.clone();
+        tokio::spawn(async move {
+            // Mitten im Auftrag: wie die Oberfläche beim Öffnen des Chats
+            for _ in 0..200 {
+                let now = a2.pending_events().as_array().cloned().unwrap_or_default();
+                if now.iter().filter(|e| e["type"] == "sub-sync").count() == 2 { *s2.lock() = now; break; }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            a2.stop();
+        });
+        agent.run_turn("Los", vec![], json!({})).await;
+        let sync = seen.lock().clone();
+        assert_eq!(sync.len(), 2, "beide laufenden Subagents: {sync:?}");
+        assert!(sync[0]["id"] == "s1" && sync[0]["nr"] == 1 && sync[0]["titel"] == "Teil 1" && sync[1]["id"] == "s2", "{sync:?}");
     }
 
     #[tokio::test]
@@ -6453,5 +6696,31 @@ mod tests {
         assert!(t.agent.state()["loop"].is_null());
         tokio::time::sleep(Duration::from_secs(120)).await;
         assert_eq!(t.ask.requests().len(), 2, "nach /loop aus nicht mehr");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn loop_endet_mit_dem_wechsel_in_einen_anderen_chat() {
+        let t = make(Fake::new(vec![text("eins"), text("zwei")]), |_| {});
+        assert_eq!(t.agent.start_loop("Wie spät?", 60_000)["ok"], true);
+        for _ in 0..50 { tokio::task::yield_now().await; if !t.agent.running() && t.ask.requests().len() == 1 { break; } tokio::time::sleep(Duration::from_millis(1)).await; }
+        let first = t.agent.chat_id();
+        // Anderer Chat und zurück: Früher stand die Wiederholung danach als aktiv da, lief aber nie mehr
+        assert!(t.agent.new_chat());
+        assert!(t.agent.open(&first));
+        assert!(t.agent.state()["loop"].is_null(), "Wechsel beendet die Wiederholung");
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(t.ask.requests().len(), 1, "kein weiterer Lauf");
+    }
+
+    #[test]
+    fn zusammenfassung_behaelt_was_die_person_waehrend_der_arbeit_schrieb() {
+        let msgs = vec![
+            json!({ "role": "user", "content": "Bau die Auswertung mit Node" }),
+            json!({ "role": "user", "auto": true, "note": "steer", "steer": "Nimm Python statt Node", "content": "[Nachricht der Person, während du arbeitest] Nimm Python statt Node" }),
+            json!({ "role": "user", "auto": true, "content": "Arbeite am Ziel weiter." }),
+        ];
+        let text = compact_text(&msgs, 10_000);
+        assert!(text.contains("Person (während der Arbeit): Nimm Python statt Node"), "{text}");
+        assert!(!text.contains("Arbeite am Ziel weiter"), "andere automatische Nachrichten bleiben draussen");
     }
 }

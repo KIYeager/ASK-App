@@ -137,6 +137,10 @@ pub fn clean(input: &Value, now: i64) -> Result<Value> {
         t["letzterLauf"] = json!(l);
     }
     t["naechster"] = json!(next_run(&t, now));
+    // Kein Termin mehr (einmalig und schon vorbei): als aus zeigen, statt «an» und nie laufen
+    if t["naechster"].is_null() {
+        t["an"] = json!(false);
+    }
     Ok(t)
 }
 
@@ -170,11 +174,12 @@ pub fn parse_interval(text: &str) -> Option<i64> {
     let t = text.trim().to_lowercase();
     let (num, unit) = t.split_at(t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len()));
     let n: i64 = num.parse().ok()?;
+    // checked_mul: Eine absurd lange Zahl darf weder abstürzen noch als gültiger Takt durchgehen
     let ms = match unit.trim() {
-        "s" | "sek" | "sec" => n * 1000,
-        "" | "m" | "min" => n * 60_000,
-        "h" | "std" => n * 3_600_000,
-        "d" | "t" | "tag" | "tage" => n * 86_400_000,
+        "s" | "sek" | "sec" => n.checked_mul(1000)?,
+        "" | "m" | "min" => n.checked_mul(60_000)?,
+        "h" | "std" => n.checked_mul(3_600_000)?,
+        "d" | "t" | "tag" | "tage" => n.checked_mul(86_400_000)?,
         _ => return None,
     };
     (60_000..=7 * 86_400_000).contains(&ms).then_some(ms)

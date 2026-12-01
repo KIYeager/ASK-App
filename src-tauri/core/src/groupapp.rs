@@ -3,7 +3,7 @@
 
 use crate::app::{safe_folder_name, App};
 use crate::groups::{ask_prompt, mentions_ask, Groups, NoteStore};
-use crate::util::{js_string, str_of, take_chars};
+use crate::util::{js_string, str_of, take_chars, truthy};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -83,10 +83,21 @@ impl App {
         let project = folder.to_string_lossy().to_string();
         // Dokument: angeheftete Note suchen; fehlt sie (Gruppe im Browser angelegt), jetzt anlegen
         let mut note = str_of(&info, "note");
+        // Liess sich nicht nachsehen, ob die Gruppe schon ein Dokument hat (Netz, Überlast), wird keines angelegt: Sonst
+        // hätte die Gruppe nach einem einzigen Aussetzer zwei, und die Mitglieder schrieben in verschiedene
+        let mut unknown = false;
         if note.is_empty() {
-            note = api.find_note(id).await.ok().flatten().unwrap_or_default();
+            match api.find_note(id).await {
+                Ok(found) => note = found.unwrap_or_default(),
+                Err(e) => {
+                    unknown = true;
+                    info["fehler"] = json!(format!("Das Dokument der Gruppe liess sich gerade nicht suchen ({e}). Öffne die Gruppe später nochmals."));
+                }
+            }
         }
-        if note.is_empty() {
+        if unknown {
+            // ohne Dokument weiter; beim nächsten Öffnen wieder suchen
+        } else if note.is_empty() {
             let members: Vec<String> = api.members(id).await.unwrap_or_default().iter().map(|m| str_of(m, "id")).collect();
             let content = format!("# {name}\n\nGemeinsames Dokument der Gruppe.\n");
             match api.create_note(id, &name, &members, &content).await {
@@ -125,7 +136,8 @@ impl App {
     }
 
     /// `@ASK`: der Agent dieser App arbeitet im Ordner der Gruppe und schickt seine Antwort an alle
-    async fn ask_in_group(self: &Arc<Self>, id: &str, who: &str, text: &str) -> Result<(), String> {
+    /// Liefert die Kennung des Chats «Gruppe: …», in dem ASK arbeitet.
+    async fn ask_in_group(self: &Arc<Self>, id: &str, who: &str, text: &str) -> Result<String, String> {
         let (folder, info) = self.prepare_group(id).await?;
         let project = folder.to_string_lossy().to_string();
         let name = str_of(&info, "name");
@@ -142,14 +154,16 @@ impl App {
         let _ = write_info(&folder, &info2);
         // Nach dem Auftrag die Antwort in die Gruppe schicken (einmal)
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let armed = done.clone();
+        // Nur Antworten dieses Auftrags zählen: Der Chat «Gruppe: …» bleibt über viele Fragen derselbe
+        let from = a.messages().len();
         let (me, agent, gid) = (Arc::downgrade(self), Arc::downgrade(&a), id.to_string());
         a.events.on("event", move |e| {
             if e["type"] != "done" || done.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
             let (Some(app), Some(agent)) = (me.upgrade(), agent.upgrade()) else { return };
-            let answer = agent.messages().iter().rev().find(|m| m["role"] == "assistant" && !js_string(&m["content"]).trim().is_empty()).map(|m| js_string(&m["content"])).unwrap_or_default();
-            let text = if answer.trim().is_empty() { "ASK konnte gerade nicht antworten. Versucht es nochmals mit @ASK.".to_string() } else { answer };
+            let text = group_answer(&agent.messages(), from, truthy(&e["failed"]), truthy(&e["stopped"]));
             let gid = gid.clone();
             tokio::spawn(async move {
                 let _ = app.group_api().post(&gid, &format!("🤖 ASK: {}", take_chars(text.trim(), 7900)), json!({ "ask_antwort": true })).await;
@@ -157,12 +171,19 @@ impl App {
             });
         });
         a.send(&prompt, vec![], json!({}));
+        if a.messages().len() == from {
+            // Der Auftrag hat nicht begonnen (es wird gerade etwas zurückgesetzt): Sonst ginge die Antwort auf die nächste
+            // eigene Frage im Chat «Arbeit von ASK» ungefragt in die Gruppe
+            armed.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Err("ASK kann in dieser Gruppe gerade nicht antworten. Schreib @ASK gleich nochmals.".into());
+        }
         self.send("chat:groups-changed", Value::Null);
         self.push_state();
-        Ok(())
+        Ok(a.chat_id())
     }
 
     /// `Some(Ergebnis)` für die Kanäle dieses Moduls, sonst `None`
+    // (group_answer steht unten: Text, der nach einem @ASK in die Gruppe geht)
     pub(crate) async fn handle_groups(self: &Arc<Self>, channel: &str, a: &[Value]) -> Option<Result<Value, String>> {
         let api = self.group_api();
         let r = |res: anyhow::Result<Value>| res.unwrap_or_else(|e| fail(e.to_string()));
@@ -237,10 +258,12 @@ impl App {
                         let mut out = json!({ "ok": true, "message": m });
                         if mentions_ask(&text) {
                             let who = self.my_name().await;
-                            if let Err(e) = self.ask_in_group(&id, &who, &text).await {
-                                out["warnung"] = json!(e);
-                            } else {
-                                out["ask"] = json!(true);
+                            match self.ask_in_group(&id, &who, &text).await {
+                                Err(e) => out["warnung"] = json!(e),
+                                Ok(chat) => {
+                                    out["ask"] = json!(true);
+                                    out["chat"] = json!(chat); // für «Arbeit von ASK», ohne die Gruppe neu zu öffnen
+                                }
                             }
                         }
                         out
@@ -250,5 +273,43 @@ impl App {
             }
             _ => return None,
         }))
+    }
+}
+
+/// Was nach einem `@ASK` in die Gruppe geht: die letzte Antwort dieses Auftrags (Nachrichten ab `from`). Ist er
+/// gescheitert oder wurde er angehalten, ohne dass eine Antwort da ist, sagt die Nachricht das, statt eine ältere
+/// Antwort zu wiederholen.
+pub(crate) fn group_answer(messages: &[Value], from: usize, failed: bool, stopped: bool) -> String {
+    let answer = messages.iter().skip(from).rev()
+        .find(|m| m["role"] == "assistant" && !js_string(&m["content"]).trim().is_empty())
+        .map(|m| js_string(&m["content"])).unwrap_or_default();
+    if stopped {
+        return "ASK wurde angehalten und hat nicht fertig geantwortet. Fragt nochmals mit @ASK.".to_string();
+    }
+    if failed || answer.trim().is_empty() {
+        return "ASK konnte gerade nicht antworten. Versucht es nochmals mit @ASK.".to_string();
+    }
+    answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn antwort_in_die_gruppe_nur_aus_diesem_auftrag() {
+        let msgs = vec![
+            json!({ "role": "user", "content": "erste Frage" }),
+            json!({ "role": "assistant", "content": "Alte Antwort" }),
+            json!({ "role": "user", "content": "zweite Frage" }),
+            json!({ "role": "assistant", "content": "", "tool_calls": [] }),
+        ];
+        // Der zweite Auftrag scheitert ohne Antwort: nicht die alte Antwort nochmals schicken
+        assert!(group_answer(&msgs, 2, true, false).contains("konnte gerade nicht antworten"));
+        assert!(group_answer(&msgs, 2, false, false).contains("konnte gerade nicht antworten"));
+        assert!(group_answer(&msgs, 2, false, true).contains("angehalten"));
+        let mut ok = msgs.clone();
+        ok.push(json!({ "role": "assistant", "content": "Neue Antwort" }));
+        assert_eq!(group_answer(&ok, 2, false, false), "Neue Antwort");
     }
 }

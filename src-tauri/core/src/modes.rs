@@ -93,9 +93,14 @@ pub fn judge_task(goal: &str, summary: &str, answer: &str) -> String {
 /// das Ziel nicht endlos blockiert.
 pub fn judge_verdict(text: &str) -> (bool, String) {
     let t = text.trim();
-    let first = t.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().trim_matches(|c: char| c == '*' || c == '#' || c == ':').trim().to_uppercase();
-    if first.starts_with("NOCH NICHT") {
-        let reasons = t.lines().skip_while(|l| l.trim().is_empty()).skip(1).collect::<Vec<_>>().join("\n").trim().to_string();
+    let line = t.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    // Auch «NICHT ERREICHT», «**Urteil: NOCH NICHT**» oder ein Satz davor: Ein klares Nein darf nie als Ja gelten
+    let no = regex::Regex::new(r"(?i)noch\s+nicht|nicht\s+erreicht").ok().and_then(|r| r.find(line).map(|m| m.end()));
+    if let Some(end) = no {
+        // Gründe: der Rest der ersten Zeile und alles danach
+        let same_line = line[end..].trim_start_matches(|c: char| c.is_whitespace() || "*:.,-–—#".contains(c)).trim_end_matches(['*', ' ']);
+        let rest = t.lines().skip_while(|l| l.trim().is_empty()).skip(1).collect::<Vec<_>>().join("\n");
+        let reasons = format!("{same_line}\n{rest}").trim().to_string();
         return (false, if reasons.is_empty() { "Der Prüfer hat keine Gründe genannt.".into() } else { reasons });
     }
     (true, String::new())
@@ -114,6 +119,13 @@ mod tests {
         assert!(why.contains("Test fehlt"));
         assert!(judge_verdict("weiss nicht").0, "Unklares gilt als erreicht");
         assert!(!judge_verdict("\n\nNoch nicht:\n- x").0);
+        // Andere Wortwahl kleiner Modelle: ein klares Nein bleibt ein Nein, die Gründe der ersten Zeile bleiben
+        for no in ["NICHT ERREICHT\n- x", "**Urteil: NOCH NICHT**\n- x", "Ich habe geprüft: noch nicht.\n- x", "Größe geprüft, Urteil: Nicht erreicht\n- x"] {
+            assert!(!judge_verdict(no).0, "{no}");
+        }
+        assert_eq!(judge_verdict("NOCH NICHT: Test fehlt in a.py").1, "Test fehlt in a.py");
+        assert_eq!(judge_verdict("NOCH NICHT").1, "Der Prüfer hat keine Gründe genannt.");
+        assert!(judge_verdict("ERREICHT. Nichts fehlt.").0);
     }
 
     #[test]

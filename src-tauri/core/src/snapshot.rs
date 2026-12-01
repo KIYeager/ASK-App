@@ -418,8 +418,19 @@ impl Snapshots {
             if stand.skipped.contains(&rel) {
                 bail!("Diese Datei war zu gross oder gesperrt und ist nicht gesichert.");
             }
+            // Was die Sicherung nie enthält (.git, .ask, node_modules …), sähe aus wie «neu seit dem Auftrag» und würde
+            // gelöscht. Solche Pfade setzt niemand zurück.
+            if SKIP.is_match(&rel) {
+                bail!("Diese Datei gehört nicht zur Sicherung und lässt sich nicht zurücksetzen.");
+            }
             let target = safe_join(&this.root, &rel)?;
-            match stand.files.get(&rel) {
+            // Windows unterscheidet Gross und Klein nicht: «Readme.md» ist dieselbe Datei wie «README.md» in der
+            // Sicherung und wird zurückgeholt, nicht als neue Datei gelöscht
+            let saved = stand.files.get(&rel).or_else(|| {
+                let low = rel.to_lowercase();
+                stand.files.iter().find(|(k, _)| k.to_lowercase() == low).map(|(_, v)| v)
+            });
+            match saved {
                 Some(file) => {
                     if let Some(parent) = target.parent() {
                         std::fs::create_dir_all(parent)?;
@@ -775,5 +786,17 @@ mod tests {
         snaps.restore_file(&stand.id, "sub/c.txt").await.unwrap();
         assert!(!f.exists("sub/c.txt") && !f.exists("sub"));
         assert!(snaps.restore_file(&stand.id, "../x").await.is_err());
+        // Was nie gesichert wird, ist nicht «neu»: nicht löschen
+        f.write(".git/config", "[core]");
+        f.write("node_modules/x/index.js", "x");
+        f.write(".ask/chats/c1.json", "{}");
+        for rel in [".git/config", "node_modules/x/index.js", ".ask/chats/c1.json", ".GIT/config"] {
+            assert!(snaps.restore_file(&stand.id, rel).await.is_err(), "{rel}");
+        }
+        assert!(f.exists(".git/config") && f.exists("node_modules/x/index.js") && f.exists(".ask/chats/c1.json"));
+        // Andere Gross- und Kleinschreibung (Windows): dieselbe Datei wird zurückgeholt, nicht gelöscht
+        f.write("b.txt", "nochmals neu");
+        snaps.restore_file(&stand.id, "B.TXT").await.unwrap();
+        assert!(f.exists("b.txt") || f.exists("B.TXT"), "nicht als «neue Datei» gelöscht");
     }
 }

@@ -230,6 +230,16 @@ export function applyEvent(model, ev) {
       const p = parentOf(model, ev.id);
       return p < 0 ? model : update(model, p, (e) => ({ sub: { ...e.sub, weitere: { ...(e.sub.weitere || {}), [ev.id]: sub } } }));
     }
+    // Stand eines laufenden Subagents, wenn der Chat mitten im Auftrag geöffnet wird: Im Verlauf steht er erst am Ende.
+    // Ohne das fehlten die Karten, und alle weiteren Ereignisse (Status, Schritte) fänden nichts zum Ändern.
+    case 'sub-sync': {
+      const { type: _type, id, ...rec } = ev;
+      const sub = savedSub(rec);
+      const i = findIndex(model, (e) => e.k === 'tool' && e.id === id);
+      if (i >= 0) return update(model, i, (e) => ({ sub: { ...sub, ...(e.sub?.weitere ? { weitere: e.sub.weitere } : {}) } }));
+      const p = parentOf(model, id);
+      return p < 0 ? model : update(model, p, (e) => ({ sub: { ...e.sub, weitere: { ...(e.sub.weitere || {}), [id]: sub } } }));
+    }
     case 'sub-status': return updateSub(model, ev.id, (sub) => {
       const status = ev.status || sub.status;
       return { status, wartetAuf: status === 'wartet' ? ev.wartetAuf || sub.wartetAuf || '' : '',
@@ -378,7 +388,10 @@ export function agentsOf(model, running = false) {
     return a ? a.nr : 0;
   };
   const phaseNow = model.phase && model.phase.turn === turnKey ? model.phase.name : null;
-  const phase = phaseNow || (running ? 'abarbeiten' : agents.some((a) => a.status === 'fehler') && !agents.some((a) => a.status === 'fertig') ? 'gestoppt' : 'fertig');
+  // «Läuft» gilt nur für den letzten Auftrag: Arbeitet ASK schon an einer späteren Eingabe ohne Subagents, sind die
+  // Agents von vorhin fertig und nicht wieder «am Abarbeiten»
+  const last = end + 1 >= model.entries.length;
+  const phase = phaseNow || (running && last ? 'abarbeiten' : agents.some((a) => a.status === 'fehler') && !agents.some((a) => a.status === 'fertig') ? 'gestoppt' : 'fertig');
   const text = (t) => (typeof t === 'string' ? t : t.titel ?? t.text ?? '');
   return { phase, tasks: tasks.map((t) => ({ text: text(t), done: t.status === 'erledigt', status: t.status || 'offen', agent: owner(text(t)) })), agents };
 }
@@ -635,9 +648,19 @@ export function workflowOf(data) {
     });
     return { key: l.key, worker, checks };
   });
-  // Verlauf: wer wem was gegeben hat, in der Reihenfolge der Agents
+  // Verlauf: wer wem was gegeben hat, in der Reihenfolge, in der die Agents zu arbeiten begonnen haben. Ihre Nummer
+  // bekommen alle eines Schritts gleich zu Beginn; ein Reviewer, der erst nach der Absprache mit Security drankommt,
+  // stünde nach Nummer mitten in dieser Absprache. Wer noch wartet, steht am Schluss.
   const log = [];
-  for (const a of agents) {
+  // Fehlt der Beginn (sofort abgelehnt, älterer Chat), bleibt der Agent hinter denen mit kleinerer Nummer.
+  const began = new Map();
+  let latest = 0;
+  for (const a of [...agents].sort((x, y) => x.nr - y.nr)) {
+    if (a.start) latest = Math.max(latest, a.start);
+    began.set(a.id, a.start || (a.status === 'wartet' ? Infinity : latest));
+  }
+  const byStart = [...agents].sort((a, b) => (began.get(a.id) === began.get(b.id) ? a.nr - b.nr : began.get(a.id) - began.get(b.id)));
+  for (const a of byStart) {
     const t = baseTitle(a.titel);
     if (a.prueft) {
       const w = `«${baseTitle(a.prueft)}»`;

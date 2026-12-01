@@ -53,6 +53,10 @@ function FileMenu({ menu, onClose, onOpen, onPreview, onMention, onShow, onRenam
 function NameInput({ initial, label, onDone }) {
   const [v, setV] = useState(initial);
   const ref = useRef(null);
+  // Nur einmal melden: Nach Enter oder Esc verschwindet das Feld, und das löst noch ein «blur» aus. Ohne das würde
+  // nach Esc trotzdem umbenannt oder nach Enter ein zweites Mal.
+  const done = useRef(false);
+  const finish = (value) => { if (done.current) return; done.current = true; onDone(value); };
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -63,8 +67,8 @@ function NameInput({ initial, label, onDone }) {
   return (
     <input ref={ref} className="ex-rename" value={v} aria-label={label} spellCheck={false}
       onChange={(e) => setV(e.target.value)} onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') onDone(v.trim()); if (e.key === 'Escape') onDone(null); }}
-      onBlur={() => onDone(v.trim())} />
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') finish(v.trim()); if (e.key === 'Escape') finish(null); }}
+      onBlur={() => finish(v.trim())} />
   );
 }
 
@@ -459,9 +463,10 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
         ) : null}
         {tab === 'browser' ? <BrowserTab browser={browser} active={browserActive} onClose={onBrowserClose} onBig={onBrowserBig} big={browserBig}
           servers={servers} root={free ? '' : root} notice={notice} /> : null}
-        {tab === 'agents' ? <AgentsPane data={agents} running={running} /> : null}
-        {tab === 'aenderungen' ? <ChangesPane data={changes} notice={notice} running={running} onAsk={code.onAsk} onReview={code.onReview} /> : null}
-        {tab === 'terminal' ? <TerminalPane commands={commands || []} servers={servers} notice={notice} onAsk={code.onAsk} onCompose={code.onCompose} /> : null}
+        {/* key: Was aufgeklappt oder gerade zurückgesetzt ist, gehört zu einem Chat und wandert nicht in den nächsten */}
+        {tab === 'agents' ? <AgentsPane key={code.chatId || 'chat'} data={agents} running={running} /> : null}
+        {tab === 'aenderungen' ? <ChangesPane key={code.chatId || 'chat'} data={changes} notice={notice} running={running} onAsk={code.onAsk} onReview={code.onReview} onChanged={code.onReload} /> : null}
+        {tab === 'terminal' ? <TerminalPane key={code.chatId || 'chat'} commands={commands || []} servers={servers} notice={notice} onAsk={code.onAsk} onCompose={code.onCompose} /> : null}
         {tab === 'docs' ? <DocsPane root={root} free={free} files={files} running={running} notice={notice} {...docs} /> : null}
         {tab === 'github' && !free ? <GithubPane root={root} files={files} running={running} dialogOpen={dialogOpen} onConnect={onGithub} /> : null}
         {modPanels.filter((p) => tab === `mod:${p.key}`).map((p) => <ModPanel key={p.key} el={p.el} />)}

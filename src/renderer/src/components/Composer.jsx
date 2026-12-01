@@ -466,6 +466,8 @@ const Composer = forwardRef(function Composer(props, ref) {
     focus: () => input.current?.focus(),
     setText: (t) => { setText(t); setTimeout(() => { input.current?.focus(); autosize(); }, 0); },
     getText: () => input.current?.value ?? '',
+    // Text für einen Chat, der gerade nicht offen ist: in seinen Entwurf, er steht beim nächsten Öffnen im Eingabefeld
+    keepFor: (chat, t) => stash(chat, { text: t, pending: [], kept: [] }), // stash fügt es zu einem vorhandenen Entwurf
     addFiles: (list) => addFiles(list),
     toggleTodo: () => toggleTodo(),
     // Text und Anhänge zurück ins Eingabefeld (zurückgenommene Eingabe, Senden fehlgeschlagen)
@@ -681,7 +683,8 @@ const Composer = forwardRef(function Composer(props, ref) {
     }
     // «Senden mit Ctrl+Enter» (E97): dann macht Enter eine neue Zeile
     const ctrlSend = state?.prefs?.sendKey === 'ctrl';
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!ctrlSend || e.ctrlKey || e.metaKey)) {
+    // Alt+Enter (einreihen) und Enter im Menü der /-Befehle gelten auch dann
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!ctrlSend || e.ctrlKey || e.metaKey || e.altKey || slashMatches.length > 0)) {
       e.preventDefault();
       submit(e.altKey);
       return;
@@ -725,12 +728,14 @@ const Composer = forwardRef(function Composer(props, ref) {
   const placeholder = dropping ? 'Loslassen, um die Dateien anzuhängen'
     : answering ? 'Antworte auf die Frage von ASK …'
     : pendingApproval ? 'ASK wartet oben auf deine Entscheidung …'
-    : running ? 'Enter: ASK beim nächsten Schritt Bescheid geben · Alt+Enter: nach dem Auftrag senden · Esc stoppt'
+    : running ? `${state?.prefs?.sendKey === 'ctrl' ? 'Ctrl+Enter' : 'Enter'}: ASK beim nächsten Schritt Bescheid geben · Alt+Enter: nach dem Auftrag senden · Esc stoppt`
     : (block || (free ? 'Frag ASK etwas …' : mode === 'plan' ? 'Was soll ASK planen? …' : 'Auftrag beschreiben · @ für Dateien'));
   const sendDisabled = answering ? !text.trim() : (!running && !!block);
   const ctxKnown = context?.limit > 0;
   const [ctxOpen, setCtxOpen] = useState(false);
   const ctxRef = useRef(null);
+  // Anderer Chat (auch per Tastatur): Das Fenster zeigte sonst weiter die Zahlen des vorherigen
+  useEffect(() => { setCtxOpen(false); }, [chatId]);
   useEffect(() => {
     if (!ctxOpen) return undefined;
     const close = (e) => { if (!ctxRef.current?.contains(e.target)) setCtxOpen(false); };

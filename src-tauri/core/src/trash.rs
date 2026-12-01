@@ -60,7 +60,8 @@ impl Trash {
             bail!("Ungültiger Chat.");
         }
         let file = chat_dir.join(format!("{id}.json"));
-        let chat: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+        // Auch eine beschädigte Chat-Datei lässt sich löschen (dann ohne Titel); nur fehlen darf sie nicht
+        let chat: Value = serde_json::from_str(&std::fs::read_to_string(&file)?).unwrap_or(Value::Null);
         let at = now_ms();
         let key = format!("{at}_{id}");
         let target = self.dir.join(&key);

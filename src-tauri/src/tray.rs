@@ -40,10 +40,11 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
-/// Symbol im Infobereich anlegen (einmal)
-pub fn ensure(app: &AppHandle) {
+/// Symbol im Infobereich anlegen (einmal). false: Es liess sich nicht anlegen; dann darf sich das Fenster nie
+/// verstecken, sonst wäre ASK unsichtbar und nur über einen zweiten Start zu erreichen.
+pub fn ensure(app: &AppHandle) -> bool {
     if app.tray_by_id(ID).is_some() {
-        return;
+        return true;
     }
     let build = || -> tauri::Result<()> {
         let open = MenuItem::with_id(app, "open", "ASK öffnen", true, None::<&str>)?;
@@ -66,7 +67,7 @@ pub fn ensure(app: &AppHandle) {
         .build(app)?;
         Ok(())
     };
-    let _ = build();
+    build().is_ok()
 }
 
 /// Kreuz im Hintergrundmodus: Fenster verstecken statt schliessen. true: erledigt (nicht schliessen).
@@ -74,7 +75,9 @@ pub fn hide_instead_of_close(app: &AppHandle) -> bool {
     if !enabled() || crate::host::QUITTING.load(Ordering::SeqCst) {
         return false;
     }
-    ensure(app);
+    if !ensure(app) {
+        return false;
+    }
     if let Some(w) = app.get_window(views::MAIN) {
         let _ = w.hide();
     }

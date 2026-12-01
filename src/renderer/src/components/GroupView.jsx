@@ -13,7 +13,7 @@ const dayTime = (t) => {
   return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString('de-CH', { day: 'numeric', month: 'numeric' })} ${time}`;
 };
 
-export default function GroupView({ group, models = [], onModel, onDoc, onMembers, onAskChat, onAsked, notice }) {
+export default function GroupView({ group, models = [], onModel, onDoc, onMembers, onAskChat, onAsked, onSeen, notice }) {
   const [messages, setMessages] = useState(null);
   const [me, setMe] = useState('');
   const [text, setText] = useState('');
@@ -28,6 +28,9 @@ export default function GroupView({ group, models = [], onModel, onDoc, onMember
     if (!r?.ok) { setError(r?.reason || 'Die Nachrichten lassen sich gerade nicht laden.'); return; }
     setError('');
     setMe(r.me || '');
+    // Was hier steht, ist gelesen (für die Zahl in der Seitenleiste)
+    const newest = Math.max(0, ...(r.messages || []).map((m) => Number(m.time) || 0));
+    if (newest) onSeen?.(newest);
     setMessages((old) => {
       const next = r.messages || [];
       // Antwort von ASK angekommen: «ASK arbeitet» weg
@@ -56,7 +59,7 @@ export default function GroupView({ group, models = [], onModel, onDoc, onMember
     if (!r?.ok) { notice?.(r?.reason || 'Senden ging nicht.'); return; }
     setText('');
     atEnd.current = true;
-    if (r.ask) { setAsking(true); onAsked?.(); }
+    if (r.ask) { setAsking(true); onAsked?.(r.chat || ''); }
     if (r.warnung) notice?.(r.warnung);
     load();
   };
