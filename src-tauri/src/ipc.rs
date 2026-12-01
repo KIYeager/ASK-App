@@ -52,6 +52,17 @@ pub async fn ipc(channel: String, args: Vec<Value>) -> Result<Value, String> {
             return Ok(Value::Bool(!url.is_empty() && crate::askview::open_login(&url)));
         }
         "browser:show" => { v.ensure_browser(); }
+        // HTML-Datei des Projekts im Browser der App (E115): der Kern prüft den Pfad, Links bleiben im Projektordner
+        "browser:file" => {
+            let r = s.core().handle("file:browser", args).await?;
+            if r["ok"] == Value::Bool(true) {
+                *v.browser_file_root.lock() = ask_core::util::js_string(&r["root"]);
+                if let (Some(wv), Ok(u)) = (v.ensure_browser(), url::Url::parse(&ask_core::util::js_string(&r["url"]))) {
+                    let _ = wv.navigate(u);
+                }
+            }
+            return Ok(r);
+        }
         "browser:go" => {
             let target = browser_address(&ask_core::util::js_string(&arg(0)));
             if let (Some(wv), Ok(u)) = (v.ensure_browser(), url::Url::parse(&target)) {

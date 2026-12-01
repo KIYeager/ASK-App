@@ -17,6 +17,7 @@ import GroupView from './components/GroupView.jsx';
 import { HOOKS_PROMPT, agentsOf, applyEvent, buildTurns, changesOf, commandsOf, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
+import { typeToFocus } from './lib/typeToFocus.mjs';
 import { emitMod, fillTemplate, loadMods, modCommandFor, modsChanged, setModHost, takeDialogAfterReload, useMods } from './lib/mods.js';
 
 // Knöpfe des Fensters (ohne Rahmen von Windows, ENTSCHEIDE E73): minimieren, maximieren, schliessen
@@ -831,7 +832,16 @@ export default function App() {
   // ---------- Tastatur ----------
 
   useEffect(() => {
+    // «Öffnen» bei HTML oder einem Server (E115): Reiter «Browser» zeigen
+    const showBrowser = () => { setTab('browser'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); };
+    window.addEventListener('ask:show-browser', showBrowser);
     const onKey = (e) => {
+      // Lostippen (E115): nach Scrollen oder einem Klick im Chat einfach weiterschreiben; Tab ohne Auswahl ins Eingabefeld
+      const blocked = !composer.current || !!dialogName || !!needsLogin || !!uiMenu || !!finding || !!switching
+        || !!document.querySelector('.overlay, .tour, .popover, .app-ask-overlay');
+      const go = typeToFocus(e, document.activeElement, document.body, blocked);
+      if (go === 'type') { e.preventDefault(); composer.current.typeChar(e.key); return; }
+      if (go === 'tab') { e.preventDefault(); composer.current.focus(); return; }
       if (!state) return; // noch am Starten
       const k = e.key.toLowerCase();
       if (e.ctrlKey && !e.shiftKey && !e.altKey && k === 't') { e.preventDefault(); composer.current?.toggleTodo(); }
@@ -867,7 +877,7 @@ export default function App() {
       }
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => { document.removeEventListener('keydown', onKey); window.removeEventListener('ask:show-browser', showBrowser); };
   });
 
   // ---------- Scrollen: der Ansicht folgen, bis die Person hochscrollt ----------

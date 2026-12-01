@@ -158,6 +158,8 @@ Skills erscheinen ebenfalls als `/name` (zum Beispiel `/code-erklaeren`), ebenso
 
 ## 7. Tastenkombinationen
 
+**Einfach weitertippen:** Nach dem Scrollen oder einem Klick im Chat landen getippte Buchstaben direkt im Eingabefeld; Tab springt dorthin, wenn nichts gewählt ist. Beim Start ist das Eingabefeld gleich bereit.
+
 | Gruppe | Kürzel | Wirkung |
 |---|---|---|
 | Chats | Ctrl+N | Neuer Chat |
@@ -235,6 +237,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 ## 9. Dateien, Vorschau, Browser, Server, GitHub
 
 - **Dateien** (rechts): Inhalt des Projekts wie im Explorer, live. Spalten Name, Geändert, Grösse sortieren. Was der letzte Auftrag angelegt oder geändert hat, ist «neu» bzw. «geändert» markiert, Gelöschtes durchgestrichen. Suche oben findet Dateien im ganzen Projekt. Ein Klick auf eine Datei zeigt unten «Öffnen», «Vorschau», «Im Chat erwähnen»; Rechtsklick dazu «Im Explorer zeigen». Dateien aus dem Windows-Explorer in diesen Bereich ziehen kopiert sie ins Projekt; in den Chat gezogen werden sie Anhänge.
+- **Öffnen bei HTML**: öffnet die Seite im Browser von ASK (auch in ASK Code, Reiter «Browser»); «Im Standardbrowser» öffnet sie in Chrome oder Edge. Andere Dateien öffnen mit dem Programm von Windows.
 - **Vorschau**: zeigt Text, Bilder und PDF. Word, Excel und PowerPoint zeigt sie als PDF, wenn Office installiert ist; ⤢ vergrössert. Programme und Skripte (`.bat`, `.exe`, `.lnk` …) öffnet ASK nur nach einer Rückfrage.
 - **Docs** (rechts): Dokumente, die ASK schreibt und die Person weiterbearbeitet, wie Docs in Claude. Ein Doc ist eine Markdown-Datei in `docs/` des Projekts (in Chats ohne Projekt bei diesen Chats) und kommt in die Sicherung für «Rückgängig». Oben die Liste mit «Neues Doc»; ein Klick öffnet ein Doc im Editor wie Word: Absatzart (Text, Titel, Überschrift, Unterüberschrift, Zitat, Code), F (fett), K (kursiv), S (durchgestrichen), Aufzählung, nummerierte Liste, Link (Ctrl+K), Tabelle, Trennlinie. Gespeichert wird von selbst nach einer kurzen Pause (Ctrl+S sofort). Schreibt ASK am Doc, steht «ASK schreibt»; hat die Person gleichzeitig getippt, wählt sie «Fassung von ASK zeigen» oder «Meine behalten». Kommentare: Text markieren, «Kommentar», Text eingeben, «An ASK senden» (oder «Nur notieren»); ASK ändert die Stelle und antwortet im Kommentar; «Erledigt» blendet ihn aus. Der Pfeil oben rechts speichert als Word (.docx), PDF (braucht Word) oder Markdown; der Papierkorb löscht das Doc. Ein Doc in einer Antwort von ASK öffnet sich mit einem Klick im Reiter «Docs».
   - **Anstreichen:** Text markieren, dann Rechtsklick: «Erklären» (ASK antwortet im Kommentar), «Grafik dazu» (ASK fügt ein Diagramm oder Bild ein), «Einfacher», «Beispiel», «Bitte an ASK …» (eigener Wunsch), «Anstreichen» → Gelb, Grün, Blau, Rot, dazu Ausschneiden und Kopieren. Ohne Markierung zeigt der Rechtsklick das normale Menü (Einfügen, Rechtschreibung). Oben in der Leiste des Docs: «Anstreichen» (streicht mit der zuletzt gewählten Farbe an; der Pfeil daneben wählt die Farbe), «ASK ▾» (dieselben Bitten) und die Sprechblase (Kommentar schreiben). Der Stern oben («Feedback von ASK») bittet ASK um Vorschläge als Kommentare. Bilder im Doc kommen beim Speichern als Word mit.

@@ -163,6 +163,7 @@ export function install() {
   serverOutput: (id) => call('servers:output', id),
   browserShow: () => call('browser:show'),
   browserGo: (text) => call('browser:go', text),
+  browserFile: (rel) => call('browser:file', rel),
   browserBack: () => call('browser:back'),
   browserForward: () => call('browser:forward'),
   browserClear: () => call('browser:clear'),

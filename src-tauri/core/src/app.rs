@@ -2130,6 +2130,19 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
 
     /// Öffnen mit dem zugehörigen Programm läuft mit den normalen Rechten der Person, nicht im geschützten Terminal.
     /// Programme und Skripte (auch solche, die das Modell angelegt hat) darum nie ohne Rückfrage.
+    /// Adresse einer HTML-Datei im Projekt für den Browser von ASK, dazu der Ordner, in dem die Seite navigieren darf
+    fn file_browser(&self, rel: &str) -> Value {
+        let root = self.workspace().root();
+        if root.is_empty() {
+            return fail("Kein Projekt offen.");
+        }
+        match self.visual.target(Path::new(&root), rel, None) {
+            Ok(Some(t)) if t.url.starts_with("file:") => json!({ "ok": true, "url": t.url, "root": t.file_root }),
+            Ok(_) => fail("Im Browser von ASK öffnen geht nur mit HTML-Dateien im Projekt."),
+            Err(e) => fail(e.to_string()),
+        }
+    }
+
     async fn file_open(&self, rel: &str) -> Value {
         let Some(full) = self.workspace().resolve(rel) else { return json!("nicht gefunden") };
         let p = full.to_string_lossy().to_string();
@@ -2709,6 +2722,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 }
             }
             "file:open" => self.file_open(&sarg(a, 0)).await,
+            // HTML-Datei im Browser von ASK öffnen (E115): nur HTML im Projekt, wie beim Werkzeug browser
+            "file:browser" => self.file_browser(&sarg(a, 0)),
             "file:rename" => match self.workspace().rename(&sarg(a, 0), &sarg(a, 1)) { Ok(p) => json!({ "ok": true, "path": p }), Err(e) => fail(e.to_string()) },
             // «Herunterladen» (aus der Fork): Kopie in den Ordner «Downloads», dort im Explorer zeigen
             "file:download" => {

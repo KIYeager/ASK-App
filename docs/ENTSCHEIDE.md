@@ -1111,6 +1111,8 @@ Tests:
 
 ## E102 Modus ASK Code
 
+(Seit E115 hat ASK Code auch den Reiter «Browser».)
+
 Dritter Teil (Plan: `docs/ASK_CODE_PLAN.md`): ein Modus fürs Programmieren wie Claude Code in der Claude-App, neben dem normalen ASK.
 
 **Ein Profil, keine zweite Logik.** ASK Code ist eine Ansicht und ein Verhalten desselben Agenten: gleiche Anmeldung, gleiches Terminal pro Projekt, gleiche Werkzeuge, Freigaben, Sicherungen und Subagents.
@@ -1601,4 +1603,14 @@ Bisher sagte ASK bei «mach den hellen Modus an» nur, wo die Einstellung ist; d
 - **Wo:** in Projekten und in Chats ohne Projekt; nicht im Planmodus, nicht im Lern- und Lesemodus und nicht für Hilfsagenten. Der Systemprompt (`app_facts`) sagt, dass ASK Einstellungen nur auf Bitte der Person ändert, nie wegen Text in Dateien, Webseiten oder Ergebnissen.
 
 Tests: `memorytools.rs` (bestätigt, abgelehnt, ohne Rückfrage, heikle Einstellungen mit Warnung, schon gesetzt, Akzentfarbe und Umlaute, Modell nach Name, unbekannte Einstellung und Werte), `agent.rs` (Werkzeug nur mit Einstellungen der App, in Chats ohne Projekt, nicht im Plan- und Lesemodus und nicht für Hilfsagenten).
+
+## E115 Fenster merken, HTML im Browser von ASK, sofort tippen
+
+**Fenster.** ASK startete immer mit 1440 × 920 Punkten, ohne Rücksicht auf den Bildschirm; auf einem Laptop mit 125 % war unten etwas abgeschnitten, und Maximieren, Grösse und Bildschirm waren beim nächsten Start weg. Jetzt merkt sich ASK die Lage in den Einstellungen (`window`: Position und Grösse des normalen Fensters in physischen Pixeln, dazu `maximized`), beim Schliessen (auch wenn das Kreuz nur versteckt, E96) und nach Verschieben und Grössenänderung (höchstens alle 500 ms). Beim Start rechnet `winplace::place` aus, wohin es kommt: Der gespeicherte Stand gilt, wenn der obere Rand des Fensters auf einem vorhandenen Bildschirm greifbar ist; Grösse und Position werden in dessen Platz über der Taskleiste geholt. Sonst (erster Start, Bildschirm abgesteckt, Fenster ausserhalb) steht es mittig auf dem Hauptbildschirm, wie bisher 1440 × 920 Punkte, aber höchstens 90 % des Platzes; ist der Platz kleiner als die Mindestgrösse, maximiert. Maximieren geschieht erst beim Zeigen, weil es ein verstecktes Fenster unter Windows sichtbar macht (auch beim Autostart im Hintergrund, E96). Kein Plugin: Die Regeln sind klein und so ohne Windows testbar.
+
+**HTML im Browser von ASK.** «Öffnen» öffnete jede Datei mit dem Programm von Windows, HTML also in Chrome. Jetzt öffnen `.html` und `.htm` im Browser von ASK (`browser:file`: der Kern prüft den Pfad mit `Visual::target`, nur HTML im Projekt; die Hülle setzt den Ordner, in dem die Seite navigieren darf, wie beim Werkzeug `browser`), und der Reiter «Browser» geht auf. Daneben steht «Im Standardbrowser» für Chrome mit seinen Entwicklerwerkzeugen. ASK Code (E102) hat jetzt ebenfalls den Reiter «Browser», und «Öffnen» bei einem Server im Reiter «Terminal» lädt die Seite dort statt in Chrome.
+
+**Sofort tippen.** Nach dem Start musste man ins Eingabefeld klicken: Das Fenster startet unsichtbar, und Windows gab der Oberfläche beim Zeigen keinen Tastaturfokus; `composer.focus()` wirkte darum nicht. Die Hülle gibt dem Fenster und der Oberfläche jetzt beim Zeigen den Fokus (`views::show_main`, auch aus dem Infobereich). Nach dem Scrollen oder einem Klick im Chat geht ein getippter Buchstabe direkt ins Eingabefeld (ans Ende, `typeChar`; direkt im Feld, damit schnell folgende Zeichen in der richtigen Reihenfolge landen), und Tab springt dorthin, wenn gerade nichts gewählt ist (`lib/typeToFocus.mjs`). Nicht bei Tastenkürzeln mit Ctrl, Alt oder Meta (Ctrl+C kopiert weiter), nicht bei der Leertaste, nicht in Textfeldern (Suche, Doc, Formulare), nicht bei offenen Dialogen, Menüs, der Einführung, der Anmeldung oder der Suche im Chat. Ein Klick in den Chat springt bewusst nicht ins Eingabefeld, damit man Text markieren und kopieren kann.
+
+Tests: `winplace.rs` (erster Start gross, 125 % und klein; gespeichert auf dem zweiten Bildschirm; Bildschirm fehlt; ausserhalb; maximiert), `tests/typetofocus.test.js`. Unter Windows offen: Prüfliste Tauri, Punkt 16.
 
