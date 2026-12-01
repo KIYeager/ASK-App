@@ -225,7 +225,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - Ein Chat gehört zu dem Modus, in dem er begonnen wurde. In ASK Code stehen links nur die Code-Sitzungen der Projekte; Chats ohne Projekt gibt es dort nicht. In ASK stehen die übrigen Chats.
 - Chat: jeder Schritt eine Zeile wie «● Befehl(npm test)», «● Bearbeiten(src/app.js)». Klick zeigt Ausgabe oder Diff.
 - Rechts: Dateien, Änderungen (alle Dateien der Sitzung mit Vergleich und «Zurücksetzen» pro Datei), Terminal (Befehle von ASK mit Ausgabe und die Server, ohne eigene Eingabe), GitHub, Agents.
-- Modus unten (Shift+Tab wechselt): Nachfragen; Änderungen erlauben (Dateien im Projekt ohne Rückfrage, heikle Befehle mit Rückfrage); Planmodus; Auto (ASK prüft); Alles erlauben (keine Rückfragen, Ordnersperre und Schutz des Terminals gelten weiter, nur bis zum Neustart der App).
+- Modus unten (Shift+Tab wechselt): Nachfragen; Änderungen erlauben (Dateien im Projekt ohne Rückfrage, heikle Befehle mit Rückfrage); Planmodus; Auto (ASK prüft); Alles erlauben (keine Rückfragen; beim Einschalten eine Warnung, bei «Nein» bleibt der Modus; Ordnersperre und Schutz des Terminals gelten weiter, nur bis zum Neustart der App).
 - ASK liest in Code-Sitzungen zusätzlich CLAUDE.md und AGENTS.md des Projekts.
 - Bei einem mit GitHub verbundenen Projekt fragt ASK zu Beginn, ob es einen eigenen Branch anlegen soll. Ein Projekt aus einem GitHub-Repository: Projekt anlegen, dann rechts «GitHub» → «Repository verbinden» und «Holen».
 - Docs, Bilder, Lernmodus (/lernen), Abgabe-Check (/abgabe) und Quellen gibt es nur im normalen ASK.

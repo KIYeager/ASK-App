@@ -895,7 +895,12 @@ export function install() {
       if (p && typeof patch.nurQuellen === 'boolean') { p.nurQuellen = patch.nurQuellen; state = { ...state, project: { folder, name: p.name, color: p.color, nurQuellen: p.nurQuellen } }; push(); }
       return true;
     },
-    setSettings: async (v) => { record('setSettings', v); state = { ...state, ...v }; push(); },
+    setSettings: async (v) => {
+      record('setSettings', v);
+      // «Alles erlauben» nur nach einer Warnung (E112), wie in der App
+      if (v.codeMode === 'alles' && state.codeMode !== 'alles' && !window.confirm('«Alles erlauben» einschalten?\n\nASK führt dann Befehle aus und ändert Dateien ohne Rückfrage.')) { push(); return { ok: false, canceled: true }; }
+      state = { ...state, ...v }; push();
+    },
     updateAction: async () => emit('ui:ask', params.get('meldung')
       ? { id: Date.now(), type: 'warning', message: 'Die Suche nach Updates hat nicht geklappt.', detail: 'Ist der Laptop mit dem Internet verbunden?\n\nnet::ERR_INTERNET_DISCONNECTED', buttons: ['OK'] }
       : { id: Date.now(), type: 'question', message: 'ASK 0.2.4 ist da. Jetzt aktualisieren?', buttons: ['Jetzt aktualisieren', 'Später'], defaultId: 0, cancelId: 1,

@@ -296,7 +296,7 @@ export const CODE_MODES = [
   { id: 'dateien', name: 'Änderungen erlauben', icon: 'pen', text: 'Ändert Dateien im Projekt ohne Rückfrage, fragt vor heiklen Befehlen.' },
   { id: 'plan', name: 'Planmodus', icon: 'map', text: 'Schaut sich nur um und legt einen Plan vor.' },
   { id: 'auto', name: 'Auto (ASK prüft)', icon: 'bolt', text: 'Ein Modell in ASK prüft jeden Befehl und fragt nur bei Gefährlichem.' },
-  { id: 'alles', name: 'Alles erlauben', icon: 'alert', text: 'Fragt nie. Ordnersperre und Schutz des Terminals gelten weiter. Nur bis zum Neustart.' },
+  { id: 'alles', name: 'Alles erlauben', icon: 'alert', text: 'Fragt nie, mit Warnung beim Einschalten. Ordnersperre und Schutz des Terminals gelten weiter. Nur bis zum Neustart.' },
 ];
 
 // Kontext (E110): wofür das Kontextfenster verwendet wird, wie in Claude. Schlicht: ein Balken, eine Liste, ein Knopf.

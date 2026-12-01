@@ -1614,3 +1614,19 @@ Tests: `memorytools.rs` (bestätigt, abgelehnt, ohne Rückfrage, heikle Einstell
 
 Tests: `winplace.rs` (erster Start gross, 125 % und klein; gespeichert auf dem zweiten Bildschirm; Bildschirm fehlt; ausserhalb; maximiert), `tests/typetofocus.test.js`. Unter Windows offen: Prüfliste Tauri, Punkt 16.
 
+
+## E116 Warnung vor «Alles erlauben»
+
+Wunsch: Beim vollen Zugriff in ASK Code soll eine Warnung kommen, als Schutz.
+
+- Wer «Alles erlauben» wählt, bekommt zuerst eine Rückfrage mit «Ja» in Rot (`App::confirm`, `danger`):
+  - was ASK dann ohne Nachfrage tut: Befehle ausführen, Dateien im Projekt ändern, schreiben und löschen, bis zum nächsten Neustart
+  - was geschützt bleibt: nichts ausserhalb des Projektordners, das Terminal mit eingeschränkten Rechten, Regeln von Mods und «Vor jeder Dateiänderung fragen»
+  - der Rat, es nur mit Sicherung (Rückgängig oder Git) einzuschalten, sonst lieber «Änderungen erlauben»
+- Bei «Nein» bleibt der bisherige Modus.
+- Ist «Alles erlauben» schon an, kommt keine zweite Rückfrage.
+- Läuft Code eines Mods, kommt die Warnung von Windows (E72). Ein Mod kann sie also nicht selbst bestätigen.
+- ASK selbst kann den Modus nicht umstellen: Das Werkzeug `einstellung_aendern` (E114) kennt `codeMode` nicht.
+- In der Attrappe kommt die Warnung über `window.confirm`.
+
+Test: `tests/ui/code.test.mjs` (Abbrechen lässt den Modus, OK schaltet um).
