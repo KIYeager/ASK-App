@@ -790,7 +790,7 @@ export default function App() {
     { cmd: '/modell', text: 'Modell wählen', run: () => document.getElementById('model-select')?.focus() },
     { cmd: '/denken', text: 'Denkaufwand einstellen (Standard, Tief bis Maximal)', run: () => document.getElementById('think-btn')?.click() },
     ...(!free && files.quellen > 0 ? [{ cmd: '/quellen', text: '«Nur aus Quellen» ein- oder ausschalten', run: () => setStrictSources(!state.project?.nurQuellen) }] : []),
-    { cmd: '/web', text: 'Websuche ein- oder ausschalten', run: () => { if (state.webSearchAvailable) api().setWebSearch(!state.webSearch); else notice('Websuche ist in ASK für dein Konto nicht freigegeben.'); } },
+    { cmd: '/web', text: 'Internet für ASK ein- oder ausschalten', run: () => api().setWebSearch(!state.webSearch) },
     { cmd: '/chats', text: 'Frühere Chats für das Modell ein- oder ausschalten', run: () => api().setChatMemory(!state.chatMemory) },
     { cmd: '/einstellungen', text: 'Einstellungen: Darstellung, Rückfragen, Version', run: () => setDialog({ name: 'settings' }) },
     { cmd: '/hilfe', text: 'Hilfe: Fragen und Antworten zu ASK, Einführung', run: () => setDialog({ name: 'help' }) },

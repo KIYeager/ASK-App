@@ -262,6 +262,22 @@ pub fn allowed_local(raw: &str, local_ports: Option<&HashSet<u16>>) -> bool {
     url.port_or_known_default().is_some_and(|p| ports.contains(&p))
 }
 
+/// Adresse auf diesem Rechner (localhost, 127.0.0.1, [::1])?
+fn is_loopback(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw.trim_matches(crate::memory::is_js_ws)) else { return false };
+    let host = url.host_str().unwrap_or("").trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase();
+    ["localhost", "127.0.0.1", "::1"].contains(&host.as_str())
+}
+
+/// Eine Webseite im Internet (http/https, nicht auf diesem Rechner)? Die braucht den Schalter «Web» (E113)
+pub fn is_web_page(url: &str) -> bool {
+    let lower = url.to_lowercase();
+    (lower.starts_with("http:") || lower.starts_with("https:")) && !is_loopback(url)
+}
+
+/// Meldung, wenn der Browser ohne «Web» eine Webseite öffnen soll (E113)
+pub const OFFLINE_BROWSER: &str = "Web ist aus: Webseiten im Internet öffnet ASK nur, wenn unten im Eingabefeld «Web» eingeschaltet ist. HTML-Dateien im Arbeitsordner und eigene Server gehen weiterhin.";
+
 /// Wie `check_url` aus web.rs, aber mit den Ports der eigenen Server
 fn check_target(raw: &str, allow_local: bool, local_ports: Option<&HashSet<u16>>) -> Result<url::Url> {
     if allowed_local(raw, local_ports) {
@@ -446,6 +462,8 @@ pub struct BrowseOptions {
     pub signal: Option<Signal>,
     /// Ports der Server, die die App in diesem Projekt gestartet hat (servers.rs); `None` wie `null` in JS
     pub local_ports: Option<HashSet<u16>>,
+    /// Ohne Internet (Schalter «Web» aus, ENTSCHEIDE E113): keine Webseiten, nur HTML-Dateien und eigene Server
+    pub offline: bool,
 }
 
 /// Der Teil des Werkzeug-Kontexts (`ctx`), den view_file und browser brauchen
@@ -731,6 +749,7 @@ impl Visual {
                     on_live: ctx.on_live.clone(),
                     signal: ctx.signal.clone(),
                     local_ports: Some(ctx.local_ports.clone()),
+                    offline: false,
                 },
             )
             .await?;
@@ -756,6 +775,10 @@ impl Visual {
             None => Arc::new(|_| {}),
         };
         let page = self.target(root, ziel, opts.local_ports.as_ref())?;
+        // Ohne «Web» (E113) keine Webseiten im Internet, auch nicht auf einer offenen Seite weiterarbeiten
+        if opts.offline && page.as_ref().is_some_and(|p| is_web_page(&p.url)) {
+            bail!(OFFLINE_BROWSER);
+        }
         live(json!({ "phase": "start", "path": ziel }));
         let pane = self.provider.pane().await;
         if page.is_none() {
@@ -766,6 +789,10 @@ impl Visual {
             if !open {
                 live(json!({ "phase": "end", "summary": "keine Seite offen", "failed": true }));
                 bail!("Im Browser ist keine Seite offen. Gib mit ziel eine Adresse oder HTML-Datei an.");
+            }
+            if opts.offline && pane.as_ref().is_some_and(|p| is_web_page(&p.url())) {
+                live(json!({ "phase": "end", "summary": "Web ist aus", "failed": true }));
+                bail!(OFFLINE_BROWSER);
             }
         }
         let offscreen = pane.is_none();
@@ -1011,6 +1038,10 @@ impl Visual {
             if (u.starts_with("http:") || u.starts_with("https:")) && check_target(&u, self.allow_local, opts.local_ports.as_ref()).is_err() {
                 return Ok(json!({ "ok": false, "output": "Diese Seite liegt im lokalen Netz oder auf diesem Rechner. Das Modell darf sie nicht lesen.", "summary": "lokale Seite gesperrt" }));
             }
+            // Ein Klick hat ohne «Web» ins Internet geführt (E113): die Seite nicht lesen
+            if opts.offline && is_web_page(&u) {
+                return Ok(json!({ "ok": false, "output": OFFLINE_BROWSER, "summary": "Web ist aus" }));
+            }
         }
         let invisible = !view.visible();
         let shot = match tokio::time::timeout(STEP_MS, view.screenshot_png()).await {
@@ -1103,7 +1134,10 @@ impl Visual {
             }
         }
         live(json!({ "phase": "end", "summary": summary, "userInputs": user_inputs }));
-        Ok(json!({ "ok": true, "output": output, "images": images, "summary": summary }))
+        // Eine geöffnete Webseite ist eine Quelle der Antwort (E113), Dateien und eigene Server nicht
+        let url = get_s("url");
+        let sources = if is_web_page(&url) { json!([{ "url": url, "title": title }]) } else { json!([]) };
+        Ok(json!({ "ok": true, "output": output, "images": images, "summary": summary, "sources": sources }))
     }
 }
 
@@ -1252,6 +1286,7 @@ impl crate::tools::VisualTools for Visual {
             on_live: opts.on_live,
             signal: opts.signal,
             local_ports: Some(opts.local_ports),
+            offline: opts.offline,
         }).await
     }
 
@@ -1541,6 +1576,43 @@ mod tests {
         assert!(events.contains(&json!({ "mode": "sichtbar" })));
         assert!(events.iter().any(|e| e["log"] == "Fehler: kaputt (app.js:7)"));
         assert_eq!(events.last().unwrap()["phase"], "end");
+    }
+
+    #[test]
+    fn webseite_oder_lokal() {
+        for web in ["https://www.pexels.com/de-de/suche/katze/", "http://example.org", "HTTPS://X.CH/"] {
+            assert!(is_web_page(web), "{web}");
+        }
+        for local in ["http://localhost:5173/", "http://127.0.0.1:8000", "http://[::1]:3000/", "file:///C:/x/spiel.html", "about:blank", ""] {
+            assert!(!is_web_page(local), "{local}");
+        }
+    }
+
+    #[tokio::test]
+    async fn browser_ohne_web_nur_lokales() {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, v) = fake(true, true);
+        let off = || BrowseOptions { offline: true, warten: json!(10), ..Default::default() };
+        // Webseiten, auch ohne https://, öffnet der Browser ohne «Web» nicht
+        for ziel in ["https://www.pexels.com/de-de/suche/katze/", "pexels.com"] {
+            let e = v.browse(dir.path(), ziel, off()).await.unwrap_err();
+            assert!(e.to_string().starts_with("Web ist aus"), "{ziel}: {e}");
+        }
+        assert!(page.loaded.lock().is_empty(), "nichts geladen");
+        // Mit «Web»: die geöffnete Webseite ist eine Quelle der Antwort
+        let r = v.browse(dir.path(), "https://x.ch", BrowseOptions { warten: json!(10), ..Default::default() }).await.unwrap();
+        assert_eq!(r["sources"], json!([{ "url": "https://x.ch/", "title": "Spiel" }]));
+        // Ohne «Web» auf der offenen Webseite weiterarbeiten: gesperrt
+        let e = v.browse(dir.path(), "", off()).await.unwrap_err();
+        assert!(e.to_string().starts_with("Web ist aus"), "{e}");
+        // HTML-Datei im Projekt geht; führt ein Klick ins Internet, liest ASK die Seite nicht
+        std::fs::write(dir.path().join("spiel.html"), "<p>x</p>").unwrap();
+        let r = v.browse(dir.path(), "spiel.html", off()).await.unwrap();
+        assert_eq!((r["ok"].clone(), r["summary"].clone()), (json!(false), json!("Web ist aus")), "{r}");
+        *page.info.lock() = json!({ "title": "Spiel", "url": "file:///C:/x/spiel.html", "text": "Hallo Welt", "vw": 1280, "vh": 800, "h": 800, "media": false, "controls": [] });
+        let r = v.browse(dir.path(), "spiel.html", off()).await.unwrap();
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["sources"], json!([]), "eine Datei ist keine Quelle");
     }
 
     #[tokio::test]

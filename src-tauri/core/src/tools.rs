@@ -367,6 +367,8 @@ pub struct VisualOpts {
     pub signal: Option<Signal>,
     /// Ports lokaler Server, die der Browser öffnen darf (nur `browse`, ENTSCHEIDE E48)
     pub local_ports: HashSet<u16>,
+    /// Ohne Internet (E113): keine Webseiten, nur HTML-Dateien und eigene Server (nur `browse`)
+    pub offline: bool,
 }
 
 /// Was tools.js auf `ctx.visual` aufruft (src/main/visual.js, ENTSCHEIDE E48)
@@ -409,6 +411,8 @@ pub struct ToolCtx {
     pub confirm: Option<ConfirmFn>,
     /// Der Bereich «GitHub» selbst ruft auf: darf auch während eines Abgleichs
     pub panel: bool,
+    /// Ohne Internet (Schalter «Web» aus oder «Nur aus Quellen», ENTSCHEIDE E113): der Browser öffnet nur Lokales
+    pub offline: bool,
 }
 
 /// Ergebnis eines Werkzeugs
@@ -1349,6 +1353,7 @@ async fn browser(ctx: &ToolCtx, a: &Value) -> Result<ToolResult> {
         on_live: ctx.on_live.clone(),
         signal: ctx.signal.clone(),
         local_ports: ctx.servers.as_ref().map(|s| s.allowed_ports()).unwrap_or_default(),
+        offline: ctx.offline,
         ..Default::default()
     };
     let mut r = ToolResult::from_value(&v.browse(&ctx.folder, &or_empty(a, "ziel"), opts).await?);

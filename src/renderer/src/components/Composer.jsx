@@ -854,11 +854,14 @@ const Composer = forwardRef(function Composer(props, ref) {
                 <Icon name="book" size={14} /> <span className="chip-label">Quellen</span>
               </button>
             ) : null}
-            <button type="button" id="web-btn" className={`chip${state.webSearch && state.webSearchAvailable && !(sources?.strict && sources?.count > 0) ? ' on' : ''}`}
-              disabled={!state.webSearchAvailable || (!free && sources?.strict && sources?.count > 0)}
+            {/* «Web» steuert den Internetzugang von ASK (E113): aus heisst keine Websuche, keine Webseiten, im Browser nur
+                HTML-Dateien und eigene Server. Ohne Freigabe der Websuche in ASK sucht ASK über DuckDuckGo. */}
+            <button type="button" id="web-btn" className={`chip${state.webSearch && !(!free && sources?.strict && sources?.count > 0) ? ' on' : ''}`}
+              disabled={!free && sources?.strict && sources?.count > 0} aria-pressed={!!state.webSearch}
               onClick={() => setWeb(!state.webSearch)}
-              title={!state.webSearchAvailable ? 'Websuche ist in ASK für dein Konto nicht freigegeben' : (!free && sources?.strict && sources?.count > 0) ? 'Websuche aus, weil «Nur aus Quellen» an ist'
-                : state.webSearch ? 'Websuche an: ASK sucht vor der Antwort im Web (/web)' : 'Websuche aus (/web)'}>
+              title={(!free && sources?.strict && sources?.count > 0) ? 'Web aus, weil «Nur aus Quellen» an ist'
+                : state.webSearch ? 'Web an: ASK darf im Internet suchen, Seiten lesen und Webseiten öffnen (/web)'
+                  : 'Web aus: ASK geht nicht ins Internet. HTML-Dateien und eigene Server gehen weiterhin (/web)'}>
               <Icon name="globe" size={14} /> <span className="chip-label">Web</span>
             </button>
             {state.askTools !== false && (state.askToolList || []).length ? (
