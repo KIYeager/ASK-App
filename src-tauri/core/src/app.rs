@@ -1169,6 +1169,9 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             // Bei heiklen Fragen ist «Nein» vorgewählt: Enter beim Tippen bestätigt sie nicht versehentlich
             opts["defaultId"] = json!(1);
         }
+        if options.warn {
+            opts["icon"] = json!("alert"); // Warnung, kein Löschen (E116)
+        }
         if let Some(c) = &options.checkbox {
             opts["checkboxLabel"] = json!(c);
             opts["checkboxChecked"] = json!(false);
@@ -2349,7 +2352,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(m) = v.get("codeMode").and_then(Value::as_str).filter(|m| CODE_MODES.contains(m)) {
                     // «Alles erlauben» nur nach einer Warnung (E112); bei «Nein» bleibt der bisherige Modus
                     let already = self.code_mode() == "alles";
-                    if m == "alles" && !already && !self.confirm(ALL_WARNING_TITLE, ALL_WARNING, ConfirmOptions { danger: true, ..Default::default() }).await.ok {
+                    if m == "alles" && !already && !self.confirm(ALL_WARNING_TITLE, ALL_WARNING, ConfirmOptions { danger: true, warn: true, ..Default::default() }).await.ok {
                         self.push_state();
                         return Ok(json!({ "ok": false, "canceled": true }));
                     }

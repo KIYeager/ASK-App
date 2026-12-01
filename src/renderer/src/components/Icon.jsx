@@ -70,7 +70,7 @@ const PATHS = {
 
 export default function Icon({ name, size = 16, className = '', title, strokeWidth = 1.8 }) {
   return (
-    <svg className={`icon ${className}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    <svg className={`icon ${className}`} data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden={title ? undefined : 'true'} role={title ? 'img' : undefined}>
       {title ? <title>{title}</title> : null}
       {PATHS[name] || null}

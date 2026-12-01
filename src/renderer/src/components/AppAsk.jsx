@@ -40,7 +40,8 @@ export default function AppAsk({ ask, onAnswer }) {
   // Reihenfolge wie in den übrigen Dialogen der App: Abbrechen links, Hauptaktion rechts, die anderen dazwischen
   const rank = (i) => (i === cancel && buttons.length > 1 ? 0 : i === primary ? 2 : 1);
   const order = buttons.map((label, i) => ({ label, i })).sort((a, b) => rank(a.i) - rank(b.i) || a.i - b.i);
-  const icon = update ? 'down' : danger >= 0 ? 'trash' : TYPE_ICON[ask.type] || 'bell';
+  // Eigenes Symbol der Rückfrage (z. B. Ausrufezeichen bei einer Warnung, E116), sonst Papierkorb bei rotem «Ja»
+  const icon = update ? 'down' : ask.icon === 'alert' ? 'alert' : danger >= 0 ? 'trash' : TYPE_ICON[ask.type] || 'bell';
 
   return (
     <div className="overlay app-ask-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onAnswer({ response: cancel, checkboxChecked: false }); }}>

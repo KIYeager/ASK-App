@@ -897,8 +897,16 @@ export function install() {
     },
     setSettings: async (v) => {
       record('setSettings', v);
-      // «Alles erlauben» nur nach einer Warnung (E112), wie in der App
-      if (v.codeMode === 'alles' && state.codeMode !== 'alles' && !window.confirm('«Alles erlauben» einschalten?\n\nASK führt dann Befehle aus und ändert Dateien ohne Rückfrage.')) { push(); return { ok: false, canceled: true }; }
+      // «Alles erlauben» nur nach einer Warnung (E116), wie in der App: Dialog mit Ausrufezeichen, «Nein» vorgewählt
+      if (v.codeMode === 'alles' && state.codeMode !== 'alles') {
+        const id = Date.now();
+        const answer = await new Promise((resolve) => {
+          uiWaits[id] = resolve;
+          emit('ui:ask', { id, type: 'warning', icon: 'alert', buttons: ['Ja', 'Nein'], defaultId: 1, cancelId: 1, dangerId: 0,
+            message: '«Alles erlauben» einschalten?', detail: 'ASK führt dann Befehle aus und ändert Dateien ohne Rückfrage.' });
+        });
+        if (answer?.response !== 0) { push(); return { ok: false, canceled: true }; }
+      }
       state = { ...state, ...v }; push();
     },
     updateAction: async () => emit('ui:ask', params.get('meldung')
