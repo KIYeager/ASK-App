@@ -68,4 +68,5 @@ pub mod chatsync;
 
 // Welle 3
 pub mod agent;
+pub mod winplace;
 pub mod app;

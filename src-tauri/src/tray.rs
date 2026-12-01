@@ -20,9 +20,7 @@ pub fn enabled() -> bool {
 /// Fenster wieder zeigen
 pub fn show(app: &AppHandle) {
     if let Some(w) = app.get_window(views::MAIN) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+        views::show_main(&w);
     }
 }
 

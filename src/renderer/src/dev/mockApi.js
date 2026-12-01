@@ -69,6 +69,8 @@ const files = { top: tree[''], recent: tree[''].filter((f) => !f.dir) };
 tree[''].unshift({ path: 'Quellen', name: 'Quellen', dir: true, size: 0, modified: now - 7200000 });
 tree.Quellen = [{ path: 'Quellen\\Skript Budgetplanung.pdf', name: 'Skript Budgetplanung.pdf', dir: false, size: 412000, modified: now - 7200000 }];
 files.quellen = 1;
+// ?html=1: eine HTML-Datei im Projekt (Öffnen im Browser von ASK, E115)
+if (params.get('html')) tree[''].push({ path: 'spiel.html', name: 'spiel.html', dir: false, size: 4200, modified: now - 60000 });
 
 const saved = [
   { role: 'user', content: 'Werte ausgaben.csv aus: Summen pro Kategorie und ein Diagramm, alles in Excel.', time: now - 400000, snapshot: 's1',
@@ -1038,7 +1040,7 @@ export function install() {
     chatTranscript: async () => { const c = chatOf(state.chat.id); await wait(Number(params.get('verzug')) || 0); return { ...chatState(c), items: [...c.items], pending: [...c.pending] }; },
     reloadAsk: async () => {}, setSidebar: async (v) => { state = { ...state, sidebarOpen: v }; push(); }, setChatbar: async (v) => { state = { ...state, chatbarOpen: v }; push(); },
     setAskBounds: () => {}, setAskVisible: () => {}, setBrowserBounds: () => {}, setBrowserVisible: () => {},
-    browserShow: async () => {}, browserGo: async () => {}, browserBack: async () => {}, browserForward: async () => {}, browserClear: async () => {}, browserReload: async () => {}, browserClose: async () => {},
+    browserShow: async () => {}, browserGo: async () => {}, browserFile: async (rel) => { record('browserFile', rel); return /\.html?$/i.test(rel) ? { ok: true, url: 'about:blank', root: '' } : { ok: false, reason: 'Nur HTML-Dateien.' }; }, browserBack: async () => {}, browserForward: async () => {}, browserClear: async () => {}, browserReload: async () => {}, browserClose: async () => {},
     copy: async (t) => navigator.clipboard?.writeText(t).catch(() => {}), openLink: async (u) => window.open(u, '_blank'),
     files: async () => (state.free ? { top: [], recent: [] } : files), tasks: async () => null,
     preview: async (rel) => (/\.pdf$/i.test(rel) ? { kind: 'pdf', url: 'about:blank' } : /\.(csv|py|txt)$/.test(rel) ? { kind: 'text', text: rel.endsWith('.csv') ? 'Datum;Kategorie;Beschreibung;Betrag CHF\n02.08.2026;Bücher;Fachbuch Netzwerktechnik;32.75\n02.08.2026;Verpflegung;Mittagessen Mensa;15.85' : 'import pandas as pd\n\ndf = pd.read_csv("ausgaben.csv", sep=";", encoding="cp1252")\nsummen = df.groupby("Kategorie")["Betrag CHF"].sum()' } : { kind: 'office', name: rel }),

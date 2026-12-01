@@ -72,7 +72,8 @@ export function TerminalPane({ commands, servers, notice, onAsk, onCompose }) {
   const [open, setOpen] = useState(null);
   return (
     <div className="code-pane terminal-pane">
-      <ServerBar servers={servers || []} notice={notice} onOpen={(u) => api().openLink(u)} />
+      {/* Server im Browser von ASK öffnen (E115), wie im normalen ASK */}
+      <ServerBar servers={servers || []} notice={notice} onOpen={(u) => { api().browserGo(u); window.dispatchEvent(new CustomEvent('ask:show-browser')); }} />
       <div className="code-pane-head">
         <span className="muted">Befehle dieser Sitzung</span>
         <button type="button" id="hooks-setup" className="btn small" onClick={() => onCompose?.(HOOKS_PROMPT)} title="ASK schlägt .ask/hooks.json für dieses Projekt vor: Lint, Formatieren, Tests (/hooks)"><Icon name="bolt" size={13} /> Hooks einrichten</button>

@@ -18,6 +18,64 @@ pub const UI: &str = "ui";
 pub const ASK: &str = "ask";
 pub const BROWSER: &str = "browser";
 
+/// Maximieren erst beim Zeigen: Maximieren macht ein verstecktes Fenster unter Windows sichtbar (E115)
+static MAXIMIZE_ON_SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fenster dorthin und so gross, wie es zuletzt war, sonst passend und mittig (ENTSCHEIDE E115, `winplace.rs`)
+fn restore_place(window: &Window) {
+    use ask_core::winplace::{place, Area, Saved};
+    let saved = serde_json::from_value::<Saved>(ask_core::settings::get("window")).ok();
+    let monitors = window.available_monitors().unwrap_or_default();
+    let areas: Vec<Area> = monitors
+        .iter()
+        .map(|m| {
+            let wa = m.work_area();
+            Area { x: wa.position.x, y: wa.position.y, w: wa.size.width, h: wa.size.height, scale: m.scale_factor() }
+        })
+        .collect();
+    let primary = window.primary_monitor().ok().flatten();
+    let index = primary.and_then(|p| monitors.iter().position(|m| m.position() == p.position() && m.size() == p.size())).unwrap_or(0);
+    let p = place(saved, &areas, index);
+    let _ = window.set_size(tauri::PhysicalSize::new(p.w, p.h));
+    let _ = window.set_position(tauri::PhysicalPosition::new(p.x, p.y));
+    MAXIMIZE_ON_SHOW.store(p.maximized, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Fenster zeigen, bei Bedarf maximieren und der Oberfläche den Tastaturfokus geben, damit man sofort tippen kann (E115)
+pub fn show_main(window: &Window) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    if MAXIMIZE_ON_SHOW.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        let _ = window.maximize();
+    }
+    let _ = window.set_focus();
+    if let Some(ui) = window.app_handle().get_webview(UI) {
+        let _ = ui.set_focus();
+    }
+}
+
+/// Lage des Fensters merken (beim Schliessen, Verschieben und Ändern der Grösse). Maximiert bleibt die normale
+/// Grösse von vorher stehen, damit «Wiederherstellen» danach wieder sie ergibt; minimiert wird nichts gespeichert.
+pub fn save_place(window: &Window) {
+    use ask_core::winplace::Saved;
+    if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let mut saved = serde_json::from_value::<Saved>(ask_core::settings::get("window")).ok();
+    if !maximized {
+        if let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) {
+            saved = Some(Saved { x: pos.x, y: pos.y, w: size.width, h: size.height, maximized: false });
+        }
+    }
+    if let Some(mut s) = saved {
+        s.maximized = maximized;
+        if ask_core::settings::get("window") != serde_json::json!(s) {
+            ask_core::settings::set(serde_json::json!({ "window": s }));
+        }
+    }
+}
+
 /// Zustand des Fensters für die Knöpfe in der Kopfzeile
 pub fn window_state(v: &Views) -> Value {
     let max = v.window().and_then(|w| w.is_maximized().ok()).unwrap_or(false);
@@ -112,6 +170,7 @@ impl Views {
             .background_color(bg)
             .visible(false)
             .build()?;
+        restore_place(&window);
         let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
         let ui_url = match std::env::var("ASK_DEV_UI") {
             Ok(u) if cfg!(debug_assertions) && is_local_dev_url(&u) => WebviewUrl::External(u.parse().expect("URL")),
@@ -142,7 +201,7 @@ impl Views {
                 if payload.event() == PageLoadEvent::Finished {
                     // Autostart im Hintergrund (E96): erst zeigen, wenn die Person das Symbol anklickt
                     if !crate::tray::START_HIDDEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                        let _ = main.show();
+                        show_main(&main);
                     }
                 } else if let Some(core) = crate::shell().core_opt() {
                     // Oberfläche lädt neu: offene Dialoge gelten als abgebrochen

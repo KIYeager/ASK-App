@@ -476,6 +476,17 @@ const Composer = forwardRef(function Composer(props, ref) {
       setTimeout(() => input.current?.focus(), 0);
     },
     // Datei im Chat erwähnen: Pfad an der Schreibstelle einfügen
+    // Lostippen (E115): ein Zeichen, das ausserhalb des Felds getippt wurde, sofort ins Feld (ans Ende). Direkt im
+    // Feld und mit Ereignis «input», damit schnell getippte weitere Zeichen, die schon ins Feld gehen, dahinter landen.
+    typeChar: (ch) => {
+      const el = input.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+      el.setRangeText(ch, end, end, 'end');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    },
     insert: (t) => {
       const el = input.current;
       const at = el ? el.selectionStart ?? text.length : text.length;

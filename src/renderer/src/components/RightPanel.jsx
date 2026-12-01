@@ -8,6 +8,17 @@ import { api } from '../api.js';
 import ServerBar from './Servers.jsx';
 import { baseName, extOf, fileBadge, fileUrl, formatSize } from '../lib/format.js';
 
+const isHtml = (p) => /\.html?$/i.test(String(p || ''));
+// «Öffnen» (ENTSCHEIDE E115): HTML-Dateien im Browser von ASK (der Reiter «Browser» geht auf), alles andere mit dem
+// Programm von Windows. Den Standardbrowser gibt es bei HTML über den Knopf «Im Standardbrowser».
+export async function openSmart(path, notice) {
+  if (!isHtml(path)) return api().openFile(path);
+  const r = await api().browserFile(path);
+  if (r && r.ok === false) { notice?.(r.reason || 'Die Seite liess sich im Browser von ASK nicht öffnen.'); return undefined; }
+  window.dispatchEvent(new CustomEvent('ask:show-browser'));
+  return undefined;
+}
+
 const norm = (p) => String(p || '').replaceAll('\\', '/').replace(/^\.?\//, '').toLowerCase();
 const MARK_TEXT = { neu: 'neu', geaendert: 'geändert', geloescht: 'gelöscht' };
 
@@ -110,7 +121,7 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
   });
   const here = norm(dir);
   const gone = results ? [] : removed.filter((p) => { const n = norm(p); const i = n.lastIndexOf('/'); return (i < 0 ? '' : n.slice(0, i)) === here; });
-  const open = (e) => (e.dir ? go(e.path) : api().openFile(e.path));
+  const open = (e) => (e.dir ? go(e.path) : openSmart(e.path, notice));
   // Dateiverwaltung (aus der Fork): umbenennen, löschen, neuer Ordner, herunterladen
   const rename = async (e, name) => {
     setRenaming(null);
@@ -213,7 +224,7 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
           const mark = marks.get(norm(e.path));
           return (
             <div key={e.path} role="listitem" tabIndex={0} className={`ex-row${selected === e.path ? ' sel' : ''}${e.dir ? ' dir' : ''}`}
-              title={e.path} onClick={() => { if (renaming !== e.path) { if (e.dir) go(e.path); else onSelect(e); } }} onDoubleClick={() => { if (!e.dir && renaming !== e.path) api().openFile(e.path); }}
+              title={e.path} onClick={() => { if (renaming !== e.path) { if (e.dir) go(e.path); else onSelect(e); } }} onDoubleClick={() => { if (!e.dir && renaming !== e.path) openSmart(e.path, notice); }}
               draggable={!e.dir && renaming !== e.path} onDragStart={(ev) => dragOut(ev, e)}
               onKeyDown={(ev) => { if (ev.key === 'Enter') open(e); if (ev.key === 'F2' && !free) setRenaming(e.path); if (ev.key === 'Delete' && !free) remove(e); }}
               onContextMenu={(ev) => { ev.preventDefault(); setMenu({ entry: e, x: ev.clientX, y: ev.clientY }); }}>
@@ -249,7 +260,7 @@ function FileExplorer({ root, free, files, marks, removed, selected, onSelect, o
   );
 }
 
-function Peek({ entry, onPreview, onMention, free }) {
+function Peek({ entry, onPreview, onMention, free, notice }) {
   if (!entry) return null;
   const image = /\.(png|jpe?g|gif|webp|bmp)$/i.test(entry.path);
   return (
@@ -261,7 +272,9 @@ function Peek({ entry, onPreview, onMention, free }) {
       </div>
       {image ? <img className="peek-img" src={fileUrl(entry.path, Math.round(entry.modified || 0))} alt="" /> : null}
       <div className="peek-acts">
-        <button type="button" className="btn small primary" onClick={() => api().openFile(entry.path)}>Öffnen</button>
+        <button type="button" className="btn small primary" onClick={() => openSmart(entry.path, notice)}
+          title={isHtml(entry.path) ? 'Im Browser von ASK öffnen' : 'Mit dem Programm von Windows öffnen'}>Öffnen</button>
+        {isHtml(entry.path) ? <button type="button" className="btn small" onClick={() => api().openFile(entry.path)}>Im Standardbrowser</button> : null}
         <button type="button" className="btn small" onClick={() => onPreview(entry)}>Vorschau</button>
         {free ? null : <button type="button" className="btn small" onClick={() => onMention(entry.path)}>Im Chat erwähnen</button>}
       </div>
@@ -324,7 +337,7 @@ export function PreviewBody({ entry, big = false }) {
       <span className={`badge big ext-${extOf(entry.name)}`}>{fileBadge(entry.name)}</span>
       <p>{office ? 'Office-Dateien öffnest du in Word, Excel oder PowerPoint.' : 'Für diese Datei gibt es keine Vorschau.'}</p>
       <div className="btns">
-        <button type="button" className="btn primary" onClick={() => api().openFile(entry.path)}>Öffnen</button>
+        <button type="button" className="btn primary" onClick={() => openSmart(entry.path)}>Öffnen</button>
         {office && /\.(docx|xlsx|pptx)$/i.test(entry.path) ? (
           <button type="button" className="btn" onClick={() => showPdf(entry.path, false)}>Als PDF anzeigen</button>
         ) : null}
@@ -407,7 +420,7 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
     <aside id="sidebar" className="sidebar">
       <div className="rt" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'dateien'} className={tab === 'dateien' ? 'on' : ''} onClick={() => setTab('dateien')}><Icon name="folder" size={15} /> Dateien</button>
-        {/* ASK Code (E102): Dateien, Änderungen, Terminal, GitHub, Agents; Vorschau, Docs und Browser nur im normalen ASK */}
+        {/* ASK Code (E102): Dateien, Änderungen, Terminal, Browser (seit E115), Agents, GitHub; Vorschau und Docs nur im normalen ASK */}
         {codeView ? (
           <>
             <button id="tab-changes" type="button" role="tab" aria-selected={tab === 'aenderungen'} className={tab === 'aenderungen' ? 'on' : ''} onClick={() => setTab('aenderungen')}>
@@ -415,6 +428,10 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
             </button>
             <button id="tab-terminal" type="button" role="tab" aria-selected={tab === 'terminal'} className={tab === 'terminal' ? 'on' : ''} onClick={() => setTab('terminal')}>
               <Icon name="term" size={15} /> Terminal{serversUp ? <span className="srv-dot up" title="Ein Server läuft" aria-hidden="true" /> : null}
+            </button>
+            {/* Browser auch in ASK Code (E115): HTML-Dateien und eigene Server dort ansehen statt in Chrome */}
+            <button id="tab-browser-code" type="button" role="tab" aria-selected={tab === 'browser'} className={tab === 'browser' ? 'on' : ''} onClick={() => setTab('browser')}>
+              <Icon name="browser" size={15} /> Browser{browser.running ? <span className="live-dot" aria-hidden="true" /> : null}
             </button>
           </>
         ) : (
@@ -444,7 +461,7 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
             <FileExplorer root={root} free={free} files={files} marks={marks} removed={removed} selected={selected?.path}
               onSelect={onSelect} onPreview={(e) => { onSelect(e); setTab('vorschau'); }} onMention={onMention} notice={notice}
               onDoc={docs?.setPath ? (p) => { docs.setPath(String(p).replaceAll('\\', '/')); setTab('docs'); } : null} />
-            <Peek entry={entry} free={free} onPreview={(e) => { onSelect(e); setTab('vorschau'); }} onMention={onMention} />
+            <Peek entry={entry} free={free} notice={notice} onPreview={(e) => { onSelect(e); setTab('vorschau'); }} onMention={onMention} />
           </div>
         ) : null}
         {tab === 'vorschau' ? (
@@ -454,7 +471,9 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
                 <Icon name="file" size={15} /><b className="ell" title={entry.path}>{baseName(entry.path)}</b>
                 <span className="spacer" />
                 <button type="button" className="icon-btn" title="Gross anzeigen" aria-label="Gross anzeigen" onClick={onBig}><Icon name="expand" size={14} /></button>
-                <button type="button" className="btn small" onClick={() => api().openFile(entry.path)}>Öffnen</button>
+                <button type="button" className="btn small" onClick={() => openSmart(entry.path, notice)}
+                  title={isHtml(entry.path) ? 'Im Browser von ASK öffnen' : 'Mit dem Programm von Windows öffnen'}>Öffnen</button>
+                {isHtml(entry.path) ? <button type="button" className="btn small" onClick={() => api().openFile(entry.path)}>Im Standardbrowser</button> : null}
                 <button type="button" className="icon-btn" title="Vorschau schliessen" aria-label="Vorschau schliessen" onClick={() => onSelect(null)}><Icon name="close" size={14} /></button>
               </div>
             ) : null}

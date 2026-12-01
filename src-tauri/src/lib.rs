@@ -75,6 +75,33 @@ impl Shell {
     }
 }
 
+/// Lage des Fensters höchstens alle 500 ms speichern (Verschieben und Ziehen melden viele Ereignisse, E115)
+fn save_place_soon(handle: &AppHandle) {
+    static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    let now = ask_core::util::now_ms();
+    if now - LAST.load(Ordering::SeqCst) >= 500 {
+        LAST.store(now, Ordering::SeqCst);
+        if let Some(w) = handle.get_window(views::MAIN) {
+            views::save_place(&w);
+        }
+        return;
+    }
+    // Das letzte Ereignis einer Reihe nicht verlieren: einmal nachspeichern
+    if !PENDING.swap(true, Ordering::SeqCst) {
+        let handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            PENDING.store(false, Ordering::SeqCst);
+            LAST.store(ask_core::util::now_ms(), Ordering::SeqCst);
+            if let Some(w) = handle.get_window(views::MAIN) {
+                views::save_place(&w);
+            }
+        });
+    }
+}
+
 pub fn run() {
     platform::set_app_user_model_id();
     let builder = tauri::Builder::default()
@@ -114,6 +141,10 @@ pub fn run() {
         }
         // Hintergrundmodus (E96): das Kreuz versteckt das Fenster, ASK bleibt im Infobereich
         RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == views::MAIN => {
+            // Lage merken, bevor das Fenster versteckt oder geschlossen wird (E115)
+            if let Some(w) = handle.get_window(views::MAIN) {
+                views::save_place(&w);
+            }
             if tray::hide_instead_of_close(handle) {
                 api.prevent_close();
             }
@@ -122,6 +153,10 @@ pub fn run() {
             if let Some(s) = SHELL.get() {
                 s.send("win:state", views::window_state(&s.views));
             }
+            save_place_soon(handle);
+        }
+        RunEvent::WindowEvent { label, event: tauri::WindowEvent::Moved(_), .. } if label == views::MAIN => {
+            save_place_soon(handle);
         }
         RunEvent::WindowEvent { label, event: tauri::WindowEvent::Focused(true), .. } if label == views::MAIN => {
             if let Some(w) = handle.get_window(views::MAIN) {

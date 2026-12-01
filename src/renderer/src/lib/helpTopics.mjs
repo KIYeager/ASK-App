@@ -73,6 +73,9 @@ export const HELP_TOPICS = [
   {
     id: 'dateien', title: 'Dateien und Rückgängig', icon: 'undo',
     items: [
+      { q: 'Wo öffnet sich eine HTML-Datei?',
+        a: 'Mit «Öffnen» im Browser von ASK, rechts im Reiter «Browser», auch in ASK Code. Willst du sie in Chrome oder Edge, nimm «Im Standardbrowser».',
+        keys: 'html webseite spiel öffnen browser chrome edge standardbrowser' },
       { q: 'Wo sehe ich, was ASK geändert hat?',
         a: 'Rechts im Reiter «Dateien». Was der letzte Auftrag angelegt oder geändert hat, ist mit «neu» oder «geändert» markiert. Unter dem Auftrag steht zum Beispiel «Dateien: 2 neu, 1 geändert».',
         keys: 'dateiliste änderungen neu geändert' },
