@@ -66,7 +66,7 @@ export const HELP_TOPICS = [
         a: 'Esc oder der Stopp-Knopf ■ neben dem Eingabefeld. Eine wartende Nachricht kommt dann zurück ins Eingabefeld.',
         keys: 'stoppen abbrechen anhalten esc' },
       { q: 'Modell, Denkaufwand und Web',
-        a: 'Im Eingabefeld wählst du rechts das Modell. Die Glühbirne stellt ein, wie gründlich ASK überlegt. «Web» lässt ASK vor der Antwort im Internet suchen, sofern die Schule es freigibt.',
+        a: 'Im Eingabefeld wählst du rechts das Modell. Die Glühbirne stellt ein, wie gründlich ASK überlegt. «Web» bestimmt, ob ASK ins Internet darf: An heisst suchen und Webseiten öffnen, aus heisst kein Internet.',
         keys: 'modell denken glühbirne websuche internet' },
     ],
   },

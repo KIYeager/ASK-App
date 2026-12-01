@@ -174,6 +174,9 @@ const NOT_RUN: &str = "Nicht ausgeführt: Der Schritt wurde abgebrochen, bevor e
 /// Werkzeuge der Quellen (ENTSCHEIDE E84): nur angeboten, wenn der Ordner «Quellen» Unterlagen hat
 const SOURCE_TOOLS: [&str; 2] = ["quellen_suchen", "quelle_lesen"];
 const FREE_PROMPT: &str = "\n\n# Chat ohne Projekt\nDieser Chat gehört zu keinem Projekt. Hier beantwortest du Fragen, erklärst, suchst im Web und erstellst auf Wunsch Bilder. Du kannst hier keine Dateien schreiben oder ändern, keine Befehle ausführen und keinen Server starten; es gibt keinen Projektordner. Docs (doc_erstellen, doc_bearbeiten) gehen trotzdem: Sie liegen bei den Chats ohne Projekt. Angehängte Dateien liest du mit read_file, angehängte Bilder siehst du direkt. Will die Person, dass du Dateien erstellst oder bearbeitest, Programme ausführst oder mit einem Ordner arbeitest, sag ihr in einem Satz, dass das in einem Projekt geht: links bei «Projekte» auf + klicken und den Auftrag dort stellen. Code, Texte und Tabellen kannst du hier direkt in der Antwort schreiben.";
+/// «Web» aus (ENTSCHEIDE E113): kein Internet, auch nicht über Befehle
+const OFFLINE_PROMPT: &str = "\n\n# Internet aus\nDer Schalter «Web» ist aus: Du hast keinen Zugang zum Internet. Such nicht im Internet und öffne oder lade keine Webseiten, auch nicht über Befehle, Python, curl oder pip. Braucht der Auftrag das Internet, sag der Person in einem Satz, dass sie dafür unten im Eingabefeld «Web» einschalten kann, und mach mit dem weiter, was ohne Internet geht. HTML-Dateien im Arbeitsordner und Server, die du selbst gestartet hast (localhost), darfst du weiter im Browser öffnen.";
+const OFFLINE_REFUSED: &str = "Das Internet ist aus (Schalter «Web»). Sag der Person in einem Satz, dass sie dafür unten im Eingabefeld «Web» einschalten kann, und mach ohne Internet weiter.";
 const PLAN_PROMPT: &str = "\n\n# Planmodus\nDie Person will zuerst einen Plan sehen. Ändere nichts: keine Befehle, keine Dateien schreiben. Sieh dir mit den Lese- und Suchwerkzeugen an, was du brauchst, frag bei Unklarem mit frage_stellen, und lege dann mit plan_vorlegen einen kurzen, konkreten Plan vor (Schritte, betroffene Dateien). Danach hörst du auf.";
 
 /// Verbindung zu ASK weg oder ASK kurz überlastet: so lange warten und nochmals versuchen (Sekunden)
@@ -670,6 +673,8 @@ pub struct AgentOptions {
     pub get_prompt_parts: PromptPartsFn,
     pub get_command_hint: Arc<dyn Fn(&str) -> String + Send + Sync>,
     pub get_web_search: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Schalter «Web» (ENTSCHEIDE E113): darf ASK ins Internet? Bei jedem Schritt gelesen
+    pub get_web: Arc<dyn Fn() -> bool + Send + Sync>,
     pub get_thinking: Arc<dyn Fn() -> String + Send + Sync>,
     pub github: Option<Arc<GitHub>>,
     pub github_trust: Option<Arc<GithubTrust>>,
@@ -751,6 +756,7 @@ impl AgentOptions {
             get_prompt_parts: Arc::new(|_| Vec::new()),
             get_command_hint: Arc::new(|_| String::new()),
             get_web_search: Arc::new(|| false),
+            get_web: Arc::new(|| true),
             get_thinking: Arc::new(|| "normal".to_string()),
             github: None,
             github_trust: None,
@@ -849,11 +855,11 @@ struct Asked {
     reviewed: bool,
 }
 
-/// Quellen dieses Auftrags: mit web_fetch gelesene Seiten und Treffer von web_search
+/// Quellen dieses Auftrags: Seiten, die das Modell mit web_fetch gelesen oder im Browser geöffnet hat. Blosse Treffer
+/// von web_search zählen nicht (E113): die hat das Modell nie gelesen.
 #[derive(Default)]
 struct TurnSources {
     read: Vec<Source>,
-    found: Vec<Source>,
 }
 
 struct Inner {
@@ -1140,6 +1146,16 @@ impl Agent {
 
     /// Bilder und Werkzeugliste lehnt ein bestimmtes Modell ab, nicht ASK als Ganzes: Nach einem Wechsel
     /// des Modells gilt wieder der normale Weg.
+    /// Schalter «Web» aus (E113)
+    fn offline(&self) -> bool {
+        !(self.o.get_web)()
+    }
+
+    /// Ohne Internet: Schalter «Web» aus (E113) oder «Nur aus Quellen» (E84)
+    fn no_internet(&self) -> bool {
+        self.offline() || (self.o.get_sources)().1
+    }
+
     pub fn text_mode(&self) -> bool {
         let model = self.model();
         self.inner.lock().text_mode_for.contains(&model)
@@ -2380,6 +2396,7 @@ impl Agent {
         let remember = self.o.knowledge.as_ref().and_then(|k| k.memory_on.as_ref()).is_none_or(|f| f());
         // Quellen (E84): Werkzeuge nur mit Unterlagen; «Nur aus Quellen» ohne Internet
         let (has_sources, strict) = (self.o.get_sources)();
+        let offline = self.offline(); // Schalter «Web» aus (E113); «Nur aus Quellen» ist `strict`
         let code = self.is_code();
         let offered = |name: &str| {
             // ASK Code (E102): nur, was fürs Programmieren nötig ist; Docs und Bilder bleiben im normalen ASK
@@ -2388,7 +2405,7 @@ impl Agent {
                 && (flux || name != "bild_erstellen")
                 && (remember || !MEMORY_TOOLS.contains(&name))
                 && (has_sources || !SOURCE_TOOLS.contains(&name))
-                && !(strict && matches!(name, "web_search" | "web_fetch"))
+                && !((strict || offline) && matches!(name, "web_search" | "web_fetch"))
         };
         let free = self.o.free;
         let plan = !free && self.mode() == "plan"; // ohne Projekt gibt es nichts zu planen
@@ -2504,13 +2521,13 @@ impl Agent {
             })
             .collect();
         let mut message = json!({ "role": "assistant", "content": content, "time": now_ms(), "stats": stats });
-        // Quellen unter der Schlussantwort: Websuche von ASK und die Seiten, die das Modell mit web_fetch
-        // gelesen hat (ohne gelesene Seiten die ersten Treffer von web_search)
+        // Quellen unter der Schlussantwort: Websuche von ASK und die Seiten, die das Modell mit web_fetch gelesen oder im
+        // Browser geöffnet hat (E113: keine blossen Suchtreffer)
         let mut sources: Vec<Source> = completion.sources.clone();
         if tool_calls.is_empty() {
             // Verweise auf Unterlagen in der Antwort zuerst (E84)
             sources.splice(0..0, crate::sources::cited(&content));
-            let web: Option<Vec<Source>> = self.inner.lock().turn_sources.as_ref().map(|t| if t.read.is_empty() { t.found.iter().take(5).cloned().collect() } else { t.read.clone() });
+            let web: Option<Vec<Source>> = self.inner.lock().turn_sources.as_ref().map(|t| t.read.clone());
             if let Some(web) = web {
                 let mut seen: Vec<Source> = Vec::new();
                 for s in sources.into_iter().chain(web) {
@@ -2629,6 +2646,8 @@ impl Agent {
                 "frei".to_string()
             } else if read_only.is_some() && !crate::modes::READ_ONLY.contains(&name.as_str()) {
                 "lesen".to_string()
+            } else if offline && matches!(name.as_str(), "web_search" | "web_fetch") {
+                "offline".to_string()
             } else {
                 self.approve(call, signal).await
             };
@@ -2639,6 +2658,8 @@ impl Agent {
                 ToolResult::new(false, "Das geht in einem Chat ohne Projekt nicht: Hier kannst du keine Dateien ändern und keine Befehle ausführen. Sag der Person, dass sie dafür links bei «Projekte» ein Projekt anlegt oder öffnet.", "ohne Projekt nicht möglich")
             } else if let Some(hint) = verdict.strip_prefix("hint:") {
                 ToolResult::new(false, format!("Die Person hat diesen Schritt abgelehnt und schreibt dazu: {hint}\nRichte dich danach."), "abgelehnt mit Hinweis")
+            } else if verdict == "offline" {
+                ToolResult::new(false, OFFLINE_REFUSED, "Internet aus")
             } else if verdict == "lesen" {
                 ToolResult::new(false, crate::modes::refused(read_only.unwrap_or("lernen")), "hier nur lesen")
             } else if name == "plan_vorlegen" {
@@ -2711,7 +2732,7 @@ impl Agent {
             }
             if !result.sources.is_empty() {
                 if let Some(t) = self.inner.lock().turn_sources.as_mut() {
-                    if name == "web_fetch" { t.read.extend(result.sources.iter().cloned()); } else { t.found.extend(result.sources.iter().cloned()); }
+                    if matches!(name.as_str(), "web_fetch" | "browser") { t.read.extend(result.sources.iter().cloned()); }
                 }
             }
             if result.plan.as_ref().is_some_and(truthy) {
@@ -2801,6 +2822,7 @@ impl Agent {
         let system = (self.o.get_system_prompt)(&chat_id)
             + &goal.map(goal_prompt).unwrap_or_default()
             + if plan { PLAN_PROMPT } else { "" }
+            + if self.offline() { OFFLINE_PROMPT } else { "" }
             + if self.o.free { FREE_PROMPT } else { "" }
             + &if self.is_code() && !self.o.free { (self.o.get_code_prompt)() } else { String::new() }
             + crate::modes::prompt(self.read_only_mode().unwrap_or(""))
@@ -2984,6 +3006,7 @@ impl Agent {
             folder: (self.o.get_folder)(),
             confirm: Some(self.confirm_fn()),
             panel: false,
+            offline: self.no_internet(),
         };
         run_tool(self.o.terminal.as_deref(), name, &Value::String(arguments.to_string()), &ctx).await
     }
@@ -3615,7 +3638,7 @@ impl Agent {
         let me = self.clone();
         let api_messages_fn: ApiMessagesFn = Arc::new(|system, messages, text_mode| api_messages(system, messages, text_mode, None, &NORMAL));
         let prompt_fn: TextModePromptFn = Arc::new(text_mode_prompt);
-        let (sources, strict) = (self.o.get_sources)();
+        let (sources, _) = (self.o.get_sources)();
         HelperDeps {
             ask: self.o.ask.clone(),
             model: if helper_model.is_empty() { self.model() } else { helper_model },
@@ -3630,7 +3653,8 @@ impl Agent {
             signal: Some(signal.clone()),
             on_progress: Some(Arc::new(move |output| me.event(json!({ "type": "tool-progress", "id": id, "output": clip(output, 4000) })))),
             sources,
-            strict,
+            // ohne Internet (E113): «Nur aus Quellen» oder Schalter «Web» aus
+            strict: self.no_internet(),
             system,
             tools: None,
             on_step: None,
@@ -4943,6 +4967,37 @@ mod tests {
 
     fn tool_names(req: &ChatRequest) -> Vec<String> {
         req.tools.as_ref().unwrap().iter().map(|s| js_string(&s["function"]["name"])).collect()
+    }
+
+    // ---------- Schalter «Web» (E113) ----------
+
+    #[tokio::test]
+    async fn ohne_web_keine_internet_werkzeuge_hinweis_im_systemprompt_und_aufruf_abgelehnt() {
+        let t = make(Fake::new(vec![calls(vec![call("w1", "web_search", json!({ "anfrage": "katzen" }))]), text("Dafür bräuchte ich das Internet.")]), |o| {
+            o.get_web = Arc::new(|| false);
+        });
+        t.send("such im internet nach katzenbildern").await;
+        let reqs = t.ask.requests();
+        let names = tool_names(&reqs[0]);
+        assert!(!names.iter().any(|n| n == "web_search" || n == "web_fetch"), "{names:?}");
+        let system = js_string(&reqs[0].messages[0]["content"]);
+        assert!(system.contains("# Internet aus") && system.contains("auch nicht über Befehle"), "{system}");
+        let tool = reqs[1].messages.iter().find(|m| m["role"] == "tool").unwrap();
+        assert!(js_string(&tool["content"]).starts_with("Das Internet ist aus"), "{tool}");
+        assert!(t.agent.helper_deps("h", &Signal::new(), None).strict, "Hilfsagenten auch ohne Internet");
+        let last = t.agent.messages().last().cloned().unwrap();
+        assert!(last.get("sources").is_none(), "keine Quellen ohne gelesene Seite");
+    }
+
+    #[tokio::test]
+    async fn mit_web_bleiben_die_internet_werkzeuge() {
+        let t = make(Fake::new(vec![text("Gut.")]), |_| {});
+        t.send("such etwas").await;
+        let reqs = t.ask.requests();
+        let names = tool_names(&reqs[0]);
+        assert!(names.iter().any(|n| n == "web_search") && names.iter().any(|n| n == "web_fetch"), "{names:?}");
+        assert!(!js_string(&reqs[0].messages[0]["content"]).contains("# Internet aus"));
+        assert!(!t.agent.helper_deps("h", &Signal::new(), None).strict);
     }
 
     // ---------- Werkzeuge aus ASK (E90) ----------

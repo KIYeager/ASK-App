@@ -972,7 +972,7 @@ impl App {
         format!(
             "\n\n# Über die App\nDu arbeitest in ASK, der Desktop-App der TF Bern, Version {}. Fragt die Person, wie etwas in ASK geht, wo eine Einstellung ist oder was ein Knopf macht, lies zuerst den Skill «ask-hilfe» und antworte mit dem genauen Weg dorthin. \
 Einstellungen wie Farbschema, Modus oder Modell änderst du nicht selbst; du sagst, wo die Person sie findet.\n\
-Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkaufwand {}; Websuche {}; Gedächtnis {}; frühere Chats {}; Beta-Versionen {}; eingeschaltete Mods: {}.",
+Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkaufwand {}; Web (Internet) {}; Gedächtnis {}; frühere Chats {}; Beta-Versionen {}; eingeschaltete Mods: {}.",
             self.host.app_version(), self.thinking_level(),
             if truthy(&s["webSearch"]) { "an" } else { "aus" },
             if self.knowledge.memory_on() { "an" } else { "aus" },
@@ -1287,6 +1287,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         o.get_command_hint = Arc::new({ let f = f.clone(); move |chat: &str| read_instruction("befehle.md", &f, chat) });
         // «Nur aus Quellen» (E84) schaltet die Websuche von ASK für dieses Projekt aus
         o.get_web_search = Arc::new({ let (me, f) = (me.clone(), f.clone()); move || me.upgrade().is_some_and(|a| a.ask.web_search()) && truthy(&settings::get("webSearch")) && (free || !crate::sources::strict(Path::new(&f))) });
+        // Schalter «Web» (E113): ohne ihn kein Internet (keine Websuche, keine Webseiten, im Browser nur Lokales)
+        o.get_web = Arc::new(|| truthy(&settings::get("webSearch")));
         // Lernmodus und Ziel-Prüfer (aus der Fork): in den Einstellungen abschaltbar, sonst an
         o.get_learn_allowed = Arc::new(|| settings::get("learnMode") != json!(false));
         o.get_approve_files = Arc::new(|| truthy(&settings::get("approveFiles")));

@@ -151,7 +151,7 @@ Nicht gewählt: Bildschirmfotos mit einem mitgelieferten Browser wie Playwright 
 
 ## E26 Websuche als Werkzeug, Aufgabenliste über der Eingabe, Browser live
 
-**Websuche.** Der Schalter «Web» lässt ASK nur einmal vor der ersten Antwort suchen; während der Arbeit behalf sich das Modell mit curl auf DuckDuckGo und bekam rohes HTML (viele Tokens, Fehler beim Herauslesen, manchmal blockiert). Jetzt gibt es zwei Werkzeuge im Hauptprozess (`web.js`): `web_search` ruft die Websuche von ASK auf (`/api/v1/retrieval/process/web/search`, mit `query` und `queries` für ältere und neuere Open-WebUI-Versionen; ein 403 meldet nicht ab, sondern schaltet auf DuckDuckGo um), `web_fetch` holt eine Seite über das Netzwerk von Chromium (Proxy von Windows) und macht daraus Text (ohne Skripte, Navigation, Kopf und Fuss; Überschriften, Listen und Tabellen bleiben erkennbar), höchstens 3 MB, 12’000 Zeichen pro Aufruf. Gesperrt sind andere Protokolle als http(s) und Adressen im lokalen Netz und auf dem Rechner, auch nach einer Weiterleitung, damit das Modell nicht über die App an Geräte im Schulnetz oder an das Terminal kommt. Die Seiten, die das Modell gelesen hat, erscheinen als Quellen unter der Antwort.
+**Websuche.** (Seit E113 steuert der Schalter «Web» den ganzen Internetzugang, nicht nur die Vorabsuche.) Der Schalter «Web» lässt ASK nur einmal vor der ersten Antwort suchen; während der Arbeit behalf sich das Modell mit curl auf DuckDuckGo und bekam rohes HTML (viele Tokens, Fehler beim Herauslesen, manchmal blockiert). Jetzt gibt es zwei Werkzeuge im Hauptprozess (`web.js`): `web_search` ruft die Websuche von ASK auf (`/api/v1/retrieval/process/web/search`, mit `query` und `queries` für ältere und neuere Open-WebUI-Versionen; ein 403 meldet nicht ab, sondern schaltet auf DuckDuckGo um), `web_fetch` holt eine Seite über das Netzwerk von Chromium (Proxy von Windows) und macht daraus Text (ohne Skripte, Navigation, Kopf und Fuss; Überschriften, Listen und Tabellen bleiben erkennbar), höchstens 3 MB, 12’000 Zeichen pro Aufruf. Gesperrt sind andere Protokolle als http(s) und Adressen im lokalen Netz und auf dem Rechner, auch nach einer Weiterleitung, damit das Modell nicht über die App an Geräte im Schulnetz oder an das Terminal kommt. Die Seiten, die das Modell gelesen hat, erscheinen als Quellen unter der Antwort.
 
 **Aufgabenliste.** Claude Code zeigt die Aufgaben über dem Eingabefeld, unter der Statuszeile des laufenden Auftrags, und wiederholt sie nicht im Verlauf. Die App macht es ebenso: Die Liste stammt aus dem letzten `update_tasks` des Chats (nicht mehr aus der Datei `.ask/tasks.json`), ist während des Auftrags offen und danach eine Zeile; Ctrl+T klappt sie auf. Die Seitenleiste hat keinen Aufgabenbereich mehr.
 
@@ -1571,3 +1571,21 @@ Vor der Vollversion wurden alle Neuerungen der Betas 0.4.3-beta.1 bis beta.16 (E
 - Das echte ASK liess sich bei diesem Durchgang nicht abfragen. `include_pinned` und die Antwort 401 für einen fehlenden Chat stammen aus dem Code von Open WebUI und sind im Nachbau der Tests so umgesetzt.
 
 Tests: `chatsync/tests.rs` (acht neue), `agent.rs`, `helpers.rs`, `modes.rs`, `groups.rs`, `groupapp.rs`, `snapshot.rs`, `workspace.rs`, `tests/chatmodel.test.js`, `tests/ui/code.test.mjs`, `tests/ui/groups.test.mjs`.
+
+## E113 Schalter «Web» steuert den Internetzugang
+
+**Bisher.** Der Schalter «Web» liess ASK nur einmal vor der ersten Antwort über die Websuche von ASK suchen (`features.web_search`). Die Werkzeuge `web_search`, `web_fetch` und `browser` bekam das Modell immer (E26). Mit «Web» aus suchte ASK also trotzdem im Internet und öffnete Webseiten, was niemand erwartet. Unter der Antwort standen zudem, wenn ASK keine Seite gelesen hatte, die ersten Treffer der Suche als Quellen, auch völlig unpassende.
+
+**Jetzt.** «Web» heisst: ASK darf ins Internet. Standard bleibt aus.
+- **Aus:** kein `web_search` und kein `web_fetch` im Angebot, auch nicht für Hilfsagenten und Subagents (`HelperDeps::strict`). Ruft das Modell sie trotzdem auf (Textmodus), lehnt die App ab und sagt dem Modell, es soll auf «Web» verweisen. Im Systemprompt steht «# Internet aus»: kein Internet, auch nicht über Befehle, Python, curl oder pip; braucht der Auftrag das Internet, sagt ASK das der Person.
+- **Browser aus:** Er öffnet nur HTML-Dateien im Arbeitsordner und eigene Server auf localhost (`ToolCtx::offline` → `BrowseOptions::offline`, `is_web_page` in `visual.rs`). Eine Webseite als Ziel, auch ohne `https://`, das Weiterarbeiten auf einer offenen Webseite und ein Klick, der ins Internet führt, enden mit «Web ist aus».
+- **An:** alles wie bisher. Die Vorabsuche von ASK läuft weiter, wenn ASK sie dem Konto erlaubt. Der Schalter ist aber nicht mehr gesperrt, wenn ASK die eigene Websuche nicht freigibt: `web_search` weicht dann auf DuckDuckGo aus, und `web_fetch` braucht ASK nicht.
+- **«Nur aus Quellen»** (E84) heisst wie bisher ebenfalls ohne Internet, jetzt auch im Browser.
+- **Gelesen bei jedem Schritt:** Wer «Web» während eines Auftrags umschaltet, ändert ab dem nächsten Schritt, was ASK darf.
+
+**Quellen nur aus Gelesenem.** Unter der Antwort stehen nur noch Seiten, die ASK mit `web_fetch` gelesen oder im Browser geöffnet hat (der Browser liefert dafür `sources`), dazu die Verweise auf Unterlagen (E84) und die Quellen der Vorabsuche von ASK. Blosse Treffer von `web_search` zählen nicht mehr.
+
+**Grenze.** Befehle im Terminal (`run_command`, Python) haben weiterhin Netzwerk. Die App sperrt nur ihre eigenen Internet-Werkzeuge und weist das Modell an, es nicht anders zu versuchen. Eine Sperre auf Netzwerkebene (Firewall-Regel für den Terminal-Prozess) wäre ein eigenes Thema.
+
+Tests: `agent.rs` (ohne «Web» keine Werkzeuge, Hinweis im Systemprompt, Aufruf abgelehnt, Hilfsagenten ohne Internet, keine Quellen ohne gelesene Seite; mit «Web» wie bisher), `visual.rs` (Webseite oder lokal; Browser ohne «Web» nur Lokales, Klick ins Internet nicht gelesen, Webseite als Quelle).
+

@@ -86,7 +86,7 @@ Weitere Bereiche der Liste links: Konto und Nutzung stehen oben, darunter Darste
 
 **Denkaufwand** (Glühbirne im Eingabefeld, oder `/denken`): «Automatisch» (ASK wählt selbst, beginnt bei Mittel, nimmt Maximal für Schwieriges und Tief für Einfaches) oder Tief («Schnelle Antworten, kaum Überlegen»), Mittel («Ausgewogen, passt für die meisten Aufträge»), Maximal («So gründlich wie möglich, deutlich langsamer»).
 
-**Web**: Schalter im Eingabefeld (oder `/web`). ASK sucht dann vor der ersten Antwort im Web; die Quellen stehen unter der Antwort. Nur sichtbar und nutzbar, wenn ASK es für das Konto freigibt. Unabhängig davon sucht ASK im Auftrag selbst im Internet, wenn nötig.
+**Web**: Schalter im Eingabefeld (oder `/web`). An: ASK darf ins Internet, also suchen, Webseiten lesen und im Browser öffnen; die gelesenen Seiten stehen unter der Antwort. Aus (Standard): kein Internet; der Browser öffnet nur HTML-Dateien im Projekt und eigene Server, und ASK sagt, wenn ein Auftrag das Internet braucht. Bei «Nur aus Quellen» ist «Web» immer aus.
 
 **Modell**: Auswahl rechts im Eingabefeld (oder `/modell`).
 
@@ -139,7 +139,7 @@ Beim Tippen von `/` erscheint die Liste.
 | `/modell` | Modell wählen |
 | `/denken` | Denkaufwand einstellen |
 | `/quellen` | «Nur aus Quellen» ein- oder ausschalten (nur in Projekten mit Unterlagen im Ordner Quellen) |
-| `/web` | Websuche ein- oder ausschalten |
+| `/web` | Internet für ASK ein- oder ausschalten |
 | `/chats` | Frühere Chats für ASK ein- oder ausschalten |
 | `/einstellungen` | Einstellungen öffnen |
 | `/hilfe` | Fenster «Hilfe» öffnen (wie F1) |
@@ -309,6 +309,6 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 | Ein Chat reagiert nicht mehr | Esc oder ■ drücken. ASK hält selbst an, wenn es dreimal denselben Schritt macht oder acht Aufrufe hintereinander scheitern. |
 | Word-, Excel- oder PowerPoint-Dateien lassen sich nicht als Vorschau zeigen | Microsoft Office muss installiert sein; sonst «Öffnen» oder «Im Explorer zeigen». |
 | Ein Mod wirkt nicht mehr | Er wurde geändert und ist aus. Erneut Vorschau ansehen und einschalten. |
-| Der Schalter «Web» fehlt | ASK gibt die Websuche für dieses Konto nicht frei. |
+| ASK sucht nicht im Internet | Der Schalter «Web» im Eingabefeld ist aus. Einschalten (oder `/web`), dann darf ASK suchen und Webseiten öffnen. |
 | Ein Projekt ist durchgestrichen | «Ordner nicht gefunden»: Im Menü des Projekts aus der Liste entfernen, oder den Ordner wieder an seinen Platz legen. |
 | Etwas ist hier nicht beschrieben | Sag, dass du es nicht sicher weisst, und verweise auf das Fenster «Hilfe» (F1) oder die Lehrperson. |
