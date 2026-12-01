@@ -156,8 +156,11 @@ export const HELP_TOPICS = [
   {
     id: 'einstellungen', title: 'Einstellungen und Updates', icon: 'settings',
     items: [
+      { q: 'Kann ASK Einstellungen für mich ändern?',
+        a: 'Ja. Schreib zum Beispiel «mach den hellen Modus an», «grössere Schrift» oder «schalte Web ein». ASK fragt dich jedes Mal in einem Fenster, ob es die Einstellung ändern darf; erst nach «Ja» ändert sich etwas. Anmeldung, GitHub und Updates stellst du selbst ein.',
+        keys: 'einstellung ändern ask hell dunkel schrift modell web modus gedächtnis automatisch' },
       { q: 'Hell oder dunkel einstellen',
-        a: 'Einstellungen → Darstellung → Farbschema: System, Hell oder Dunkel.',
+        a: 'Einstellungen → Darstellung → Farbschema: System, Hell oder Dunkel. Oder schreib ASK einfach «mach den hellen Modus an» und bestätige.',
         open: 'settings:darstellung', keys: 'dunkel hell farbe design dark mode' },
       { q: 'Schrift grösser oder kleiner',
         a: 'Ctrl+Plus macht alles grösser, Ctrl+Minus kleiner, Ctrl+0 setzt zurück.',

@@ -2560,6 +2560,7 @@ mod tests {
                 catalog: None,
                 catalog_sources: None,
                 mods_changed: None,
+                app_settings: None,
                 memory_on: Some(Arc::new(move || on2.load(Ordering::SeqCst))),
                 changed: Some(Arc::new(move || {
                     ch2.fetch_add(1, Ordering::SeqCst);

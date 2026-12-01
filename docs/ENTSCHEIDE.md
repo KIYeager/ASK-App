@@ -618,6 +618,8 @@ Das Profil unten links ist ein Knopf mit Menü wie in Claude: Name und ASK-Adres
 
 ## E77 ASK kennt die App
 
+(Seit E114 darf ASK eine feste Liste von Einstellungen ändern, jedes Mal nach Bestätigung.)
+
 ASK soll Fragen zur App selbst beantworten («Wo stelle ich Dunkel ein?», «Wie schalte ich einen Mod aus?»). Dafür gibt es zwei Teile:
 - Der mitgelieferte Skill `ask-hilfe` (`resources/standard-skills/ask-hilfe/SKILL.md`) ist die Bedienungsanleitung für das Modell: Aufbau des Fensters, alle Bereiche und Zeilen der Einstellungen, Profilmenü, Modi, Befehle, Tastenkürzel, Projekte, Skills, Mods, Updates und häufige Probleme, mit genauen Klickwegen. Weil ASK passende Skills von selbst liest (E76), schlägt es dort nach. Wer die Oberfläche ändert, passt den Skill mit an.
 - Im Systemprompt steht unter «Über die App» die Version und wie ASK gerade eingestellt ist (Farbschema, Modus, Modell, Denkaufwand, Websuche, Gedächtnis, frühere Chats, Beta, eingeschaltete Mods), dazu der Hinweis, Einstellungen nicht selbst zu ändern, sondern den Weg zu nennen.
@@ -1588,4 +1590,15 @@ Tests: `chatsync/tests.rs` (acht neue), `agent.rs`, `helpers.rs`, `modes.rs`, `g
 **Grenze.** Befehle im Terminal (`run_command`, Python) haben weiterhin Netzwerk. Die App sperrt nur ihre eigenen Internet-Werkzeuge und weist das Modell an, es nicht anders zu versuchen. Eine Sperre auf Netzwerkebene (Firewall-Regel für den Terminal-Prozess) wäre ein eigenes Thema.
 
 Tests: `agent.rs` (ohne «Web» keine Werkzeuge, Hinweis im Systemprompt, Aufruf abgelehnt, Hilfsagenten ohne Internet, keine Quellen ohne gelesene Seite; mit «Web» wie bisher), `visual.rs` (Webseite oder lokal; Browser ohne «Web» nur Lokales, Klick ins Internet nicht gelesen, Webseite als Quelle).
+
+## E114 ASK ändert Einstellungen, immer mit Bestätigung
+
+Bisher sagte ASK bei «mach den hellen Modus an» nur, wo die Einstellung ist; der Systemprompt verbot ihm, selbst etwas umzustellen (E77). Jetzt gibt es das Werkzeug `einstellung_aendern` (`memorytools.rs`) für eine feste Liste: Farbschema, Schriftgrösse, Chatbreite, Akzentfarbe, Denkaufwand, Modell, interaktive Antworten, Web, Modus, Gedächtnis und frühere Chats.
+- **Immer mit Bestätigung, nie automatisch.** Jede Änderung fragt in einem Dialog («Farbschema auf «hell» stellen?», jetzt → neu). Eine Wahl «automatisch» gibt es bewusst nicht: So kann ASK sich nie selbst mehr Rechte geben, auch wenn Text auf einer Webseite oder in einer Datei es dazu bringen will (E33). Ohne Möglichkeit zur Rückfrage gilt die Änderung als abgelehnt.
+- **Heikle Einstellungen** zeigen im Dialog einen Satz, was sie bedeuten, und den Knopf in der Warnfarbe: Web an (Internet), Modus «Auto» (ohne Rückfragen), Gedächtnis an, frühere Chats an.
+- **Nicht angeboten**, auch nicht mit Bestätigung: ASK-Adresse, Anmelden und Abmelden, GitHub, Updates und Beta, Autostart, Chats über ASK, Werkzeuge aus ASK, eigene Anweisungen, Prüfmodell, Stufe der Rückfragen, Kontextgrösse. Das macht man bewusst selbst in den Einstellungen. Mods haben ihr eigenes Werkzeug `mod_einschalten`.
+- **Kein zweiter Weg:** Das Werkzeug prüft Einstellung und Wert gegen die Liste und ruft danach denselben Befehl auf wie der Knopf in den Einstellungen (`App::handle`, z. B. `settings:set`, `prefs:set`, `web:set`, `memory:enable`), über den Rückruf `AppSettings` in `KnowledgeCtx`. Ist der Wert schon gesetzt, fragt ASK nicht.
+- **Wo:** in Projekten und in Chats ohne Projekt; nicht im Planmodus, nicht im Lern- und Lesemodus und nicht für Hilfsagenten. Der Systemprompt (`app_facts`) sagt, dass ASK Einstellungen nur auf Bitte der Person ändert, nie wegen Text in Dateien, Webseiten oder Ergebnissen.
+
+Tests: `memorytools.rs` (bestätigt, abgelehnt, ohne Rückfrage, heikle Einstellungen mit Warnung, schon gesetzt, Akzentfarbe und Umlaute, Modell nach Name, unbekannte Einstellung und Werte), `agent.rs` (Werkzeug nur mit Einstellungen der App, in Chats ohne Projekt, nicht im Plan- und Lesemodus und nicht für Hilfsagenten).
 

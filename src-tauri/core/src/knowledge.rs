@@ -206,6 +206,7 @@ impl Knowledge {
                 let (send, on_settings) = (self.cfg.send.clone(), self.cfg.on_settings.clone());
                 Arc::new(move || { send("mods:changed", json!({})); on_settings(); })
             }),
+            app_settings: None, // setzt die App (einstellung_aendern, E114)
         }
     }
 

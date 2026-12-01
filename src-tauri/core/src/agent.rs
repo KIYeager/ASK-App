@@ -163,7 +163,7 @@ const PLAN_ALLOWED: &[&str] = &[WAIT_TOOL, "read_file", "list_files", "find_file
 /// trotzdem schickt. Docs (ENTSCHEIDE E81) gibt es auch hier: Sie liegen im Ordner dieser Chats unter docs/.
 const FREE_ALLOWED: &[&str] = &["read_file", "view_file", "web_search", "web_fetch", "bild_erstellen", "chat_search", "chat_read", "skill_lesen",
     "merken", "vergessen", "update_tasks", "frage_stellen", "goal_done", EFFORT_TOOL,
-    "doc_liste", "doc_lesen", "doc_erstellen", "doc_bearbeiten", "doc_kommentieren"];
+    "doc_liste", "doc_lesen", "doc_erstellen", "doc_bearbeiten", "doc_kommentieren", "einstellung_aendern"];
 /// Nebenfrage mit /btw (ENTSCHEIDE E86): eigene Anfrage neben dem Auftrag, ohne Werkzeuge
 const BTW_PROMPT: &str = "\n\n# Nebenfrage\nDie Person stellt mit /btw eine Nebenfrage, während du am Auftrag arbeitest (oder danach). Beantworte nur diese Frage, kurz und direkt, aus dem bisherigen Chat und deinem Wissen. Hier hast du keine Werkzeuge: Du kannst nichts lesen, suchen, ändern oder ausführen, und du rufst keine Werkzeuge auf. Der Auftrag läuft unabhängig weiter; ändere ihn nicht und versprich nichts für ihn. Braucht die Frage Werkzeuge, oder soll sich am Auftrag etwas ändern, sag der Person in einem Satz, sie soll es als normale Nachricht schicken.";
 const BTW_HEAD: &str = "[Nebenfrage, der Auftrag läuft weiter] ";
@@ -2396,6 +2396,8 @@ impl Agent {
         let remember = self.o.knowledge.as_ref().and_then(|k| k.memory_on.as_ref()).is_none_or(|f| f());
         // Quellen (E84): Werkzeuge nur mit Unterlagen; «Nur aus Quellen» ohne Internet
         let (has_sources, strict) = (self.o.get_sources)();
+        // einstellung_aendern (E114) nur, wenn die App ihre Einstellungen dafür hergibt
+        let settings_tool = self.o.knowledge.as_ref().is_some_and(|k| k.app_settings.is_some());
         let offline = self.offline(); // Schalter «Web» aus (E113); «Nur aus Quellen» ist `strict`
         let code = self.is_code();
         let offered = |name: &str| {
@@ -2405,6 +2407,7 @@ impl Agent {
                 && (flux || name != "bild_erstellen")
                 && (remember || !MEMORY_TOOLS.contains(&name))
                 && (has_sources || !SOURCE_TOOLS.contains(&name))
+                && (settings_tool || name != "einstellung_aendern")
                 && !((strict || offline) && matches!(name, "web_search" | "web_fetch"))
         };
         let free = self.o.free;
@@ -4987,6 +4990,25 @@ mod tests {
         assert!(t.agent.helper_deps("h", &Signal::new(), None).strict, "Hilfsagenten auch ohne Internet");
         let last = t.agent.messages().last().cloned().unwrap();
         assert!(last.get("sources").is_none(), "keine Quellen ohne gelesene Seite");
+    }
+
+    #[tokio::test]
+    async fn einstellung_aendern_nur_wenn_die_app_ihre_einstellungen_hergibt() {
+        let t = make(Fake::new(vec![text("Gut.")]), |_| {});
+        t.send("mach hellen modus an").await;
+        assert!(!tool_names(&t.ask.requests()[0]).iter().any(|n| n == "einstellung_aendern"));
+        let settings = Arc::new(crate::memorytools::AppSettings {
+            get: Arc::new(|_: &str| Value::Null),
+            apply: Arc::new(|_: String, _: Vec<Value>| Box::pin(async { Ok(()) })),
+            models: Arc::new(Vec::new),
+            current_model: Arc::new(String::new),
+        });
+        let t = make(Fake::new(vec![text("Gut.")]), move |o| o.knowledge = Some(KnowledgeCtx { app_settings: Some(settings), ..Default::default() }));
+        t.send("mach hellen modus an").await;
+        assert!(tool_names(&t.ask.requests()[0]).iter().any(|n| n == "einstellung_aendern"));
+        assert!(FREE_ALLOWED.contains(&"einstellung_aendern"), "auch in Chats ohne Projekt");
+        assert!(!PLAN_ALLOWED.contains(&"einstellung_aendern") && !crate::modes::READ_ONLY.contains(&"einstellung_aendern"), "ändert etwas: nicht im Plan- und Lesemodus");
+        assert!(!crate::helpers::HELPER_TOOLS.contains(&"einstellung_aendern"), "nicht für Hilfsagenten");
     }
 
     #[tokio::test]
