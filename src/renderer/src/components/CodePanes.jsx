@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
 import { api } from '../api.js';
 import ServerBar from './Servers.jsx';
@@ -10,9 +10,11 @@ import { COMMIT_PROMPT, HOOKS_PROMPT, fixPrompt } from '../lib/chatModel.mjs';
 
 const LABEL = { neu: 'neu', geändert: 'geändert', gelöscht: 'gelöscht', zurückgesetzt: 'zurückgesetzt' };
 
-export function ChangesPane({ data, notice, onAsk, onReview, running }) {
+export function ChangesPane({ data, notice, onAsk, onReview, onChanged, running }) {
   const [open, setOpen] = useState(null); // { path, diff }
   const [reverted, setReverted] = useState(() => new Set());
+  // Ein neuer Auftrag kann dieselben Dateien wieder ändern: «zurückgesetzt» von vorhin gilt dann nicht mehr
+  useEffect(() => { if (running) { setReverted(new Set()); setOpen(null); } }, [running]);
   const { snapshot, files } = data || { snapshot: null, files: [] };
   if (!files.length) {
     return <div className="code-pane empty"><p className="muted">Noch keine Änderungen in dieser Sitzung. Was ASK an Dateien schreibt, ändert oder löscht, steht hier mit Vergleich.</p></div>;
@@ -24,7 +26,12 @@ export function ChangesPane({ data, notice, onAsk, onReview, running }) {
   };
   const revert = async (f) => {
     const r = await api().chatRevertFile(snapshot, f.path);
-    if (r?.ok) { setReverted((s) => new Set([...s, f.path])); notice?.(`${f.path} ist auf dem Stand vor der Sitzung.`); setOpen(null); } else if (r && !r.cancelled) notice?.(r.reason || 'Zurücksetzen nicht möglich.');
+    if (r?.ok) {
+      setReverted((s) => new Set([...s, f.path]));
+      notice?.(`${f.path} ist auf dem Stand vor der Sitzung.`);
+      setOpen(null);
+      onChanged?.(); // Verlauf neu laden: Dort steht jetzt, dass die Datei zurückgesetzt ist
+    } else if (r && !r.cancelled) notice?.(r.reason || 'Zurücksetzen nicht möglich.');
   };
   return (
     <div className="code-pane changes-pane">

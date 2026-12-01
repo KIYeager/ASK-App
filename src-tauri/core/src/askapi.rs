@@ -941,6 +941,9 @@ pub struct Model {
 pub struct UserInfo {
     pub name: String,
     pub role: Value,
+    /// Kennung des Kontos in ASK (leer, wenn ASK keine liefert)
+    #[serde(default)]
+    pub id: String,
 }
 
 /// Treffer der Websuche
@@ -1405,7 +1408,7 @@ impl AskSession {
         let config = self.json("/api/config").await.unwrap_or_else(|_| json!({}));
         {
             let mut s = self.inner.st.lock();
-            s.user = Some(UserInfo { name: name.clone(), role: user.get("role").cloned().unwrap_or(Value::Null) });
+            s.user = Some(UserInfo { name: name.clone(), role: user.get("role").cloned().unwrap_or(Value::Null), id: user.get("id").map(js_string).unwrap_or_default() });
             s.web_search = web_search_allowed(&config, &user);
         }
         self.publish(json!({ "state": "angemeldet", "user": name }));

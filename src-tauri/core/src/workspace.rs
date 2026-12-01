@@ -492,16 +492,39 @@ impl Workspace {
         if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || name.chars().any(char::is_control) {
             bail!("Ungültiger Name. Nicht erlaubt sind / \\ : * ? \" < > |");
         }
-        let stem = name.split('.').next().unwrap_or("").to_uppercase();
-        if ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"].contains(&stem.as_str()) {
+        let stem = name.split('.').next().unwrap_or("").trim().to_uppercase();
+        let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.chars().all(|c| ('1'..='9').contains(&c)));
+        if ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || port("COM") || port("LPT") {
             bail!("Diesen Namen erlaubt Windows nicht.");
         }
+        // «.ask» gehört ASK: Eine Datei oder ein fremder Ordner mit diesem Namen machte Chats und Notizen unbrauchbar
+        if name.eq_ignore_ascii_case(".ask") {
+            bail!("Der Name .ask ist für ASK reserviert.");
+        }
         Ok(name)
+    }
+
+    /// Der Eintrag selbst, wenn `rel` eine Verknüpfung ist (Symlink, Junction): Umbenennen und Löschen meinen die
+    /// Verknüpfung, nicht ihr Ziel. Sonst löschte «Löschen» auf einer Junction den Inhalt des Ordners, auf den sie zeigt.
+    fn link_itself(&self, rel: &str, full: &Path) -> Option<PathBuf> {
+        let root = dunce::canonicalize(self.root()).ok()?;
+        let clean = rel.replace('\\', "/");
+        let clean = clean.trim_matches('/');
+        let (dir, name) = match clean.rsplit_once('/') {
+            Some((d, n)) => (self.resolve(d)?, n),
+            None => (root.clone(), clean),
+        };
+        if name.is_empty() || name == "." || name == ".." {
+            return None;
+        }
+        let own = dir.join(name);
+        (own != full && own.starts_with(&root) && std::fs::symlink_metadata(&own).is_ok()).then_some(own)
     }
 
     /// Umbenennen im selben Ordner; liefert den neuen relativen Pfad
     pub fn rename(&self, rel: &str, new_name: &str) -> Result<String> {
         let full = self.managed(rel)?;
+        let full = self.link_itself(rel, &full).unwrap_or(full);
         let name = Self::plain_name(new_name)?;
         let target = full.parent().ok_or_else(|| anyhow::anyhow!("Kein Ordner."))?.join(&name);
         // Nur Gross-/Kleinschreibung geändert: unter Windows derselbe Pfad, das ist erlaubt
@@ -515,6 +538,13 @@ impl Workspace {
     /// Datei oder Ordner (mit Inhalt) löschen. Die Rückfrage stellt app.rs.
     pub fn remove(&self, rel: &str) -> Result<()> {
         let full = self.managed(rel)?;
+        if let Some(link) = self.link_itself(rel, &full) {
+            // Nur die Verknüpfung entfernen; ihr Ziel bleibt
+            if std::fs::remove_file(&link).is_err() {
+                std::fs::remove_dir(&link)?;
+            }
+            return Ok(());
+        }
         if full.is_dir() { std::fs::remove_dir_all(&full)? } else { std::fs::remove_file(&full)? }
         Ok(())
     }
@@ -621,6 +651,26 @@ mod tests {
         assert!(w.mkdir(".ask", "x").is_err());
         w.remove("bilder").unwrap();
         assert!(!d.path().join("bilder").exists());
+        // «.ask» ist reserviert, auch in anderer Schreibweise; alle Geräte-Namen von Windows sind gesperrt
+        for name in [".ask", ".ASK", "COM7.txt", "lpt9", "con"] {
+            assert!(w.rename("kosten.csv", name).is_err(), "{name}");
+            assert!(w.mkdir("", name).is_err(), "{name}");
+        }
+        assert!(w.rename("kosten.csv", "COMPUTER.txt").is_ok(), "kein Geräte-Name");
+    }
+
+    /// Eine Verknüpfung im Projekt (Symlink, unter Windows auch eine Junction): Löschen und Umbenennen meinen sie selbst
+    #[cfg(unix)]
+    #[test]
+    fn verknuepfung_loeschen_laesst_das_ziel_stehen() {
+        let (d, w) = project();
+        std::os::unix::fs::symlink(d.path().join("bilder"), d.path().join("link")).unwrap();
+        let before = std::fs::read_dir(d.path().join("bilder")).unwrap().count();
+        assert_eq!(w.rename("link", "abk").unwrap(), "abk");
+        assert!(d.path().join("abk").exists() && d.path().join("bilder").exists(), "die Verknüpfung heisst neu, das Ziel bleibt");
+        w.remove("abk").unwrap();
+        assert!(std::fs::symlink_metadata(d.path().join("abk")).is_err(), "Verknüpfung weg");
+        assert_eq!(std::fs::read_dir(d.path().join("bilder")).unwrap().count(), before, "Inhalt des Ziels unberührt");
     }
 
     #[test]

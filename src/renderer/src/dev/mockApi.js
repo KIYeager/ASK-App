@@ -33,7 +33,8 @@ let state = {
 if (params.get('offline')) state = { ...state, ask: { state: 'unbekannt', loadError: { code: -106, description: 'ERR_INTERNET_DISCONNECTED' } }, models: [], model: '' }; // ?offline=1
 if (params.get('dns')) state = { ...state, secureDns: true, askUrl: 'https://ask.ict-tfbern.ch', ask: { state: 'unbekannt', loadError: { code: -105, description: 'ERR_NAME_NOT_RESOLVED', url: 'https://ask.ict-tfbern.ch/', proxy: 'DIRECT' } }, models: [], model: '' }; // ?dns=1
 if (params.get('askfehler')) state = { ...state, ask: { state: 'fehler', user: 'Lea Muster', message: 'ASK bietet diesem Konto kein Modell an. Wer ASK betreut, muss deinem Konto zuerst ein Modell freigeben.' }, models: [], model: '' }; // ?askfehler=1
-if (params.get('leer')) state.chat = { id: 'neu1', title: '', running: false, goal: null };
+// ?ansicht=code beginnt wie die App mit einem neuen Chat: Ein Chat mit Inhalt bestimmt seine Ansicht selbst
+if (params.get('leer') || params.get('ansicht') === 'code') state.chat = { id: 'neu1', title: '', running: false, goal: null };
 // Chats ohne Projekt (E78): eigener Ordner in den Daten der App, kein Projekt. ?frei=1 startet dort, ?erst=1 wie beim ersten Start.
 const FREE = 'C:\\Users\\lernende\\AppData\\Roaming\\ASK\\chats';
 if (params.get('erst')) state = { ...state, folder: FREE, free: true, recent: [], chat: { id: 'neu1', title: '', running: false } };

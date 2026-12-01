@@ -129,3 +129,36 @@ test('Knöpfe in ASK Code: Änderungen prüfen, Commit, Behebe das, Hooks einric
   assert.match((await page.locator('#slash [role="option"]').allInnerTexts()).join('\n'), /\/hooks/);
   assert.deepEqual(page.errors, []);
 });
+
+test('Die Ansicht folgt dem geöffneten Chat: normaler Chat aus ASK Code heraus (Ctrl+K, Tab) zeigt ASK und seinen Modus', async () => {
+  const page = await h.page('ansicht=code');
+  await page.waitForSelector('.app.code-view #code-welcome');
+  // Code-Sitzung öffnen: bleibt ASK Code, der Modus ist der von ASK Code
+  await page.click('text=Login-Seite mit Validierung');
+  await page.waitForSelector('.msg.tool');
+  assert.equal(await page.locator('#view-code').getAttribute('aria-selected'), 'true');
+  await page.click('#mode-btn');
+  assert.ok((await page.locator('#mode-pop .mode-name').allInnerTexts()).includes('Alles erlauben'), 'Modi von ASK Code');
+  await page.keyboard.press('Escape');
+  // Mit Ctrl+K einen normalen Chat öffnen: Früher blieb die Ansicht «ASK Code» und zeigte dessen Modus zum falschen Chat
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('#dlg-switcher');
+  await page.keyboard.type('budgetpl');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.app:not(.code-view)');
+  assert.equal(await page.locator('#view-ask').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#tab-docs').count(), 1, 'Reiter von ASK');
+  await page.click('#mode-btn');
+  assert.ok(!(await page.locator('#mode-pop .mode-name').allInnerTexts()).includes('Alles erlauben'), 'Modi von ASK');
+  await page.keyboard.press('Escape');
+  assert.deepEqual((await page.calls('setPrefs')).at(-1), [{ view: 'ask' }], 'gemerkte Ansicht folgt');
+  // Zurück über den Tab der Code-Sitzung: wieder ASK Code
+  await page.click('.tabs .tab:has-text("Login-Seite")');
+  await page.waitForSelector('.app.code-view');
+  assert.deepEqual((await page.calls('setPrefs')).at(-1), [{ view: 'code' }]);
+  // Der Umschalter beginnt weiterhin einen neuen Chat der anderen Ansicht
+  await page.click('#view-ask');
+  await page.waitForSelector('.app:not(.code-view)');
+  assert.equal(await page.locator('.msg.tool').count(), 0, 'neuer Chat, nicht die Code-Sitzung in der ASK-Ansicht');
+  assert.deepEqual(page.errors, []);
+});

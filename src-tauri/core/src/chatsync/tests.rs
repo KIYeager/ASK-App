@@ -10,6 +10,8 @@ struct Store {
     folders: Vec<Value>,
     clock: i64,
     seq: usize,
+    /// Was der Server gerade verweigert: "delete", "folders"
+    fail: HashSet<String>,
 }
 
 struct Owui {
@@ -51,6 +53,7 @@ async fn owui() -> Owui {
         let method = req.method.as_str();
         let chat_id = path.strip_prefix("/api/v1/chats/").map(|r| r.split(['/', '?']).next().unwrap_or("").to_string()).unwrap_or_default();
         match (method, path) {
+            ("GET", "/api/v1/folders/") if s.fail.contains("folders") => Resp::json(500, &json!({})),
             ("GET", "/api/v1/folders/") => Resp::json(200, &Value::Array(s.folders.clone())),
             ("POST", "/api/v1/folders/") => {
                 s.seq += 1;
@@ -59,18 +62,20 @@ async fn owui() -> Owui {
                 Resp::json(200, &f)
             }
             ("GET", p) if p.starts_with("/api/v1/chats/list") => {
-                let mut root: Vec<Value> = s.chats.iter().filter(|c| c["folder_id"].is_null()).cloned().collect();
+                let pinned = p.contains("include_pinned=true");
+                let mut root: Vec<Value> = s.chats.iter().filter(|c| c["folder_id"].is_null() && c["archived"] != true && (pinned || c["pinned"] != true)).cloned().collect();
                 root.sort_by_key(|c| -c["updated_at"].as_i64().unwrap_or(0));
                 let page = page_of(p);
                 Resp::json(200, &Value::Array(root.iter().skip((page - 1) * 60).take(60).map(list_item).collect()))
             }
             ("GET", p) if p.starts_with("/api/v1/chats/folder/") => {
                 let fid = p.trim_start_matches("/api/v1/chats/folder/").split('/').next().unwrap_or("").to_string();
-                let mut list: Vec<Value> = s.chats.iter().filter(|c| js_string(&c["folder_id"]) == fid).cloned().collect();
+                let mut list: Vec<Value> = s.chats.iter().filter(|c| js_string(&c["folder_id"]) == fid && c["archived"] != true).cloned().collect();
                 list.sort_by_key(|c| -c["updated_at"].as_i64().unwrap_or(0));
                 let page = page_of(p);
                 Resp::json(200, &Value::Array(list.iter().skip((page - 1) * 10).take(10).map(list_item).collect()))
             }
+            ("POST", "/api/v1/chats/new") if req.json()["chat"]["title"] == "Zu gross" => Resp::json(413, &json!({ "detail": "Request Entity Too Large" })),
             ("POST", "/api/v1/chats/new") => {
                 s.seq += 1;
                 s.clock += 1;
@@ -100,8 +105,9 @@ async fn owui() -> Owui {
             }
             ("GET", _) if !chat_id.is_empty() => match s.chats.iter().find(|c| c["id"] == chat_id.as_str()) {
                 Some(c) => Resp::json(200, c),
-                None => Resp::json(404, &json!({})),
+                None => Resp::json(401, &json!({ "detail": "We could not find what you're looking for :/" })),
             },
+            ("DELETE", _) if !chat_id.is_empty() && s.fail.contains("delete") => Resp::json(500, &json!({})),
             ("DELETE", _) if !chat_id.is_empty() => {
                 s.chats.retain(|c| c["id"] != chat_id.as_str());
                 Resp::json(200, &json!(true))
@@ -139,8 +145,12 @@ impl Owui {
 /// Ein «Gerät»: Datenordner mit Chats ohne Projekt und einem Projekt
 struct Device {
     sync: Arc<ChatSync>,
+    ask: Arc<AskSession>,
     free: tempfile::TempDir,
     project: tempfile::TempDir,
+    trash: tempfile::TempDir,
+    /// Name des Projekts (lässt sich im Test umbenennen)
+    name: Arc<Mutex<String>>,
     busy: Arc<Mutex<Option<String>>>,
     reloaded: Arc<Mutex<Vec<String>>>,
 }
@@ -149,22 +159,36 @@ fn device(o: &Owui) -> Device {
     let ask = Arc::new(AskSession::with_client(crate::askapi::test_http::client()));
     ask.set_base(&o.server.url);
     ask.set_token("tok");
-    let sync = ChatSync::new(ask, Arc::new(|| "ask-tfbern".to_string()));
-    let (free, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let sync = ChatSync::new(ask.clone(), Arc::new(|| "ask-tfbern".to_string()));
+    let (free, project, trash) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    sync.set_trash(trash.path().to_path_buf());
+    let name = Arc::new(Mutex::new("Modul 293".to_string()));
+    let n = name.clone();
     let (f, p) = (free.path().to_string_lossy().to_string(), project.path().to_string_lossy().to_string());
     let busy: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let reloaded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let (b, r) = (busy.clone(), reloaded.clone());
     sync.set_hooks(Hooks {
-        scopes: Arc::new(move || vec![Scope { folder: f.clone(), project: None }, Scope { folder: p.clone(), project: Some("Modul 293".into()) }]),
+        scopes: Arc::new(move || vec![Scope { folder: f.clone(), project: None }, Scope { folder: p.clone(), project: Some(n.lock().clone()) }]),
         busy: Arc::new(move |_f, id| b.lock().as_deref() == Some(id)),
         reload: Arc::new(move |_f, id| r.lock().push(id.to_string())),
         changed: Arc::new(|| {}),
     });
-    Device { sync, free, project, busy, reloaded }
+    Device { sync, ask, free, project, trash, name, busy, reloaded }
 }
 
 impl Device {
+    /// Kennungen der Chats im Papierkorb
+    fn trashed(&self) -> Vec<String> {
+        crate::trash::Trash::new(self.trash.path().to_path_buf()).list().iter().map(|e| js_string(&e["id"])).collect()
+    }
+    /// Lokal weiterschreiben
+    fn append(&self, folder: &str, id: &str, text: &str) {
+        let mut c = read_chat(folder, id).unwrap();
+        c["messages"].as_array_mut().unwrap().push(json!({ "role": "user", "content": text, "time": 1 }));
+        c["updated"] = json!(c["updated"].as_i64().unwrap_or(0) + 1);
+        write_chat(folder, &c);
+    }
     fn free(&self) -> String {
         self.free.path().to_string_lossy().to_string()
     }
@@ -384,4 +408,185 @@ async fn chat_aus_dem_browser_in_der_app_weitergeschrieben() {
     // Zurück: derselbe Verlauf, nichts doppelt
     assert_eq!(transcript_of(&remote["chat"]).len(), 4);
     assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+}
+
+// ---------- Nichts geht verloren (Durchgang vor 0.4.3) ----------
+
+#[tokio::test]
+async fn projekt_umbenannt_oder_ordnerliste_fehlt_loescht_nichts() {
+    let o = owui().await;
+    let a = device(&o);
+    write_chat(&a.project(), &chat("p1", "Startseite", transcript("x"), 5000));
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 1));
+    // Projekt in der App umbenannt: ASK kennt keinen Ordner mit dem neuen Namen. Früher galt die Liste dann als leer
+    // und vollständig, und alle Chats des Projekts wurden lokal gelöscht.
+    *a.name.lock() = "Modul 293 neu".into();
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+    assert!(read_chat(&a.project(), "p1").is_some(), "Chat bleibt nach dem Umbenennen");
+    assert!(read_links(&a.project()).contains_key("p1"), "Zuordnung bleibt");
+    assert_eq!(o.chats().len(), 1, "nichts doppelt hochgeladen");
+    // Ordnerliste lässt sich einmal nicht laden (erster Abgleich nach dem Start): ebenso nichts löschen
+    *a.name.lock() = "Modul 293".into();
+    a.sync.folders.lock().clear();
+    o.store.lock().fail.insert("folders".into());
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+    assert!(read_chat(&a.project(), "p1").is_some(), "Chat bleibt, wenn die Ordner von ASK fehlen");
+    assert!(a.trashed().is_empty());
+}
+
+#[tokio::test]
+async fn angeheftet_oder_archiviert_im_browser_bleibt_geloescht_kommt_in_den_papierkorb() {
+    let o = owui().await;
+    let a = device(&o);
+    write_chat(&a.free(), &chat("c1", "Plan", transcript("x"), 5000));
+    a.sync.sync_once().await.unwrap();
+    // Im Browser angeheftet: steht nur mit include_pinned in der Liste
+    o.store.lock().chats[0]["pinned"] = json!(true);
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+    assert!(read_chat(&a.free(), "c1").is_some(), "angehefteter Chat bleibt");
+    // Im Browser archiviert: steht in keiner Liste, es gibt ihn aber noch
+    o.store.lock().chats[0]["archived"] = json!(true);
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+    assert!(read_chat(&a.free(), "c1").is_some(), "archivierter Chat bleibt");
+    assert!(read_links(&a.free()).contains_key("c1"));
+    // Im Browser gelöscht: lokal weg, aber im Papierkorb der App
+    o.store.lock().chats.clear();
+    assert_eq!(a.sync.sync_once().await.unwrap(), (1, 0));
+    assert!(read_chat(&a.free(), "c1").is_none());
+    assert_eq!(a.trashed(), vec!["c1".to_string()], "in ASK gelöscht: 30 Tage im Papierkorb");
+    assert!(read_links(&a.free()).is_empty());
+}
+
+#[tokio::test]
+async fn geloeschter_chat_kommt_nach_einem_fehler_nicht_zurueck() {
+    let o = owui().await;
+    let a = device(&o);
+    write_chat(&a.free(), &chat("c1", "Plan", transcript("x"), 5000));
+    a.sync.sync_once().await.unwrap();
+    // In der App gelöscht, ASK nimmt das Löschen gerade nicht an
+    std::fs::remove_file(chat_dir(&a.free()).join("c1.json")).unwrap();
+    a.sync.removed(&a.free(), "c1");
+    o.store.lock().fail.insert("delete".into());
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+    assert_eq!(o.chats().len(), 1, "in ASK noch da");
+    assert!(local_chats(&a.free()).is_empty(), "wird nicht zurückgeholt");
+    assert_eq!(read_book(&a.free()).gone, vec!["r1".to_string()], "bleibt gemerkt, auch über einen Neustart");
+    // Nächster Durchgang (auch nach einem Neustart: die Liste steht in der Datei)
+    o.store.lock().fail.clear();
+    let again = device(&o);
+    std::fs::create_dir_all(chat_dir(&again.free())).unwrap();
+    std::fs::copy(chat_dir(&a.free()).join(SYNC_FILE), chat_dir(&again.free()).join(SYNC_FILE)).unwrap();
+    assert_eq!(again.sync.sync_once().await.unwrap(), (0, 0));
+    assert!(o.chats().is_empty(), "jetzt auch in ASK gelöscht");
+    assert!(read_book(&again.free()).gone.is_empty());
+    assert!(local_chats(&again.free()).is_empty());
+}
+
+#[tokio::test]
+async fn ein_chat_den_ask_ablehnt_haelt_die_anderen_nicht_auf() {
+    let o = owui().await;
+    let a = device(&o);
+    for (id, title) in [("c1", "Zu gross"), ("c2", "Geht"), ("c3", "Geht auch")] {
+        write_chat(&a.free(), &chat(id, title, transcript("x"), 5000));
+    }
+    write_chat(&a.project(), &chat("p1", "Im Projekt", transcript("x"), 5000));
+    let err = a.sync.sync_once().await.unwrap_err().to_string();
+    assert!(err.contains("Zu gross") && err.contains("413"), "{err}");
+    assert_eq!(a.sync.last_error(), err);
+    let mut titles: Vec<String> = o.chats().iter().map(|c| js_string(&c["title"])).collect();
+    titles.sort();
+    assert_eq!(titles, ["Geht", "Geht auch", "Im Projekt"], "alle anderen sind in ASK, auch die des Projekts");
+}
+
+#[tokio::test]
+async fn anderes_konto_loescht_nichts_und_zurueck_gibt_es_keine_doppelten() {
+    let (o1, o2) = (owui().await, owui().await);
+    let a = device(&o1);
+    write_chat(&a.free(), &chat("c1", "Plan", transcript("x"), 5000));
+    write_chat(&a.project(), &chat("p1", "Startseite", transcript("x"), 6000));
+    a.sync.sync_once().await.unwrap();
+    assert!(read_book(&a.free()).account.starts_with(&o1.server.url));
+    // Anmeldung an einem anderen ASK (oder mit einem anderen Konto): Dessen Liste ist leer. Früher wurden damit alle
+    // lokalen Chats gelöscht.
+    a.ask.set_base(&o2.server.url);
+    a.sync.folders.lock().clear();
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 2));
+    assert!(read_chat(&a.free(), "c1").is_some() && read_chat(&a.project(), "p1").is_some(), "lokal bleibt alles");
+    assert!(a.trashed().is_empty());
+    assert_eq!(o1.chats().len(), 2, "im ersten Konto bleibt alles");
+    assert_eq!(o2.chats().len(), 2);
+    // Zurück zum ersten Konto: dieselben Chats werden wieder zugeordnet, nicht ein zweites Mal angelegt
+    a.ask.set_base(&o1.server.url);
+    a.sync.folders.lock().clear();
+    a.sync.sync_once().await.unwrap();
+    assert_eq!(local_chats(&a.free()), ["c1"]);
+    assert_eq!(local_chats(&a.project()), ["p1"]);
+    assert_eq!(o1.chats().len(), 2, "keine doppelten Chats in ASK");
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+}
+
+#[tokio::test]
+async fn zuordnung_verloren_keine_doppelten_chats() {
+    let o = owui().await;
+    let a = device(&o);
+    write_chat(&a.free(), &chat("c1", "Plan", transcript(&"lang ".repeat(2000)), 5000));
+    write_chat(&a.free(), &chat("c2", "Notizen", transcript("x"), 6000));
+    a.sync.sync_once().await.unwrap();
+    // c2 wird lokal weitergeschrieben, dann geht `.abgleich` verloren (Ordner kopiert, `.ask` aufgeräumt)
+    a.append(&a.free(), "c2", "Noch etwas");
+    std::fs::remove_file(chat_dir(&a.free()).join(SYNC_FILE)).unwrap();
+    a.sync.sync_once().await.unwrap();
+    let mut local = local_chats(&a.free());
+    local.sort();
+    assert_eq!(local, ["c1", "c2"], "keine zweite Kopie lokal");
+    assert_eq!(o.chats().len(), 2, "keine zweite Kopie in ASK");
+    // Der ungekürzte eigene Verlauf bleibt, das lokal Geschriebene ist in ASK
+    assert_eq!(read_chat(&a.free(), "c1").unwrap()["messages"][2]["content"].as_str().unwrap().len(), 10000);
+    let c2 = o.chats().into_iter().find(|c| c["title"] == "Notizen").unwrap();
+    assert_eq!(transcript_of(&c2["chat"]).last().unwrap()["content"], "Noch etwas");
+    assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+}
+
+#[tokio::test]
+async fn nur_in_ask_angefasst_und_lokal_weitergeschrieben_gibt_keine_kopie() {
+    let o = owui().await;
+    let a = device(&o);
+    // Langes Ergebnis eines Werkzeugs: in ASK steht es gekürzt, lokal ganz
+    write_chat(&a.free(), &chat("c1", "Plan", transcript(&"lang ".repeat(2000)), 5000));
+    a.sync.sync_once().await.unwrap();
+    // In ASK nur angefasst (angeheftet, umbenannt): neuer Stand ohne neuen Inhalt. Gleichzeitig lokal weitergeschrieben.
+    { let mut s = o.store.lock(); s.clock += 1; let now = s.clock; s.chats[0]["updated_at"] = json!(now); }
+    a.append(&a.free(), "c1", "Weiter");
+    a.sync.sync_once().await.unwrap();
+    assert_eq!(local_chats(&a.free()), ["c1"], "keine Kopie «(anderes Gerät)»");
+    assert_eq!(o.chats().len(), 1);
+    assert_eq!(transcript_of(&o.chats()[0]["chat"]).last().unwrap()["content"], "Weiter");
+    // Im Browser weitergeschrieben und gleichzeitig lokal: beides bleibt in einem Chat
+    o.browser_reply("r1", "Frage im Browser", "Antwort im Browser");
+    a.append(&a.free(), "c1", "Lokal dazu");
+    a.sync.sync_once().await.unwrap();
+    assert_eq!(local_chats(&a.free()), ["c1"]);
+    let texts: Vec<String> = read_chat(&a.free(), "c1").unwrap()["messages"].as_array().unwrap().iter().map(|m| text_of(&m["content"])).collect();
+    assert!(texts.contains(&"Lokal dazu".to_string()) && texts.contains(&"Frage im Browser".to_string()) && texts.contains(&"Antwort im Browser".to_string()), "{texts:?}");
+    assert_eq!(read_chat(&a.free(), "c1").unwrap()["messages"][2]["content"].as_str().unwrap().len(), 10000, "eigener Verlauf bleibt ungekürzt");
+}
+
+#[tokio::test]
+async fn loeschen_und_verschieben_waehrend_eines_durchgangs_bleiben() {
+    let o = owui().await;
+    let a = device(&o);
+    write_chat(&a.free(), &chat("c1", "Plan", transcript("x"), 5000));
+    write_chat(&a.free(), &chat("c2", "Notizen", transcript("x"), 6000));
+    a.sync.sync_once().await.unwrap();
+    // Ein Durchgang hat die Zuordnungen gelesen; währenddessen löscht die Person c1 und verschiebt c2
+    let before = read_links(&a.free());
+    let mut after = before.clone();
+    after.get_mut("c1").unwrap().remote_at += 5;
+    after.get_mut("c2").unwrap().remote_at += 5;
+    a.sync.removed(&a.free(), "c1");
+    a.sync.moved(&a.free(), &a.project(), "c2");
+    save_links(&a.free(), &before, &after);
+    assert!(read_links(&a.free()).is_empty(), "der alte Stand überschreibt Löschen und Verschieben nicht");
+    assert!(read_links(&a.project()).contains_key("c2"));
+    assert_eq!(read_book(&a.free()).gone.len(), 1);
 }

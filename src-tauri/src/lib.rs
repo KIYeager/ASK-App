@@ -168,8 +168,10 @@ fn setup(app: AppHandle) -> anyhow::Result<()> {
     core.ask.on("login-done", |_| askview::login_done());
     // Autostart mit Windows (E96): --minimiert startet im Infobereich, wenn der Hintergrundmodus an ist
     if std::env::args().any(|a| a == "--minimiert") && tray::enabled() {
-        tray::START_HIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
-        tray::ensure(&app);
+        // Unsichtbar starten nur, wenn es das Symbol im Infobereich gibt
+        if tray::ensure(&app) {
+            tray::START_HIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     } else if tray::enabled() {
         tray::ensure(&app);
     }

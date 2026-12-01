@@ -156,6 +156,18 @@ export default function App() {
   const [team, setTeam] = useState(null);
   const teamRef = useRef(null);
   teamRef.current = team;
+  // Bis zu welcher Nachricht (Zeit von ASK) eine Gruppe hier gelesen ist. ASK zählt selbst mit, erfährt aber nicht
+  // sicher, was in der App gelesen wurde: Ohne das käme die Zahl «ungelesen» nach 30 Sekunden zurück.
+  const [seenTeams, setSeenTeams] = useState(() => { try { return JSON.parse(localStorage.getItem('ask.gruppen-gelesen') || '{}') || {}; } catch { return {}; } });
+  const markTeamSeen = useCallback((id, time) => {
+    if (!id || !(time > 0)) return;
+    setSeenTeams((old) => {
+      if ((old[id] || 0) >= time) return old;
+      const next = { ...old, [id]: time };
+      try { localStorage.setItem('ask.gruppen-gelesen', JSON.stringify(next)); } catch { /* nur für diese Sitzung */ }
+      return next;
+    });
+  }, []);
   const [switching, setSwitching] = useState(false); // Ctrl+K
   const [docLive, setDocLive] = useState(null);
   const [verbose, setVerbose] = useState(false);
@@ -299,7 +311,11 @@ export default function App() {
 
   const onChatEvent = useCallback((ev) => {
     // Parallele Chats: Ereignisse anderer Chats laufen im Hintergrund weiter, die Seitenleiste zeigt sie
-    if (ev.chatId && ev.chatId !== chatIdRef.current) return;
+    if (ev.chatId && ev.chatId !== chatIdRef.current) {
+      // Nachrichten zum Steuern, die im Hintergrund nicht mehr ankamen, gehen nicht verloren: in den Entwurf jenes Chats
+      if (ev.type === 'done' && ev.steerLeft?.length) composer.current?.keepFor?.(ev.chatId, ev.steerLeft.join('\n'));
+      return;
+    }
     if (ev.type === 'live') { onLive(ev); return; }
     switch (ev.type) {
       case 'assistant-start': setAct(ev.webSearch ? 'Sucht im Web …' : 'Denkt nach …'); break;
@@ -502,7 +518,17 @@ export default function App() {
   }, [waiting]);
   const free = !!state?.free; // sichtbar ist ein Chat ohne Projekt
   // ASK Code (E102): Ansicht dieses Fensters; ein Chat gehört zu der Ansicht, in der er begonnen wurde (chat.code)
-  const codeView = state?.prefs?.view === 'code';
+  // Ein Chat mit Inhalt bestimmt die Ansicht selbst: Über Tabs, Ctrl+K oder beim Start lässt sich auch ein Chat der
+  // anderen Ansicht öffnen. Zeigte die Oberfläche ihn in der falschen, stünde der falsche Modus im Eingabefeld (etwa
+  // «Nachfragen», während die Code-Sitzung mit «Alles erlauben» läuft). Die gemerkte Ansicht gilt für leere Chats.
+  const prefCode = state?.prefs?.view === 'code';
+  const chatBound = !!state?.chat?.title;
+  const codeView = chatBound ? !!state.chat.code : prefCode;
+  // … und die gemerkte Ansicht folgt dem geöffneten Chat, damit «Neuer Chat» danach in derselben Ansicht bleibt
+  const chatIdNow = state?.chat?.id || '';
+  useEffect(() => {
+    if (chatBound && codeView !== prefCode) api().setPrefs?.({ view: codeView ? 'code' : 'ask' });
+  }, [chatIdNow, chatBound, codeView]); // bewusst ohne prefCode: Der Umschalter setzt sie zuerst und beginnt dann den neuen Chat
   const leftOpen = state?.chatbarOpen !== false;
   const rightOpen = state?.sidebarOpen !== false;
   const browserActive = rightOpen && tab === 'browser' && !dialogName && !needsLogin && !uiMenu; // Menüs lägen sonst unter der Browser-Ansicht
@@ -514,8 +540,12 @@ export default function App() {
   useEffect(() => {
     // Ordner einer Gruppe: gleich ihr gemeinsames Dokument
     const t = teamRef.current;
-    setDocPath(t?.doc && t.folder && t.folder.toLowerCase() === folderNow.toLowerCase() ? t.doc : '');
+    const same = (a, b) => String(a || '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase() === String(b || '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+    const here = !!t?.folder && same(t.folder, folderNow);
+    setDocPath(t?.doc && here ? t.doc : '');
     setDocLive(null);
+    // Anderer Ordner geöffnet (Ctrl+K, /ordner, Benachrichtigung): Die Gruppe läge sonst weiter über dem Chat
+    if (t && folderNow && !here) setTeam(null);
   }, [folderNow]);
 
   // Gruppen laden: beim Start, alle 30 Sekunden und wenn sich etwas ändert
@@ -537,6 +567,7 @@ export default function App() {
     setTeam(next);
     teamRef.current = next;
     setTeams((all) => all.map((x) => (x.id === id ? { ...x, unread: 0 } : x)));
+    markTeamSeen(id, g?.last || 0);
     if (next.doc) { setDocPath(next.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); }
   };
 
@@ -646,11 +677,15 @@ export default function App() {
     if ((view === 'code') === codeView) return;
     await api().setPrefs?.({ view });
     setTabRaw('dateien');
-    const hasMessages = model.entries.some((e) => e.k === 'user');
+    setTeam(null); // Gruppen gibt es nur im normalen ASK
+    const hasMessages = chatBound || model.entries.some((e) => e.k === 'user');
     const fits = !!state?.chat?.code === (view === 'code');
     if (view === 'code' && free) {
-      const p = groups.find((g) => !g.free && !g.missing);
+      // Erstes Projekt; der Ordner einer Gruppe ist keines
+      const teamFolders = new Set((state?.projects || []).filter((x) => x.gruppe).map((x) => String(x.folder).toLowerCase()));
+      const p = groups.find((g) => !g.free && !g.missing && !teamFolders.has(String(g.folder).toLowerCase()));
       if (p) await newChat(p.folder);
+      else if (hasMessages) await newChat(state?.folder);
     } else if (hasMessages && !fits) {
       await newChat(state?.folder);
     }
@@ -939,7 +974,8 @@ export default function App() {
     redo: async (id) => { const res = await api().chatRedo(id); if (res && !res.ok && !res.cancelled && !res.busy) dispatch({ type: 'events', evs: [{ type: 'local-error', text: res.reason }] }); },
     lastPlanKey,
     // Plan umsetzen: auf Auto wechseln und loslegen; ändern: Wunsch ins Eingabefeld schreiben lassen
-    implementPlan: async () => { if (runningRef.current || acts.current.blocker) return; await api().setSettings({ mode: 'auto' }); acts.current.send('Setze den Plan um.', []); },
+    // In einer Code-Sitzung gilt ihr eigener Modus (codeMode); mit `mode` bliebe sie im Planmodus und legte nur wieder einen Plan vor
+    implementPlan: async () => { if (runningRef.current || acts.current.blocker) return; await api().setSettings(stateRef.current?.chat?.code ? { codeMode: 'dateien' } : { mode: 'auto' }); acts.current.send('Setze den Plan um.', []); },
     revisePlan: () => composer.current?.setText('Ändere den Plan: '),
     // Interaktive Antworten (E80): Auswahl und Formulare senden; während eines Auftrags ins Eingabefeld.
     // Gibt zurück, ob wirklich gesendet wurde (sonst bleibt der Baustein bedienbar).
@@ -1043,7 +1079,7 @@ export default function App() {
             onSettings={() => setDialog({ name: 'settings' })} onStatus={(name) => setDialog({ name })} onOpen={setDialog}
             update={state.update} onUpdate={() => api().updateAction()}
             onRefresh={loadChats}
-            teams={teams} activeTeam={team?.id || null} onOpenTeam={openTeam}
+            teams={teams.map((t) => (t.id === team?.id || (t.last > 0 && (seenTeams[t.id] || 0) >= t.last) ? { ...t, unread: 0 } : t))} activeTeam={team?.id || null} onOpenTeam={openTeam}
             onNewTeam={() => setDialog({ name: 'group-new', onDone: (r) => { api().groupsList().then((l) => { if (l?.ok) setTeams(l.groups || []); }); if (r?.group?.id) openTeam(r.group.id); } })} />
         ) : <span />}
         {leftOpen ? <div className="resizer" data-panel="chatbar" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Breite der Projekte"
@@ -1051,11 +1087,12 @@ export default function App() {
 
         <section className={`chat-area${!turns.length && !needsLogin ? ' empty' : ''}${team && !needsLogin ? ' team-open' : ''}`}>
           {team && !needsLogin ? (
-            <GroupView group={team} notice={notice} models={state.models || []}
+            <GroupView key={team.id} group={team} notice={notice} models={state.models || []}
               onModel={async (m) => { const r = await api().groupsSetModel(team.id, m); if (r?.ok) setTeam((t) => (t ? { ...t, model: m } : t)); else notice(r?.reason || 'Das Modell liess sich nicht speichern.'); }}
               onDoc={() => { if (team.doc) { setDocPath(team.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); } else notice('Diese Gruppe hat noch kein Dokument.'); }}
               onMembers={() => setDialog({ name: 'group-members', id: team.id, titel: team.name })}
-              onAsked={() => setTimeout(() => api().groupsOpen(team.id).then((r) => { if (r?.ok && r.chat) setTeam((t) => (t && t.id === team.id ? { ...t, chat: r.chat } : t)); }), 1500)}
+              onSeen={(time) => markTeamSeen(team.id, time)}
+              onAsked={(chat) => { if (chat) setTeam((t) => (t && t.id === team.id ? { ...t, chat } : t)); }}
               onAskChat={team.chat ? () => openChat(team.folder, team.chat) : null} />
           ) : null}
           {needsLogin ? (
@@ -1175,7 +1212,7 @@ export default function App() {
               onAsk: (t) => { if (runningRef.current || acts.current.blocker) composer.current?.setText(t); else acts.current.send(t, []); },
               onCompose: (t) => composer.current?.setText(t) }}
             code={{ onAsk: (t) => { if (runningRef.current || acts.current.blocker) composer.current?.setText(t); else acts.current.send(t, []); },
-              onCompose: (t) => composer.current?.setText(t), onReview: () => argCommand('review', '') }} /></Guard>
+              onCompose: (t) => composer.current?.setText(t), onReview: () => argCommand('review', ''), onReload: () => acts.current.reload(), chatId }} /></Guard>
         ) : <span />}
       </main>
 

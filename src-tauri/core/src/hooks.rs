@@ -113,10 +113,12 @@ pub fn load(folder: &Path) -> Result<Option<Hooks>, String> {
         return Err(format!("{FILE} ist grösser als 20 KB."));
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{FILE} lässt sich nicht lesen: {e}"))?;
+    // Editoren unter Windows speichern gern mit BOM: Das ist trotzdem gültiges JSON
+    let text = text.trim_start_matches('\u{feff}');
     if text.trim().is_empty() {
         return Ok(None);
     }
-    let h = parse(&text)?;
+    let h = parse(text)?;
     Ok(if h.is_empty() { None } else { Some(h) })
 }
 

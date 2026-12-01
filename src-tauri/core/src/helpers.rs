@@ -181,14 +181,26 @@ Schreib unter «Probleme» jeden Befund, den «{worker}» beheben soll, konkret 
 /// Hat der Prüfer Befunde gemeldet? Ohne klare Zeile: nur wenn unter «Probleme» etwas steht
 pub fn has_findings(report: &str) -> bool {
     let low = report.to_lowercase();
+    // Auch fett oder in Anführungszeichen («**Ergebnis:** Befunde»). Steht dort weder «Befunde» noch «ok», zählt, was
+    // unter «Probleme» steht.
     if let Some(i) = low.rfind("ergebnis:") {
-        return low[i + 9..].trim_start().starts_with("befund");
+        let verdict = low[i + 9..].trim_start_matches(|c: char| c.is_whitespace() || "*_`«»\"'".contains(c));
+        if verdict.starts_with("befund") {
+            return true;
+        }
+        if verdict.starts_with("ok") || verdict.starts_with("keine") {
+            return false;
+        }
     }
     let mut on = false;
     for line in report.lines() {
         let t = line.trim();
         if t.starts_with("## ") {
             on = t.trim_start_matches('#').trim().eq_ignore_ascii_case("Probleme");
+            continue;
+        }
+        // Die Schlusszeile «Ergebnis: …» ist selbst kein Befund
+        if t.trim_start_matches(['*', '_']).to_lowercase().starts_with("ergebnis") {
             continue;
         }
         if on && !t.is_empty() && t != "–" && t != "-" {
@@ -690,7 +702,7 @@ pub fn norm_path(p: &str) -> String {
 /// Gültiges Muster für `dateien`: relativ, ohne «..», nicht leer
 pub fn valid_pattern(p: &str) -> bool {
     let n = norm_path(p);
-    !n.is_empty() && !n.split('/').any(|s| s == "..") && !p.trim().starts_with('/') && !p.contains(':')
+    !n.is_empty() && !n.split('/').any(|s| s == "..") && !p.trim().starts_with(['/', '\\']) && !p.contains(':')
 }
 
 /// Gehört der Pfad zu einem Muster? `*` innerhalb eines Ordners, `**` über Ordner, ein Ordner mit «/» am Ende umfasst alles darin
@@ -719,7 +731,8 @@ pub fn path_matches(pattern: &str, path: &str) -> bool {
 pub fn patterns_overlap(a: &str, b: &str) -> bool {
     let fixed = |p: &str| { let n = norm_path(p).to_lowercase(); n.split(['*', '?']).next().unwrap_or("").to_string() };
     let (fa, fb) = (fixed(a), fixed(b));
-    let wild = |p: &str| p.contains(['*', '?']) || p.ends_with('/');
+    // Auch «ordner\» ist ein Ordner: path_matches liest es so
+    let wild = |p: &str| p.contains(['*', '?']) || norm_path(p).ends_with('/');
     match (wild(a), wild(b)) {
         (false, false) => fa == fb,
         (true, false) => path_matches(a, b),
@@ -778,6 +791,16 @@ mod tests {
     }
 
     #[test]
+    fn befunde_auch_bei_fetter_zeile_und_ohne_klares_wort() {
+        assert!(has_findings("## Probleme\n- a.js:3\n**Ergebnis:** Befunde"));
+        assert!(has_findings("Ergebnis: **Befunde**") && has_findings("ergebnis: «Befunde»"));
+        assert!(!has_findings("## Probleme\n- früher: a.js:3 (behoben)\n**Ergebnis:** ok"));
+        // Weder «ok» noch «Befunde»: Es zählt, was unter «Probleme» steht
+        assert!(has_findings("## Probleme\n- a.js:3 Passwort im Klartext\nErgebnis: siehe oben"));
+        assert!(!has_findings("## Probleme\n–\nErgebnis: alles gut"));
+    }
+
+    #[test]
     fn muster_fuer_dateien() {
         assert!(path_matches("src/galerie/*", "src/galerie/a.js") && !path_matches("src/galerie/*", "src/galerie/x/a.js"));
         assert!(path_matches("src/**", "src/a/b/c.js") && path_matches("bilder/", "bilder/x.png"));
@@ -785,6 +808,9 @@ mod tests {
         assert!(path_matches("src\\app.js", "src/app.js"));
         assert!(patterns_overlap("galerie/*", "galerie/b.html") && patterns_overlap("src/**", "src/a/*") && !patterns_overlap("a.html", "b.html"));
         assert!(!patterns_overlap("styles/start.css", "styles/kontakt.css") && patterns_overlap("styles/", "styles/start.css"));
+        // Unter Windows schreibt das Modell Ordner auch mit «\\»: gleiche Sperre wie mit «/»
+        assert!(patterns_overlap("styles\\", "styles/start.css") && patterns_overlap("styles/start.css", "styles\\"));
+        assert!(!valid_pattern("\\geheim.txt") && !valid_pattern("src/../geheim.txt"));
         for bad in ["../x", "/etc/x", "C:/x", "", "a/../../b"] {
             assert!(!valid_pattern(bad), "{bad}");
         }

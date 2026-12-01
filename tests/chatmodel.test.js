@@ -359,6 +359,9 @@ test('Subagents: Stand am Werkzeug, Ansicht «Agents» mit Aufgaben und Phase (E
   // Neue Eingabe ohne Subagents: die Ansicht zeigt weiter den letzten Auftrag mit Subagents
   model = apply(model, [{ type: 'done' }, { type: 'user', text: 'Danke' }]);
   assert.equal(m.agentsOf(model).agents.length, 2);
+  // Arbeitet ASK an dieser späteren Eingabe, gelten die Agents von vorhin nicht wieder als laufend
+  // (ohne gemerkte Phase, wie nach dem Laden des Chats)
+  assert.equal(m.agentsOf({ ...model, phase: null }, true).phase, 'fertig');
   // Gespeicherter Chat zeigt dasselbe
   const saved = m.fromTranscript([
     { role: 'user', content: 'Untersuche' },
@@ -510,4 +513,57 @@ test('Korrektur mit neuem Titel in der Bahn der korrigierten Teilaufgabe (E110)'
   const wf = m.workflowOf({ phase: 'abarbeiten', agents });
   assert.equal(wf.lanes.length, 2);
   assert.deepEqual([wf.lanes[0].worker.titel, wf.lanes[0].worker.status, wf.lanes[0].worker.korrekturen], ['A: Gelaende und Welt', 'arbeitet', 1]);
+});
+
+test('Chat mitten im Auftrag geöffnet: laufende Subagents kommen mit ihrem Stand, weitere Ereignisse wirken', async () => {
+  const m = await load();
+  // Im Verlauf steht nur der Aufruf; das Ergebnis mit dem Stand kommt erst am Ende
+  let model = m.loadChat([
+    { role: 'user', content: 'Bau mir eine Webseite' },
+    { role: 'assistant', content: '', calls: [{ id: 's1', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Startseite' }, { id: 's2', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Prüfen' }] },
+  ], true, [
+    { type: 'sub-sync', id: 's1', nr: 1, titel: 'Startseite', typ: 'umsetzen', status: 'arbeitet', start: 1000, dateien: ['index.html'],
+      schritte: [{ i: 0, name: 'read_file', label: 'Lesen', detail: 'index.html', ok: true, summary: '84 Zeilen' }, { i: 1, name: 'edit_file', label: 'Bearbeiten', detail: 'index.html' }] },
+    { type: 'sub-sync', id: 's2', nr: 2, titel: 'Prüfen', typ: 'reviewer', status: 'wartet', prueft: 'Startseite', schritte: [] },
+    { type: 'sub-sync', id: 's2~k1', nr: 3, titel: 'Startseite', typ: 'umsetzen', status: 'arbeitet', von: 'Prüfen', korrektur: 1, korrekturVon: 'Startseite', schritte: [] },
+  ]);
+  let v = m.agentsOf(model, true);
+  assert.deepEqual(v.agents.map((a) => [a.id, a.nr, a.status, a.steps.length]), [['s1', 1, 'arbeitet', 2], ['s2', 2, 'wartet', 0], ['s2~k1', 3, 'arbeitet', 0]]);
+  assert.equal(v.agents[0].current.detail, 'index.html');
+  assert.equal(v.agents[0].start, 1000, 'Laufzeit zählt ab dem echten Beginn');
+  // Früher liefen diese Ereignisse ins Leere, weil die Karte fehlte
+  model = [
+    { type: 'sub-step', id: 's1', step: { i: 1, name: 'edit_file', label: 'Bearbeiten', detail: 'index.html', ok: true, summary: '+3 −1' } },
+    { type: 'sub-end', id: 's1', ok: true, status: 'fertig', ms: 4000 },
+    { type: 'sub-status', id: 's2', status: 'arbeitet', time: 5000 },
+    { type: 'sub-step', id: 's2~k1', step: { i: 0, name: 'edit_file', label: 'Bearbeiten', detail: 'index.html' } },
+  ].reduce(m.applyEvent, model);
+  v = m.agentsOf(model, true);
+  assert.deepEqual(v.agents.map((a) => [a.id, a.status, a.steps.length]), [['s1', 'fertig', 2], ['s2', 'arbeitet', 0], ['s2~k1', 'arbeitet', 1]]);
+});
+
+test('Verlauf der Agents in der Reihenfolge der Arbeit, nicht der Nummern', async () => {
+  const m = await load();
+  // Reviewer (Nr. 3) bekommt seine Nummer mit dem Schritt, arbeitet aber erst nach der Absprache mit Security
+  const sub = (o) => ({ schritte: [], dateien: [], ms: 5, ...o });
+  const model = m.fromTranscript([
+    { role: 'user', content: 'Login' },
+    { role: 'assistant', content: '', calls: [{ id: 'w', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Login' }, { id: 's', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Login prüfen' }, { id: 'r', name: 'teilaufgabe', label: 'Teilaufgabe', detail: 'Login reviewen' }] },
+    { role: 'tool', id: 'w', ok: true, output: 'Bericht', sub: sub({ nr: 1, titel: 'Login', typ: 'umsetzen', status: 'fertig', start: 100 }) },
+    { role: 'tool', id: 's', ok: true, output: 'Bericht', sub: sub({ nr: 2, titel: 'Login prüfen', typ: 'security', status: 'fertig', start: 200, prueft: 'Login', ergebnis: 'befunde',
+      weitere: [sub({ id: 's~k1', nr: 4, titel: 'Login', typ: 'umsetzen', status: 'fertig', start: 300, von: 'Login prüfen', korrektur: 1, korrekturVon: 'Login' }),
+        sub({ id: 's~r2', nr: 5, titel: 'Login prüfen (Runde 2)', typ: 'security', status: 'fertig', start: 400, prueft: 'Login', runde: 2, ergebnis: 'ok' })] }) },
+    { role: 'tool', id: 'r', ok: true, output: 'Bericht', sub: sub({ nr: 3, titel: 'Login reviewen', typ: 'reviewer', status: 'fertig', start: 500, prueft: 'Login', ergebnis: 'ok' }) },
+  ]);
+  const log = m.workflowOf(m.agentsOf(model)).log.map((l) => `${l.from} → ${l.to}: ${l.text}`);
+  assert.deepEqual(log, [
+    'Orchestrator → Worker «Login»: Auftrag',
+    '«Login» → Security: zur Prüfung',
+    'Security → «Login»: Befunde, bitte beheben',
+    '«Login» → Security: korrigiert',
+    '«Login» → Security: zur Prüfung (Runde 2)',
+    'Security → Orchestrator: ok',
+    '«Login» → Reviewer: zur Prüfung',
+    'Reviewer → Orchestrator: ok',
+  ]);
 });

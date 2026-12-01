@@ -72,3 +72,25 @@ test('Neue Gruppe mit Personensuche, Mitglieder einladen', async () => {
   assert.equal((await page.calls('groupsAdd'))[0][1][0], 'u-noah');
   assert.deepEqual(page.errors, []);
 });
+
+test('Jede Gruppe hat ihren eigenen Entwurf; ein anderes Projekt schliesst die Gruppe', async () => {
+  const page = await h.page();
+  await page.waitForSelector('.team-item');
+  await page.click('.team-item:has-text("Projektgruppe 293")');
+  await page.waitForSelector('.group-view[data-group="g1"] .group-msg');
+  await page.fill('#group-input', 'Nur für die Projektgruppe');
+  // Andere Gruppe: Der Entwurf wandert nicht mit (früher ging er mit Enter an die falsche Gruppe)
+  await page.click('.team-item:has-text("Lerngruppe Mathe")');
+  await page.waitForSelector('.group-view[data-group="g2"]');
+  assert.equal(await page.locator('#group-input').inputValue(), '');
+  await page.keyboard.press('Enter');
+  assert.equal((await page.calls('groupsSend')).length, 0, 'nichts an die falsche Gruppe gesendet');
+  // Über Ctrl+K in ein Projekt: Die Gruppe liegt nicht weiter über dem Chat
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('#dlg-switcher');
+  await page.keyboard.type('budgetpl');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.group-view', { state: 'detached' });
+  await page.waitForSelector('#input');
+  assert.deepEqual(page.errors, []);
+});
