@@ -1038,7 +1038,7 @@ async fn github_push(ctx: &ToolCtx, a: &Value) -> Result<ToolResult> {
             ctx,
             format!("{} Änderungen auf GitHub hochladen?", changes.len()),
             format!("Repository: {repo}\nNachricht: {message}\n\n{}", list_of(&changes, 20)),
-            ConfirmOptions { checkbox: Some("Für dieses Repository nicht mehr fragen".into()), danger: false },
+            ConfirmOptions { checkbox: Some("Für dieses Repository nicht mehr fragen".into()), ..Default::default() },
         )
         .await;
         if !answer.ok {

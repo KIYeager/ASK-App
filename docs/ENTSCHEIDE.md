@@ -1627,6 +1627,7 @@ Wunsch: Beim vollen Zugriff in ASK Code soll eine Warnung kommen, als Schutz.
 - Ist «Alles erlauben» schon an, kommt keine zweite Rückfrage.
 - Läuft Code eines Mods, kommt die Warnung von Windows (E72). Ein Mod kann sie also nicht selbst bestätigen.
 - ASK selbst kann den Modus nicht umstellen: Das Werkzeug `einstellung_aendern` (E114) kennt `codeMode` nicht.
-- In der Attrappe kommt die Warnung über `window.confirm`.
+- Oben links zeigt die Warnung ein Ausrufezeichen, nicht den Papierkorb wie beim Löschen: `ConfirmOptions.warn` gibt dem Dialog `icon: "alert"`, «Ja» bleibt rot und «Nein» vorgewählt.
+- Die Attrappe zeigt denselben Dialog der App (`ui:ask`).
 
-Test: `tests/ui/code.test.mjs` (Abbrechen lässt den Modus, OK schaltet um).
+Test: `tests/ui/code.test.mjs` (Ausrufezeichen, «Nein» lässt den Modus, «Ja» schaltet um).

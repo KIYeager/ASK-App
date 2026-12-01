@@ -70,17 +70,18 @@ test('Modus-Wahl in ASK Code: fünf Stufen, gespeichert als codeMode', async () 
   await page.click('#mode-pop .mode-opt:has-text("Änderungen erlauben")');
   assert.deepEqual((await page.calls('setSettings')).pop(), [{ codeMode: 'dateien' }]);
   await page.waitForSelector('#mode-btn.mode-dateien');
-  // «Alles erlauben» nur nach einer Warnung (E112): «Abbrechen» lässt den Modus, «OK» schaltet um
-  let warned = '';
-  page.once('dialog', (d) => { warned = d.message(); d.dismiss(); });
+  // «Alles erlauben» nur nach einer Warnung (E116): Dialog mit Ausrufezeichen oben links, «Nein» lässt den Modus, «Ja» schaltet um
   await page.click('#mode-btn');
   await page.click('#mode-pop .mode-opt:has-text("Alles erlauben")');
-  await page.waitForTimeout(200);
-  assert.match(warned, /«Alles erlauben» einschalten\?/);
+  await page.waitForSelector('.app-ask');
+  assert.match(await page.locator('.app-ask').innerText(), /«Alles erlauben» einschalten\?/);
+  assert.equal(await page.locator('.app-ask .app-ask-icon svg').getAttribute('data-icon'), 'alert', 'Ausrufezeichen statt Papierkorb');
+  await page.click('.app-ask button:has-text("Nein")');
+  await page.waitForSelector('.app-ask', { state: 'detached' });
   assert.equal(await page.locator('#mode-btn.mode-dateien').count(), 1, 'abgebrochen: Modus bleibt');
-  page.once('dialog', (d) => d.accept());
   await page.click('#mode-btn');
   await page.click('#mode-pop .mode-opt:has-text("Alles erlauben")');
+  await page.click('.app-ask button:has-text("Ja")');
   await page.waitForSelector('#mode-btn.mode-alles');
   // Befehle: kein Lernmodus und kein Abgabe-Check in ASK Code
   await page.fill('#input', '/');

@@ -18,6 +18,8 @@ pub struct ConfirmOptions {
     pub checkbox: Option<String>,
     /// «Ja» rot (Löschen, nicht rückgängig)
     pub danger: bool,
+    /// Warnung statt Löschen (E116): Ausrufezeichen statt Papierkorb im Dialog, «Ja» bleibt rot
+    pub warn: bool,
 }
 
 /// Antwort einer Rückfrage. Ohne Häkchen ist `checked` immer false.
