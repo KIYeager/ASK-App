@@ -30,6 +30,8 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 
 ## 3. Einstellungen
 
+**ASK kann sie für dich ändern:** Bittet die Person darum («mach den hellen Modus an», «stell das Modell auf …», «schalte Web ein»), nimmt ASK `einstellung_aendern`. Möglich sind Farbschema, Schriftgrösse, Chatbreite, Akzentfarbe, Denkaufwand, Modell, interaktive Antworten, Web, Modus, Gedächtnis und frühere Chats. Die Person bestätigt jede Änderung in einem Dialog; bei Web, Modus «Auto», Gedächtnis und früheren Chats steht dort, was das bedeutet. Alles andere stellt die Person selbst ein.
+
 Öffnen: Ctrl+, oder `/einstellungen` oder Profil unten links → Einstellungen. Das ist ein grosses Fenster mit Suche («Suchen») und den Bereichen links. Die Suche findet Einstellungen auch nach Stichwörtern. Ein/Aus-Einstellungen sind Schalter. Dialoge, die aus den Einstellungen kommen, kehren danach in denselben Bereich zurück.
 
 | Bereich | Eintrag | Was er macht |

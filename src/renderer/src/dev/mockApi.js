@@ -243,6 +243,7 @@ async function demoRun(c, text) {
   if (c.folder === FREE) return demoFree(c, ev, pause, finish, text);
   if (/mehrere fragen/i.test(text)) return demoMulti(c, ev, ask, finish);
   if (/datei schreiben/i.test(text)) return demoDiff(c, ev, ask, finish);
+  if (/hell(en)? modus|dunkl(en)? modus|farbschema/i.test(text)) return demoSetting(ev, finish, /dunk/i.test(text) ? 'dunkel' : 'hell');
   if (/lange arbeit/i.test(text)) return demoLong(c, ev, pause, finish);
   if (/aufteil|subagent|webseite/i.test(text)) return demoAgents(c, ev, pause, finish, /\bbau|umsetz/i.test(text));
   if (c.code && /orchestr|security|absprach|sicher/i.test(text)) return demoOrchestrator(c, ev, pause, finish);
@@ -484,6 +485,22 @@ async function demoDiff(c, ev, ask, finish) {
   ev({ type: 'tool-end', id: 'dw', ok: a === 'yes' || a === 'task', summary: String(a).startsWith('no:') ? 'abgelehnt mit Hinweis' : a === 'no' ? 'abgelehnt' : '1 Zeile', output: '' });
   ev({ type: 'assistant-start' });
   ev({ type: 'assistant-end', content: 'Fertig.', stats: stats(20) });
+  return finish();
+}
+// Einstellung ändern (E114): ASK fragt im Dialog, erst nach «Ja» ändert sich das Farbschema
+const uiWaits = {};
+async function demoSetting(ev, finish, to) {
+  ev({ type: 'tool-start', id: 'st', name: 'einstellung_aendern', label: 'Einstellung', detail: `farbschema → ${to}` });
+  const id = Date.now();
+  const answer = await new Promise((resolve) => {
+    uiWaits[id] = resolve;
+    emit('ui:ask', { id, type: 'question', buttons: ['Ja', 'Nein'], defaultId: 0, cancelId: 1, message: `Farbschema auf «${to}» stellen?`, detail: `Jetzt: ${state.theme}\nNeu: ${to}` });
+  });
+  const ok = answer?.response === 0;
+  if (ok) { state = { ...state, theme: to }; push(); }
+  ev({ type: 'tool-end', id: 'st', ok, summary: ok ? `Farbschema → ${to}` : 'abgelehnt', output: ok ? `Farbschema ist jetzt «${to}».` : 'Die Person hat die Änderung abgelehnt.' });
+  ev({ type: 'assistant-start' });
+  ev({ type: 'assistant-end', content: ok ? `Erledigt: Das Farbschema ist jetzt ${to}.` : 'Gut, ich lasse das Farbschema, wie es ist.', stats: stats(20) });
   return finish();
 }
 async function demoLong(c, ev, pause, finish) {
@@ -886,6 +903,7 @@ export function install() {
     onUiAsk: on('ui:ask'), onUiMenu: on('ui:menu'),
     uiAnswer: async (id, value) => {
       console.log('uiAnswer', id, value);
+      if (uiWaits[id]) { uiWaits[id](value); delete uiWaits[id]; }
       // wie webContents.paste()/copy() im Hauptprozess: wirkt auf das Feld mit dem Fokus
       if (value === 'edit2') document.execCommand('insertText', false, 'EINGEFÜGT');
       if (value === 'edit1') console.log('kopiert:', String(window.getSelection()) || document.activeElement?.value?.slice(document.activeElement.selectionStart, document.activeElement.selectionEnd));
