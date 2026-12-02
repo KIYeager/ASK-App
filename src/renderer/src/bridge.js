@@ -97,6 +97,8 @@ export function install() {
   sharedList: () => call('shared:list'),
   sharedChats: (folder) => call('shared:chats', folder),
   sharedChat: (id) => call('shared:chat', id),
+  sharedFolderCreate: (parent, name) => call('shared:folder-create', parent, name),
+  sharedFolderRename: (id, name) => call('shared:folder-rename', id, name),
   groupsCreate: (name, userIds) => call('groups:create', name, userIds),
   groupsOpen: (id) => call('groups:open', id),
   groupsMessages: (id) => call('groups:messages', id),

@@ -1660,3 +1660,17 @@ Wunsch: Ordner, die in ASK (Open WebUI) mit einem geteilt sind, sollen auch in d
 - Die Liste lädt die App beim Anmelden und alle 5 Minuten neu, offene Ordner dabei auch.
 
 Tests: `shared.rs` (Abbildung, Zweig, Nachbau von ASK, ältere Fassung ohne Teilen), `tests/ui/shared.test.mjs`.
+
+## E119 Rechte in geteilten Ordnern
+
+Wunsch: In geteilten Ordnern sollen die Rechte gelten, die einem zugewiesen wurden; mit Schreibrecht soll man einen Ordner erstellen können.
+
+- Jeder geteilte Ordner trägt das Recht aus ASK (`permission`: `read` oder `write`; eigene Ordner immer `write`).
+- Mit Schreibrecht erscheinen beim Darüberfahren «+» (neuer Unterordner) und ein Stift (umbenennen). Der Name wird direkt in der Leiste getippt; Enter legt an, Escape bricht ab.
+- Ohne Schreibrecht steht dort ein Auge: nur lesen. Der Hinweis beim Darüberfahren sagt, dass Schreibrechte vergibt, wem der Ordner gehört.
+- Ein Unterordner gehört wie in Open WebUI der Person, der der geteilte Ordner gehört, und ist damit für alle sichtbar, mit denen der Ordner geteilt ist.
+- Löschen bleibt im Browser, und nur für die Person, der der Ordner gehört (so verlangt es Open WebUI).
+- Weist ASK ab (kein Recht, gleicher Name schon da), kommt eine Meldung in einfachen Worten; die Leiste bleibt, wie sie war.
+- Schnittstellen: `POST /api/v1/folders/` mit `parent_id`, `POST /api/v1/folders/{id}/update`.
+
+Tests: `shared.rs` (anlegen, umbenennen, ohne Recht, gleicher Name, leerer Name), `tests/ui/shared.test.mjs`.
