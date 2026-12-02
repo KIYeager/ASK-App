@@ -203,7 +203,7 @@ impl Views {
             .initialization_script(SHORTCUTS)
             .on_navigation(|url| {
                 // Die Oberfläche navigiert nie weg (wie will-navigate → preventDefault)
-                matches!(url.scheme(), "tauri" | "http" | "https") && is_own_ui(url)
+                is_own_ui_url(url)
             })
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
             .on_page_load(move |_wv, payload| {
