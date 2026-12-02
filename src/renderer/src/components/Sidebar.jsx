@@ -57,7 +57,6 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
       { icon: 'chart', label: 'Nutzung', run: () => onOpen({ name: 'settings', pane: 'nutzung' }) },
       { separator: true },
       { icon: 'bolt', label: 'Skills', run: () => onOpen({ name: 'settings', pane: 'skills' }) },
-      { icon: 'puzzle', label: 'Mods', hint: state.modsCode ? 'Code an' : '', run: () => onOpen({ name: 'settings', pane: 'mods' }) },
       { icon: 'pin', label: 'Gedächtnis', run: () => onOpen({ name: 'memory' }) },
       { icon: 'trash', label: 'Papierkorb', run: () => onOpen({ name: 'trash' }) },
       { icon: 'github', label: 'GitHub', run: () => onOpen({ name: 'github' }) },
@@ -316,7 +315,6 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
               {askOk ? 'Verbunden' : ask.state === 'fehler' ? 'ASK: Fehler' : 'Nicht angemeldet'}
             </span>
           </span>
-          {state.modsCode ? <span className="mods-dot" title="Ein Mod mit Code ist eingeschaltet"><Icon name="puzzle" size={13} /></span> : null}
           <Icon name="chevUpDown" size={14} className="account-chev" />
         </button>
         {profile ? <PopMenu x={profile.x} y={profile.y} above label="Konto" className="profile-menu" onClose={() => setProfile(null)} items={profileItems()} /> : null}

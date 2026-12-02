@@ -16,7 +16,6 @@ export const HELP_TARGETS = {
   'settings:modelle': 'Modelle öffnen',
   'settings:benachrichtigungen': 'Benachrichtigungen öffnen',
   'settings:skills': 'Skills öffnen',
-  'settings:mods': 'Mods öffnen',
   'settings:ueber': 'Über ASK öffnen',
 };
 
@@ -142,7 +141,7 @@ export const HELP_TOPICS = [
     ],
   },
   {
-    id: 'erweitern', title: 'Gedächtnis, Skills und Mods', icon: 'bolt',
+    id: 'erweitern', title: 'Gedächtnis und Skills', icon: 'bolt',
     items: [
       { q: 'Was merkt sich ASK über mich?',
         a: 'ASK merkt sich Vorlieben und Wissen, das auch später nützt («Gemerkt: …» im Chat). «Merk dir …» legt etwas ab, «vergiss …» löscht es. Alles liegt nur auf diesem Laptop.',
@@ -150,9 +149,6 @@ export const HELP_TOPICS = [
       { q: 'Was sind Skills?',
         a: 'Anleitungen für Aufträge, die oft vorkommen, zum Beispiel /code-erklaeren oder /lernjournal. ASK benutzt passende Skills von selbst; mit /name rufst du einen direkt auf.',
         open: 'settings:skills', keys: 'skill anleitung katalog' },
-      { q: 'Was sind Mods?',
-        a: 'Mods ändern ASK selbst: Farben, Figuren, eigene Befehle. Neue Mods sind aus, bis du sie nach einer Vorschau einschaltest. Ctrl+Shift+M schaltet alle Mods aus.',
-        open: 'settings:mods', keys: 'mod aussehen design erweiterung' },
       { q: 'GitHub verbinden',
         a: 'Mit /github oder Profil → GitHub ein Token eintragen. Danach kann ASK Projekte holen und hochladen; Hochladen bestätigst du jedes Mal.',
         open: 'github', keys: 'github repository hochladen push' },
@@ -205,9 +201,6 @@ export const HELP_TOPICS = [
       { q: 'Ein Chat reagiert nicht mehr',
         a: 'Drück Esc oder ■. ASK hält auch selbst an, wenn es mehrmals denselben Schritt macht.',
         keys: 'hängt reagiert nicht stoppen' },
-      { q: 'Windows fragt plötzlich nach einer Bestätigung',
-        a: 'Wahrscheinlich läuft ein Mod mit Code (im Profilmenü steht «Code an»). Dann kommen heikle Bestätigungen aus Sicherheitsgründen von Windows. Soll das aufhören: Mod ausschalten.',
-        open: 'settings:mods', keys: 'windows bestätigung mod code' },
       { q: 'Ein Fehler steht im Chat',
         a: 'Die Meldung sagt, was zu tun ist. «Details kopieren» kopiert die Angaben für deine Lehrperson.',
         keys: 'fehler meldung lehrperson' },

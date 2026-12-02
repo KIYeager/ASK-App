@@ -197,3 +197,19 @@ test('Einstellungen: Akzentfarbe, Schrift und Breite wirken sofort', async () =>
   await page.click('button:text("Gross")');
   assert.equal(await until(() => page.evaluate(() => document.documentElement.dataset.font === 'gross' && 'gross')), 'gross');
 });
+
+test('Keine Mods mehr: Profilmenü, Einstellungen und Befehle (E121)', async () => {
+  const page = await h.page();
+  await page.click('#account-btn');
+  await page.waitForSelector('[role=menuitem]:has-text("Skills")');
+  assert.equal(await page.locator('[role=menuitem]:has-text("Mods")').count(), 0, 'Profilmenü ohne Mods');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+,');
+  await page.waitForSelector('#dlg-settings');
+  assert.equal(await page.locator('#dlg-settings nav >> text=/^Mods$/').count(), 0, 'kein Bereich Mods');
+  await page.keyboard.press('Escape');
+  await page.fill('#input', '/mo');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('text=/^\\/mods$/').count(), 0, 'kein Befehl /mods');
+  assert.deepEqual(page.errors, []);
+});

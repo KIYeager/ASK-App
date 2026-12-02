@@ -145,7 +145,6 @@ window.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'r' && !e.shiftKey) key = 'reload-ask';
   else if (e.shiftKey && e.key.toLowerCase() === 'i') key = 'devtools-ask';
   else if (e.shiftKey && e.key.toLowerCase() === 'j') key = 'devtools-ui';
-  else if (e.shiftKey && e.key.toLowerCase() === 'm') key = 'mods-off';
   if (!key) return;
   e.preventDefault();
   window.__TAURI_INTERNALS__.invoke('ipc', { channel: 'ui:shortcut', args: [key] }).catch(() => {});

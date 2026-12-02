@@ -18,7 +18,6 @@ use crate::askapi::{ChatApi, ChatRequest};
 use crate::host::{ConfirmFn, ConfirmOptions, Filters, Host, SendFn};
 use crate::memory::{self, clean_tags, ChatRef, CompleteFn, ItemPatch, LearnParams, Memory, NewItem};
 use crate::memorytools::KnowledgeCtx;
-use crate::mods::Mods;
 use crate::skills::{invocation, slugify, SaveOptions, SkillInput, Skills};
 use crate::util::{js_string, str_of, take_chars, truthy};
 use anyhow::{anyhow, Result};
@@ -130,8 +129,6 @@ struct LearnState {
 pub struct Knowledge {
     pub memory: Arc<Memory>,
     pub skills: Arc<Skills>,
-    /// Mods in userData/mods (mods.rs, E72)
-    pub mods: Arc<Mods>,
     cfg: KnowledgeConfig,
     state: Arc<Mutex<LearnState>>,
 }
@@ -179,7 +176,6 @@ impl Knowledge {
                 }
                 None => Skills::new(cfg.dir.join("skills")),
             }),
-            mods: Arc::new(Mods::new(cfg.dir.join("mods"))),
             cfg,
             state: Arc::new(Mutex::new(LearnState::default())),
         }
@@ -197,15 +193,10 @@ impl Knowledge {
         KnowledgeCtx {
             memory: Some(self.memory.clone()),
             skills: Some(self.skills.clone()),
-            mods: Some(self.mods.clone()),
             catalog: self.cfg.catalog.clone(),
             catalog_sources: Some(self.cfg.catalog_sources.clone()),
             memory_on: Some(Arc::new(move || memory_on(&cfg))),
             changed: Some(Arc::new(move || send("memory:changed", json!({})))),
-            mods_changed: Some({
-                let (send, on_settings) = (self.cfg.send.clone(), self.cfg.on_settings.clone());
-                Arc::new(move || { send("mods:changed", json!({})); on_settings(); })
-            }),
             app_settings: None, // setzt die App (einstellung_aendern, E114)
             planning: None,     // setzt die App (plantools, E120)
         }
@@ -218,7 +209,6 @@ impl Knowledge {
             text.push_str(&self.memory.prompt(folder)); // Gedächtnis nicht lesbar: leer (das Modul meldet nichts)
         }
         text.push_str(&self.skills.prompt());
-        text.push_str(&self.mods.prompt());
         text
     }
 

@@ -575,6 +575,8 @@ Skills und Mods lassen sich aus öffentlichen GitHub-Repositories holen (`src-ta
 
 Gelesen wird ohne Anmeldung: einmal `repos/{o}/{r}` (Standard-Branch) und `git/trees/{branch}?recursive=1`, 10 Minuten zwischengespeichert (GitHub erlaubt ohne Anmeldung 60 Abfragen pro Stunde), dann die Dateien über raw.githubusercontent.com. Ein Skill bringt nur seine `SKILL.md` mit (Skripte daneben nicht), am Ende mit der Quelle als Kommentar. «Von Link hinzufügen» nimmt `owner/repo`, einen Link auf das Repository, auf einen Ordner (`…/tree/main/…`) oder eine Datei (`…/blob/…/SKILL.md`). Liegt dort genau ein Eintrag, wird er hinzugefügt, sonst zeigt die App die Auswahl.
 
+**Nachtrag (E121):** Kataloge und «Von Link hinzufügen» gelten nur noch für Skills. Ordner mit `mod.json` zeigt ASK nicht mehr; ein Link auf einen Mod ergibt eine klare Meldung.
+
 ## E72 Mods
 
 Mods passen ASK an: Aussehen (CSS), Code in der Oberfläche (JavaScript), eigene `/Befehle` mit Vorlage, Zusatzanweisungen an das Modell und Regeln, vor welchen Schritten ASK fragt (`nachfragen`: loeschen, schreiben, befehle, web). Ein Mod ist ein Ordner `%APPDATA%\ASK\mods\<id>\` mit `mod.json` (`src-tauri/core/src/mods.rs`); erlaubt sind nur Text-, Bild-, Ton- und Schriftdateien, höchstens 60 Dateien und 3 MB. Herkunft: selbst (Ordner importieren), von ASK erstellt (Werkzeug `mod_erstellen`, mit Rückfrage; Anleitung im Skill `mod-erstellen`), Beispiele (`resources/mods-beispiele`: neon, robo-helfer, pomodoro, vokabeln) oder ein Katalog (E71).
@@ -588,6 +590,8 @@ Schutz, weil Code in der Oberfläche dort jeden Knopf drücken könnte:
 - Regeln eines Mods machen ASK nur strenger, Anweisungen stehen im Systemprompt unter «Mods» mit dem Satz, dass sie nie gegen Sicherheit und Rückfragen gelten.
 
 Grenzen: Code eines Mods sieht Chats und kann im Namen der Person Aufträge schicken; Ergebnisse von Befehlen prüfen weiter die Rückfragen und im Modus «Auto» der Prüfer. Ein Link, den der Code öffnet (`link:open`), geht an den Browser.
+
+**Entfernt mit E121.** Mods gibt es in ASK nicht mehr.
 
 ## E73 Fenster ohne Rahmen, Profilmenü, neue Einstellungen
 
@@ -609,12 +613,16 @@ Das Profil unten links ist ein Knopf mit Menü wie in Claude: Name und ASK-Adres
 - **Anleitung für andere KI:** `resources/mod-anleitung/SKILL.md` (Agent Skill `ask-mods`): Format, CSS-Variablen, Schnittstelle `ASK`, Ereignisse, Grenzen, Beispiele, Checkliste und wie der Mod in ASK kommt (Ordner importieren oder Link). In den Einstellungen unter Mods: «Kopieren» (in einen Chat mit Claude, ChatGPT …) und «Speichern …» (als SKILL.md für Claude). Dieselbe Datei liegt im Katalog unter `.claude/skills/ask-mods/`, dazu `AGENTS.md` und `CLAUDE.md`. Ein Test prüft, dass die Anleitung jede Funktion von `ASK`, jedes Ereignis und jeden gesperrten Befehlsnamen nennt.
 - Gesperrte Befehlsnamen für Skills und Mods jetzt auch `mods`, `plan`, `auto`, `nachfragen`, `nutzung` (Befehle der App).
 
+**Entfernt mit E121** (Werkzeuge `mod_*`, Testansicht, Anleitung für andere KI).
+
 ## E76 ASK sucht in Katalogen, benutzt Skills von selbst, Katalog übersichtlicher
 
 - **Suchen und hinzufügen:** Werkzeuge `katalog_suchen` (alle Kataloge oder ein genanntes Repository, Suchwörter, Art; höchstens 30 Treffer, «schon hinzugefügt» markiert; im Planmodus erlaubt) und `katalog_hinzufuegen` (Repository, Art, Pfad). Das Modell fügt nie ohne Rückfrage hinzu: Die Person sieht Beschreibung und Anfang der Anleitung bzw. die Dateien des Mods und bestätigt (bei laufendem Mod-Code im Dialog von Windows, E72). Ein Mod ist danach aus. Laden, Prüfen und Speichern teilen sich Oberfläche und Modell (`catalog::prepare`, `catalog::install`); in der Oberfläche fragt die App nur vor dem Ersetzen, weil der Klick schon die Zustimmung ist.
 - **Skills von selbst:** Der Systemprompt verlangt, bei jedem Auftrag zu prüfen, ob ein Skill passt, ihn dann mit `skill_lesen` zu lesen und kurz zu sagen, welcher benutzt wird, auch ohne `/name`. Die Liste im Prompt darf jetzt 3’200 Zeichen lang sein, damit die mitgelieferten Skills und eigene Platz haben (Test: alle mitgelieferten stehen ungekürzt darin). Im Chat heisst der Schritt «Skill benutzt».
 - **Katalog in den Einstellungen:** Mods und Skills haben eigene Farben (Mods orange, Skills im Blau der App), eigene Symbole, getrennte Abschnitte mit Erklärung und einen Umschalter «Skills / Mods / Alle»; Skills stehen als `/name`.
 - **Mods einschalten durch ASK:** Werkzeug `mod_einschalten` (`id`, `an`). Einschalten nur nach einer Rückfrage mit Beschreibung und Teilen des Mods; bei Code mit deutlicher Warnung, roter Bestätigung und Fokus auf «Nein», bei schon laufendem Mod-Code als Dialog von Windows (E72). Ausschalten ohne Rückfrage, weil es nur sicherer macht. Danach `mods:changed`; die Oberfläche lädt neu, aber erst nach dem laufenden Auftrag (sonst risse das Neuladen die Antwort ab). Der Fingerabdruck beim Einschalten gilt wie beim Klick in den Einstellungen.
+
+**Nachtrag (E121):** `katalog_suchen` und `katalog_hinzufuegen` finden und holen nur noch Skills.
 
 ## E77 ASK kennt die App
 
@@ -925,6 +933,8 @@ Tests: `schedule.rs` (Termine, verpasst, Eingaben, Takt), `agent.rs` (/loop mit 
 
 Nachtrag (E120): ASK legt geplante Aufgaben und Wiederholungen auf Wunsch auch selbst an (immer mit Dialog) und sieht von sich aus später in einem Chat nach. Jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende.
 
+Nachtrag (E121): Die Bestätigung durch Windows bei laufendem Mod-Code entfällt mit den Mods.
+
 ## E97 Eigene Anweisungen, Modellaufruf für Mods, Skills als Ordner, weitere Einstellungen (aus der Fork)
 
 - **Eigene Anweisungen** (/anweisungen, Einstellungen → Chat): ein Text für alle Projekte (Einstellung `instructions`) und einer pro Projekt (`.ask/anweisungen.md`), je höchstens 8000 Zeichen. Beide stehen bei jeder Anfrage gleich nach dem Systemprompt der App, vor den Projektnotizen. Anders als die Projektnotizen schreibt das Modell sie nicht selbst. Läuft Mod-Code, bestätigt Windows das Ändern (E72): Ein Mod könnte sonst dem Modell Anweisungen unterschieben.
@@ -934,6 +944,8 @@ Nachtrag (E120): ASK legt geplante Aufgaben und Wiederholungen auf Wunsch auch s
 - Die neuen Befehle (`lernen abgabe review loop geplant anweisungen btw quellen`) sind für Skills und Mods gesperrt.
 
 Tests: `skills.rs` (Zusatzdateien), `tests/mods.test.js` (Anleitung).
+
+**Nachtrag (E121):** Der Modellaufruf für Mods (`ASK.modell.fragen`, `mods:ask`) ist mit den Mods entfernt.
 
 ## E98 Klicktests der Oberfläche und End-to-End-Test der gebauten App (aus der Fork)
 
@@ -1636,6 +1648,8 @@ Wunsch: Beim vollen Zugriff in ASK Code soll eine Warnung kommen, als Schutz.
 
 Test: `tests/ui/code.test.mjs` (Ausrufezeichen, «Nein» lässt den Modus, «Ja» schaltet um).
 
+Nachtrag (E121): Ohne Mods gibt es keine Mod-Regeln und keine Bestätigung durch Windows mehr; die Warnung erwähnt sie nicht mehr.
+
 ## E117 Mermaid-Diagramme wie in Open WebUI
 
 Wunsch: Mermaid-Diagramme in Antworten sollen gezeichnet werden wie im Original von Open WebUI.
@@ -1698,3 +1712,17 @@ Wunsch: ASK soll Aufträge wie /loop und geplante Aufgaben selbst starten könne
 Alle vier Planungswerkzeuge gibt es auch in Chats ohne Projekt, nicht im Plan- und Lesemodus und nicht für Hilfsagenten und Subagents. `geplant.json` ändern Werkzeuge und Takt unter einer Sperre (`schedule::edit`).
 
 Tests: `schedule.rs` (Nachsehen: Grenzen, fällig, verspätet, nicht in der Liste, weg nach dem Lauf), `plantools.rs` (ohne Dialog mit Grenzen, Aufgaben nur nach Ja, Ordner des Chats, Updates nur nach Ja), `agent.rs` (Zähler, Nachricht «Nachsehen», `wiederholen` mit Dialog und 5 Minuten, Angebot der Werkzeuge), `github.rs` (PR → Commit → Prüfungen, Log gekürzt), `updater.rs` (`check_quiet`), `tests/ui/fork.test.mjs` (Karte und ×). Unter Windows: Prüfliste Tauri, Punkt 18.
+
+## E121 Mods entfernt
+
+Wunsch: ASK wird produktiv an Lernende und Mitarbeitende der TF Bern verteilt. Mods (E72, E75) erlaubten zu viel: eigenes JavaScript in der Oberfläche, eigene Bereiche, Befehle und Knöpfe, Regeln vor Werkzeugen, eigene Anfragen ans Modell (`ASK.modell.fragen`) und Mods aus beliebigen öffentlichen GitHub-Repositories. Das ist ein Sicherheitsrisiko, macht den Support schwer (sieht ASK anders aus, weiss niemand, ob ein Mod schuld ist) und bringt für die Arbeit wenig. Entscheid der Person: ganz entfernen, nicht nur verstecken oder für Admins einschaltbar lassen. Code, der nicht mehr da ist, kann auch niemand wieder einschalten.
+
+- **Kern:** `mods.rs`, die Werkzeuge `mod_liste`, `mod_lesen`, `mod_erstellen`, `mod_testen` und `mod_einschalten`, die Regeln von Mods vor Werkzeugen (`get_ask_before`, `mod_rule_risk`), der Modellaufruf (`mods:ask`), die Kanäle `mods:*`, die Testansicht (`ModTest`, `ui_test`) und die Bestätigung durch Windows bei laufendem Mod-Code (`mods_code`, `secure`, `guard_text`, `MOD_NOTE`) sind weg. Der Systemprompt nennt keine Mods mehr.
+- **Hülle:** Protokoll `askmod` (samt Einträgen in der CSP), Testfenster, Neuladen nach `mods:*` und Ctrl+Shift+M sind weg.
+- **Oberfläche:** Bereich «Mods» in den Einstellungen, Vorschau eines Mods, Eintrag im Profilmenü, `/mods`, Befehle, Knöpfe und Bereiche von Mods sowie `lib/mods.js` sind weg.
+- **Kataloge** gelten nur noch für Skills (`catalog.rs`): Ordner mit `mod.json` erscheinen nicht; ein Link auf einen Mod meldet «Mods gibt es in ASK nicht mehr» (`NO_MODS`).
+- **Ressourcen:** Skill `mod-erstellen` und `resources/mod-anleitung` sind weg.
+- **Bleibt:** Skills (eigene, mitgelieferte, aus Katalogen), Hooks im Projekt, Gedächtnis und interaktive Antworten (eigener, abgeschotteter Rahmen, keine Mods).
+- **Bestehende Mods:** Der Ordner `%APPDATA%\ASK\mods` bleibt auf dem Laptop; ASK lädt und zeigt ihn nicht mehr und löscht nichts. Dass es Mods nicht mehr gibt, steht im Release-Text («Neu in ASK») und im Hilfe-Skill.
+
+Tests: `catalog.rs` (Baum mit Skill und Mod ergibt nur den Skill, `has_mod`), `memorytools.rs` (keine Werkzeuge `mod_*`), `tests/ui` (Einstellungen und Profilmenü ohne «Mods», kein `/mods`). Unter Windows: Prüfliste Tauri, Punkt 19.

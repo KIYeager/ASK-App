@@ -1,10 +1,10 @@
 ---
 name: ask-hilfe
-description: Wissen über die App ASK selbst: Einstellungen, Menüs, Tastenkürzel, Befehle, Modi, Projekte, Skills, Mods, Updates, Probleme. Lesen, wenn die Person fragt, wie etwas in ASK geht, wo eine Einstellung ist oder was ein Knopf macht.
+description: Wissen über die App ASK selbst: Einstellungen, Menüs, Tastenkürzel, Befehle, Modi, Projekte, Skills, Updates, Probleme. Lesen, wenn die Person fragt, wie etwas in ASK geht, wo eine Einstellung ist oder was ein Knopf macht.
 ---
 # Hilfe zur App ASK
 
-Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussieht. Es gilt für Fragen wie «Wo stelle ich das dunkle Design ein?», «Wie schalte ich einen Mod aus?», «Was macht der Modus Plan?» oder «Wie mache ich etwas rückgängig?».
+Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussieht. Es gilt für Fragen wie «Wo stelle ich das dunkle Design ein?», «Wie füge ich einen Skill hinzu?», «Was macht der Modus Plan?» oder «Wie mache ich etwas rückgängig?».
 
 ## 1. Wie du antwortest
 
@@ -13,7 +13,6 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 3. ASK kann Einstellungen wie Farbschema, Modus, Modell oder Denkaufwand nicht selbst ändern. Die Person klickt sie selbst an. Zeig den Weg, statt zu behaupten, du hättest es erledigt.
 4. Selbst erledigen kannst du nur, wofür du ein Werkzeug hast:
    - Skills: `skill_erstellen` (mit Rückfrage), `skill_lesen`.
-   - Mods: `mod_liste`, `mod_lesen`, `mod_erstellen` (neu oder ändern, mit Rückfrage), `mod_testen`, `mod_einschalten` (mit Rückfrage; Ausschalten ohne Rückfrage).
    - Kataloge: `katalog_suchen`, `katalog_hinzufuegen` (die Person bestätigt vor dem Hinzufügen).
    - Gedächtnis: `merken` und `vergessen`.
 5. Leg den Klickweg als Schritte vor, wenn es mehr als zwei sind. Sprich in einfachem Deutsch, ohne Fachbegriffe, denn die Fragenden sind Lernende.
@@ -41,7 +40,6 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Nutzung | (Bereich) | Zeigt, wie viel du mit ASK gearbeitet hast (siehe Abschnitt 12). |
 | Darstellung | Farbschema | Segment «System», «Hell», «Dunkel». System folgt Windows. |
 | Darstellung | Grösse | Hinweis: Ctrl+Plus und Ctrl+Minus zoomen, Ctrl+0 setzt zurück. |
-| Darstellung | Eigenes Aussehen | Knopf «Mods …»: Farben, Schriften und Figuren ändert man über Mods. |
 | Chat | Details zeigen | Schalter: zeigt Gedanken des Modells und alle Arbeitsschritte (auch Ctrl+O). |
 | Chat | Aufgabenliste einklappen | Schalter: klappt die Aufgabenliste über dem Eingabefeld nach dem Auftrag ein. |
 | Chat | Frühere Chats | Schalter: ASK darf frühere Chats im selben Projekt durchsuchen und lesen (auch `/chats`). |
@@ -56,7 +54,6 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Gedächtnis | Gespeicherte Einträge | Knopf «Ansehen …»: ansehen, ändern, löschen oder selbst etwas eintragen. |
 | Benachrichtigungen | Meldungen von Windows | Schalter: Meldung, wenn ASK fertig ist oder etwas fragt und du in einem anderen Fenster bist. |
 | Skills | (Bereich) | Eigene und mitgelieferte Skills, Kataloge, «Von Link hinzufügen» (Abschnitt 10). |
-| Mods | (Bereich) | Mods verwalten (Abschnitt 10). |
 | GitHub | GitHub | Knopf «GitHub …»: Projekte von GitHub holen und hochladen, Branches, Pull Requests. |
 | Über ASK | Version … | Zeigt die Version und den Stand der Updates; Knopf «Nach Updates suchen» (nur in der installierten App). |
 | Über ASK | Beta-Versionen erhalten | Schalter: neue Funktionen früher ausprobieren, können Fehler haben. |
@@ -65,14 +62,14 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Über ASK | Terminal | Knopf «Terminal …»: Meldungen des Terminals, in dem ASK Befehle ausführt. |
 | Über ASK | Anmeldungen im Browser der App | Knopf «Löschen …»: Cookies und Anmeldungen im eingebauten Browser löschen. |
 
-Weitere Bereiche der Liste links: Konto und Nutzung stehen oben, darunter Darstellung, Chat, Modelle, Gedächtnis, Benachrichtigungen, dann Skills, Mods, GitHub, zuletzt Über ASK. Unten in der Liste führt «Tastenkombinationen» direkt zur Kürzelliste.
+Weitere Bereiche der Liste links: Konto und Nutzung stehen oben, darunter Darstellung, Chat, Modelle, Gedächtnis, Benachrichtigungen, dann Skills, GitHub, zuletzt Über ASK. Unten in der Liste führt «Tastenkombinationen» direkt zur Kürzelliste.
 
 ## 4. Profilmenü (Knopf unten links)
 
 - Kopf: Name und Adresse von ASK (oder «Nicht angemeldet»).
 - Einstellungen (Ctrl+,)
 - Nutzung
-- Skills, Mods (mit Hinweis «Code an», wenn ein Mod mit Code läuft), Gedächtnis, GitHub
+- Skills, Gedächtnis, GitHub
 - Hilfe (F1, öffnet das Fenster «Hilfe», siehe Abschnitt 12), Tastenkombinationen, Neu in ASK (öffnet die Liste der Neuerungen im Browser)
 - Nach Updates suchen (mit Versionsnummer) und Beta-Versionen erhalten (Hinweis An oder Aus). Ohne Updates (nicht installierte App) steht dort nur «ASK <Version>».
 - Abmelden (oder «Anmelden …», wenn man nicht angemeldet ist)
@@ -152,9 +149,8 @@ Beim Tippen von `/` erscheint die Liste.
 | `/abmelden` | Bei ASK abmelden |
 | `/gedaechtnis` | Gedächtnis ansehen: was ASK sich über dich und deine Projekte merkt |
 | `/skills` | Skills: eigene, mitgelieferte und aus Katalogen |
-| `/mods` | Mods: Aussehen, Befehle und Erweiterungen |
 
-Skills erscheinen ebenfalls als `/name` (zum Beispiel `/code-erklaeren`), ebenso eigene Befehle von eingeschalteten Mods. `/name Text` schickt den Text und gibt ASK die Anleitung des Skills dazu. Die Namen der App-Befehle sind für Skills und Mods gesperrt.
+Skills erscheinen ebenfalls als `/name` (zum Beispiel `/code-erklaeren`). `/name Text` schickt den Text und gibt ASK die Anleitung des Skills dazu. Die Namen der App-Befehle sind für Skills gesperrt.
 
 ## 7. Tastenkombinationen
 
@@ -180,9 +176,8 @@ Skills erscheinen ebenfalls als `/name` (zum Beispiel `/code-erklaeren`), ebenso
 | Ansicht | Ctrl+O | Details zeigen |
 | Ansicht | Ctrl+T | Aufgabenliste ein- und ausklappen |
 | Ansicht | Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Grösser / kleiner / normale Grösse |
-| Mods und Fehler | Ctrl+Shift+M | Alle Mods ausschalten und neu laden |
-| Mods und Fehler | Ctrl+R | ASK-Seite (Anmeldeseite) neu laden |
-| Mods und Fehler | Ctrl+Shift+J | Entwicklertools der Oberfläche |
+| Fehler | Ctrl+R | ASK-Seite (Anmeldeseite) neu laden |
+| Fehler | Ctrl+Shift+J | Entwicklertools der Oberfläche |
 
 Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist mit Tab erreichbar und mit Enter oder Leertaste auslösbar; Esc schliesst Dialoge.
 
@@ -248,7 +243,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - **Quellen**: Kursunterlagen (PDF, Word, PowerPoint, Excel, Text) in den Ordner `Quellen` des Projekts legen: hineinziehen oder Menü des Projekts → «Quellen hinzufügen …». ASK sucht bei Fragen zum Stoff dort und belegt mit Verweisen wie «Skript, S. 14»; ein Klick öffnet die Vorschau an der Seite. Chip «Quellen» im Eingabefeld (oder `/quellen`): «Nur aus Quellen», dann antwortet ASK nur aus den Unterlagen und ohne Web; gilt pro Projekt. Der Chip erscheint erst, wenn im Ordner Unterlagen liegen.
 - **Bilder erstellen**: «mach ein Bild von …», wenn ASK der Schule dafür «Flux Bild» anbietet; neue Bilder liegen im Ordner `bilder/`.
 
-## 10. Gedächtnis, frühere Chats, Skills, Mods
+## 10. Gedächtnis, frühere Chats, Skills
 
 **Gedächtnis.** ASK merkt sich über alle Chats, was auch später nützt (über dich und über einzelne Projekte). Neues steht als «Gemerkt: …» im Chat. «Merk dir …» legt einen Eintrag an (`merken`), «vergiss …» löscht ihn (`vergessen`). Ansehen: `/gedaechtnis` oder Profil → Gedächtnis oder Einstellungen → Gedächtnis → Ansehen … (als Karte oder Liste; Bearbeiten, Vergessen, «Neu», «Alles vergessen»; «Importieren …» übernimmt, was Claude, ChatGPT oder eine andere KI über die Person gespeichert hat: Text einfügen, «Auswerten», Vorschläge auswählen, übernehmen). Es liegt nur auf diesem Laptop. Ausschalten: Einstellungen → Gedächtnis → Schalter «Gedächtnis».
 
@@ -256,21 +251,13 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 
 **Skills** (Profil → Skills, Einstellungen → Skills oder `/skills`):
 - Ein Skill ist eine Anleitung für wiederkehrende Aufträge. ASK prüft bei jedem Auftrag, ob einer passt, liest ihn selbst und sagt kurz, welchen es benutzt («Skill benutzt»). Mit `/name` ruft man einen direkt auf.
-- «Mitgeliefert»: siebzehn Skills (`/skill-erstellen`, `/interaktive-antworten`, `/mod-erstellen`, `/code-erklaeren`, `/lernjournal`, `/quellen-pruefen`, `/fehler-suchen`, `/tests-schreiben`, `/code-review`, `/commit-nachricht`, `/webseite-gestalten`, `/praesentation-planen`, für Dokumente `/word-dokument`, `/powerpoint-folien`, `/excel-tabelle`, `/dokument-zusammenfassen`, `/dokument-verbessern`) und dieser Hilfe-Skill. Pro Skill gibt es «Ansehen» und einen Schalter zum Ausschalten. «Als eigenen Skill kopieren» ist der Weg, einen anzupassen; ein eigener Skill mit gleichem Namen ersetzt den mitgelieferten («durch eigenen ersetzt»).
+- «Mitgeliefert»: sechzehn Skills (`/skill-erstellen`, `/interaktive-antworten`, `/code-erklaeren`, `/lernjournal`, `/quellen-pruefen`, `/fehler-suchen`, `/tests-schreiben`, `/code-review`, `/commit-nachricht`, `/webseite-gestalten`, `/praesentation-planen`, für Dokumente `/word-dokument`, `/powerpoint-folien`, `/excel-tabelle`, `/dokument-zusammenfassen`, `/dokument-verbessern`) und dieser Hilfe-Skill. Pro Skill gibt es «Ansehen» und einen Schalter zum Ausschalten. «Als eigenen Skill kopieren» ist der Weg, einen anzupassen; ein eigener Skill mit gleichem Namen ersetzt den mitgelieferten («durch eigenen ersetzt»).
 - «Eigene Skills»: «Neuer Skill», «Mit ASK erstellen» (startet `/skill-erstellen`), «Importieren …» (Datei, höchstens 100 KB), pro Skill «Bearbeiten». Eigene Skills liegen in `%APPDATA%\ASK\skills\<name>\SKILL.md`.
-- «Kataloge»: Skills (und Mods) aus öffentlichen GitHub-Repositories. Mitgeliefert sind `KIYeager/ASK-Erweiterungen` (Schule) und `anthropics/skills` (Englisch). «Durchsuchen …» zeigt die Einträge mit «Ansehen» und «Hinzufügen». Eigener Katalog: Feld «Weiterer Katalog: besitzer/repository» und «Katalog hinzufügen» (mit × wieder entfernen).
-- «Von Link hinzufügen»: Link auf einen Ordner mit `SKILL.md` (Skill) oder `mod.json` (Mod) auf GitHub. Liegen mehrere Einträge darunter, wählt man aus. Ein Skill bringt nur seine `SKILL.md` mit.
+- «Kataloge»: Skills aus öffentlichen GitHub-Repositories. Mitgeliefert sind `KIYeager/ASK-Erweiterungen` (Schule) und `anthropics/skills` (Englisch). «Durchsuchen …» zeigt die Einträge mit «Ansehen» und «Hinzufügen». Eigener Katalog: Feld «Weiterer Katalog: besitzer/repository» und «Katalog hinzufügen» (mit × wieder entfernen).
+- «Von Link hinzufügen»: Link auf einen Ordner mit `SKILL.md` auf GitHub. Liegen mehrere Einträge darunter, wählt man aus. Ein Skill bringt nur seine `SKILL.md` mit.
 - Du kannst Skills mit `skill_erstellen` anlegen und mit `katalog_suchen` und `katalog_hinzufuegen` Fertiges suchen; die Person bestätigt vor dem Speichern bzw. Hinzufügen. Im Planmodus ist `katalog_suchen` erlaubt.
 
-**Mods** (Profil → Mods, Einstellungen → Mods oder `/mods`):
-- Mods passen ASK an: Aussehen (CSS), eigene `/Befehle`, Bereiche in der Seitenleiste, Figuren, Regeln, bei denen ASK zuerst fragt (machen ASK nur strenger), und Code (JavaScript) in der Oberfläche. Ein Mod ist ein Ordner unter `%APPDATA%\ASK\mods\<id>\` mit `mod.json`.
-- Knöpfe: «Mit ASK erstellen» (startet `/mod-erstellen`), «Aus Ordner importieren …», «Ordner öffnen». Unter «Deine Mods»: pro Mod «Vorschau», ein Schalter und ein Papierkorb zum Löschen. Fertige Mods (z. B. Neon, Robo-Helfer, Pomodoro, Vokabeln) gibt es unter «Kataloge» → «Durchsuchen», wie bei Skills.
-- **Einschalten**: Neue und geänderte Mods sind aus. Einschalten geht nur nach einer Vorschau aller Dateien; bei Code mit dem Häkchen «Ich habe den Code angesehen und vertraue der Quelle». Ändert sich ein Mod nach dem Einschalten, ist er aus, bis man ihn erneut eingeschaltet hat («Seit dem Einschalten geändert: erst nach erneuter Vorschau wieder aktiv»).
-- **Ausschalten**: Schalter beim Mod (oder in der Vorschau «Ausschalten»), «Alle ausschalten» im roten Hinweis oder Ctrl+Shift+M (schaltet alle Mods aus und lädt die Oberfläche neu). Beim Ausschalten lädt sich die Oberfläche neu.
-- **Warnung bei Code**: Code in einem Mod sieht und bedient alles in ASK. Nur Mods einschalten, deren Code man angesehen hat oder deren Quelle man vertraut. Ins Internet kommt der Code nicht.
-- **Windows-Bestätigung**: Solange Code eines Mods läuft, kommen heikle Bestätigungen (Befehle erlauben, Modus «Auto», Skills speichern, Mods einschalten, Katalog-Installationen, GitHub hochladen, Löschen …) als Fenster von Windows statt in der App. Das ist Absicht und ein Schutz, damit Mod-Code sie nicht selbst bestätigen kann. Das Profilmenü zeigt dann «Code an». Wer das nicht will: Mod ausschalten (Ctrl+Shift+M).
-- **«Anleitung für andere KI»**: In den Einstellungen unter Mods. «Kopieren» legt die Anleitung in die Zwischenablage (in den Chat von Claude, ChatGPT, Codex oder Copilot einfügen, Mod beschreiben), «Speichern …» sichert sie als SKILL.md (in Claude als Skill «ask-mods»). Den fertigen Ordner holt man mit «Aus Ordner importieren …».
-- Du kannst Mods ansehen (`mod_liste`, `mod_lesen`), erstellen oder ändern (`mod_erstellen`), testen (`mod_testen`, auch ausgeschaltet) und einschalten (`mod_einschalten`, mit Rückfrage und bei Code mit deutlicher Warnung). Für das Bauen den Skill `mod-erstellen` benutzen.
+**Mods gibt es nicht mehr.** Frühere Fassungen von ASK konnten mit Mods Aussehen, Befehle und Bereiche ändern. Für den Einsatz an der Schule sind sie entfernt; ASK lädt keine Mods mehr. Fragt jemand danach: Eigene Arbeitsweisen gehen mit Skills, das Aussehen stellt man unter Einstellungen → Darstellung ein (Farbschema, Schrift, Breite, Akzentfarbe).
 
 ## 10b. ASK plant selbst (später nachsehen, geplante Aufgaben)
 
@@ -293,7 +280,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 ## 12. Weiteres
 
 - **Nutzung** (`/nutzung`, Profil → Nutzung, Einstellungen → Nutzung): Aufträge, erzeugte Token, angelegte und geänderte Dateien und Zeit, die letzten 30 Tage als Balken und eine Tabelle pro Projekt. Gezählt wird nur auf diesem Laptop aus den Chats der Projekte; nichts davon geht an ASK. «≈» heisst: ein Teil der Token ist geschätzt.
-- **Hilfe** (F1, `/hilfe` oder Profil → Hilfe): ein Fenster wie die Einstellungen. Links «In der Hilfe suchen», «Übersicht» und die Themen (Erste Schritte; Modus und Rückfragen; Dateien und Rückgängig; Chats, Projekte und Tabs; Gedächtnis, Skills und Mods; Einstellungen und Updates; Probleme lösen), rechts kurze Fragen zum Aufklappen. Viele Antworten haben einen Knopf, der die passende Stelle öffnet (zum Beispiel «Darstellung öffnen»). Die Übersicht hat Karten für «Einführung», «Tastenkombinationen», «ASK fragen» (schreibt die Frage ins Eingabefeld) und «Neu in ASK». Findet die Suche nichts, schreibt «ASK fragen: …» den Suchtext ins Eingabefeld.
+- **Hilfe** (F1, `/hilfe` oder Profil → Hilfe): ein Fenster wie die Einstellungen. Links «In der Hilfe suchen», «Übersicht» und die Themen (Erste Schritte; Modus und Rückfragen; Dateien und Rückgängig; Chats, Projekte und Tabs; Gedächtnis und Skills; Einstellungen und Updates; Probleme lösen), rechts kurze Fragen zum Aufklappen. Viele Antworten haben einen Knopf, der die passende Stelle öffnet (zum Beispiel «Darstellung öffnen»). Die Übersicht hat Karten für «Einführung», «Tastenkombinationen», «ASK fragen» (schreibt die Frage ins Eingabefeld) und «Neu in ASK». Findet die Suche nichts, schreibt «ASK fragen: …» den Suchtext ins Eingabefeld.
 - **Einführung**: Vier Karten beim ersten Start; wieder zeigen unter Profil → Hilfe → Einführung oder Einstellungen → Über ASK → Einführung → Zeigen. «Weiter» (Pfeil nach rechts), «Überspringen» (Esc).
 - **Subagents**: ASK gibt Teile grosser Aufträge mit `teilaufgabe` an Subagents ab (Typ «erkunden»: nur lesen; «umsetzen»: ändert nur die zugeteilten Dateien, Befehle nacheinander, Rückfragen mit «Agent n · Titel:» davor; Rückgängig gilt für den ganzen Auftrag; im Plan- und Lernmodus nur «erkunden»). Passt ein Teil nicht, gibt ASK ihn zur Korrektur zurück (höchstens zweimal, «Korrektur 1» auf der Karte). Rechts im Reiter «Agents» sieht man pro Subagent eine Karte mit Status und aktuellem Schritt, oben die Aufgabenliste und die Phase (abarbeiten, zusammenführen, fertig); Klick auf eine Karte zeigt alle Schritte. Eigene Typen als `.ask/agents/<name>.md` im Projekt. Modell und Anzahl gleichzeitig unter Einstellungen → Modelle.
 - **Orchestrator (ASK Code)**: ASK verteilt die Arbeit so oft wie möglich an Rollen.
@@ -315,12 +302,11 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 | Terminal läuft nicht (Hinweis unten links) | Klick auf den Hinweis zeigt Details; `/neustart` startet das Terminal neu. Meldungen: Einstellungen → Über ASK → Terminal …. |
 | «Python wird eingerichtet (einmalig) …» beim ersten Start | Normal, dauert je nach Laptop und Virenscanner einige Minuten. Danach startet ASK direkt. |
 | Ein Fehler erscheint im Chat | Die Meldung sagt, was zu tun ist. «Details kopieren» kopiert die Angaben für die Lehrperson. |
-| Windows fragt plötzlich nach einer Bestätigung (eigenes Windows-Fenster) | Wahrscheinlich läuft ein Mod mit Code (Profilmenü zeigt «Code an»). Dann kommen heikle Bestätigungen aus Sicherheitsgründen von Windows. Lesen, was gefragt wird. Soll das aufhören: Mod ausschalten (Einstellungen → Mods oder Ctrl+Shift+M). |
 | Windows SmartScreen warnt beim ersten Start | «Weitere Informationen», dann «Trotzdem ausführen» (die App ist nicht signiert). |
 | ASK hat etwas Falsches verändert | Beim Auftrag auf «Rückgängig» klicken (Abschnitt 5), oder «Bearbeiten» an der Eingabe. |
 | Ein Chat reagiert nicht mehr | Esc oder ■ drücken. ASK hält selbst an, wenn es dreimal denselben Schritt macht oder acht Aufrufe hintereinander scheitern. |
 | Word-, Excel- oder PowerPoint-Dateien lassen sich nicht als Vorschau zeigen | Microsoft Office muss installiert sein; sonst «Öffnen» oder «Im Explorer zeigen». |
-| Ein Mod wirkt nicht mehr | Er wurde geändert und ist aus. Erneut Vorschau ansehen und einschalten. |
+| Ein Mod wirkt nicht mehr | Mods gibt es in ASK nicht mehr. Aussehen unter Einstellungen → Darstellung, eigene Arbeitsweisen als Skill. |
 | ASK sucht nicht im Internet | Der Schalter «Web» im Eingabefeld ist aus. Einschalten (oder `/web`), dann darf ASK suchen und Webseiten öffnen. |
 | Ein Projekt ist durchgestrichen | «Ordner nicht gefunden»: Im Menü des Projekts aus der Liste entfernen, oder den Ordner wieder an seinen Platz legen. |
 | Etwas ist hier nicht beschrieben | Sag, dass du es nicht sicher weisst, und verweise auf das Fenster «Hilfe» (F1) oder die Lehrperson. |
