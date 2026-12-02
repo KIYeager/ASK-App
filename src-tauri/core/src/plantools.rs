@@ -1,4 +1,4 @@
-//! ASK plant selbst (ENTSCHEIDE E119): Werkzeuge `spaeter_nachsehen`, `geplante_aufgabe` und `nach_updates_suchen`.
+//! ASK plant selbst (ENTSCHEIDE E120): Werkzeuge `spaeter_nachsehen`, `geplante_aufgabe` und `nach_updates_suchen`.
 //!
 //! - `spaeter_nachsehen`: ASK sieht einmal in diesem Chat nach (1 Minute bis 24 Stunden), ohne Dialog. Der Chat zeigt
 //!   eine Karte mit ×; höchstens `CHECK_OPEN_MAX` offen und `CHECK_CHAIN_MAX` nacheinander, ohne dass die Person schreibt.

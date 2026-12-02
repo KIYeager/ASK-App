@@ -923,7 +923,7 @@ Tests: `trash.rs`, `tests/switcher.test.js`.
 
 Tests: `schedule.rs` (Termine, verpasst, Eingaben, Takt), `agent.rs` (/loop mit angehaltener Zeit), `autostart.rs`.
 
-Nachtrag (E119): ASK legt geplante Aufgaben und Wiederholungen auf Wunsch auch selbst an (immer mit Dialog) und sieht von sich aus später in einem Chat nach. Jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende.
+Nachtrag (E120): ASK legt geplante Aufgaben und Wiederholungen auf Wunsch auch selbst an (immer mit Dialog) und sieht von sich aus später in einem Chat nach. Jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende.
 
 ## E97 Eigene Anweisungen, Modellaufruf für Mods, Skills als Ordner, weitere Einstellungen (aus der Fork)
 
@@ -1616,7 +1616,7 @@ Tests: `memorytools.rs` (bestätigt, abgelehnt, ohne Rückfrage, heikle Einstell
 
 Tests: `winplace.rs` (erster Start gross, 125 % und klein; gespeichert auf dem zweiten Bildschirm; Bildschirm fehlt; ausserhalb; maximiert), `tests/typetofocus.test.js`. Unter Windows offen: Prüfliste Tauri, Punkt 16.
 
-**Nachtrag (E119): Bildschirm beim Maximieren.** Ein maximiertes Fenster auf dem zweiten Bildschirm kam auf dem Laptop wieder. Gespeichert wurde nur die normale Lage, und die blieb auf dem alten Bildschirm, wenn man das Fenster maximiert verschob (Win+Shift+Pfeil, Ziehen an der Titelzeile). Jetzt speichert `save_place` immer auch den Bildschirm (`monitor`: obere linke Ecke seines Platzes über der Taskleiste), auch maximiert. `place` setzt ein maximiertes Fenster auf diesen Bildschirm, solange es ihn gibt; liegt die normale Lage nicht darauf, steht sie für «Wiederherstellen» mittig auf ihm. Beim Start setzt die Hülle zuerst die Position, dann die Grösse, damit Windows bei unterschiedlicher Skalierung richtig rechnet. Alte Einstellungen ohne `monitor` gelten weiter. Test: `winplace.rs`; unter Windows Prüfliste Tauri, Punkt 17.
+**Nachtrag (E120): Bildschirm beim Maximieren.** Ein maximiertes Fenster auf dem zweiten Bildschirm kam auf dem Laptop wieder. Gespeichert wurde nur die normale Lage, und die blieb auf dem alten Bildschirm, wenn man das Fenster maximiert verschob (Win+Shift+Pfeil, Ziehen an der Titelzeile). Jetzt speichert `save_place` immer auch den Bildschirm (`monitor`: obere linke Ecke seines Platzes über der Taskleiste), auch maximiert. `place` setzt ein maximiertes Fenster auf diesen Bildschirm, solange es ihn gibt; liegt die normale Lage nicht darauf, steht sie für «Wiederherstellen» mittig auf ihm. Beim Start setzt die Hülle zuerst die Position, dann die Grösse, damit Windows bei unterschiedlicher Skalierung richtig rechnet. Alte Einstellungen ohne `monitor` gelten weiter. Test: `winplace.rs`; unter Windows Prüfliste Tauri, Punkt 17.
 
 
 ## E116 Warnung vor «Alles erlauben»
@@ -1665,7 +1665,21 @@ Wunsch: Ordner, die in ASK (Open WebUI) mit einem geteilt sind, sollen auch in d
 
 Tests: `shared.rs` (Abbildung, Zweig, Nachbau von ASK, ältere Fassung ohne Teilen), `tests/ui/shared.test.mjs`.
 
-## E119 ASK plant selbst, liest Prüfungen auf GitHub und sucht nach Updates
+## E119 Rechte in geteilten Ordnern
+
+Wunsch: In geteilten Ordnern sollen die Rechte gelten, die einem zugewiesen wurden; mit Schreibrecht soll man einen Ordner erstellen können.
+
+- Jeder geteilte Ordner trägt das Recht aus ASK (`permission`: `read` oder `write`; eigene Ordner immer `write`).
+- Mit Schreibrecht erscheinen beim Darüberfahren «+» (neuer Unterordner) und ein Stift (umbenennen). Der Name wird direkt in der Leiste getippt; Enter legt an, Escape bricht ab.
+- Ohne Schreibrecht steht dort ein Auge: nur lesen. Der Hinweis beim Darüberfahren sagt, dass Schreibrechte vergibt, wem der Ordner gehört.
+- Ein Unterordner gehört wie in Open WebUI der Person, der der geteilte Ordner gehört, und ist damit für alle sichtbar, mit denen der Ordner geteilt ist.
+- Löschen bleibt im Browser, und nur für die Person, der der Ordner gehört (so verlangt es Open WebUI).
+- Weist ASK ab (kein Recht, gleicher Name schon da), kommt eine Meldung in einfachen Worten; die Leiste bleibt, wie sie war.
+- Schnittstellen: `POST /api/v1/folders/` mit `parent_id`, `POST /api/v1/folders/{id}/update`.
+
+Tests: `shared.rs` (anlegen, umbenennen, ohne Recht, gleicher Name, leerer Name), `tests/ui/shared.test.mjs`.
+
+## E120 ASK plant selbst, liest Prüfungen auf GitHub und sucht nach Updates
 
 Wunsch: ASK soll Aufträge wie /loop und geplante Aufgaben selbst starten können, etwa später nachsehen, ob die CI grün ist; bei geplanten Aufgaben soll ein Popup kommen; ASK soll auf Wunsch nach Updates suchen. ASK läuft nicht in der Cloud: Alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft (E96). Für kurzes Warten (Minuten bis Stunden) passt das gut, für nächtliche Aufträge nur, wenn der Laptop an ist. Entschieden hat die Person:
 - **Später nachsehen ohne Dialog**, dafür mit Grenzen und einer Karte mit ×.

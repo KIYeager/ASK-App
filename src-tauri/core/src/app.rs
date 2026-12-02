@@ -83,7 +83,7 @@ struct St {
     /// Chat, der sichtbar werden soll, sobald das Terminal seines Ordners läuft: (Schlüssel des Ordners, Chat)
     pending_chat: Option<(String, String)>,
     quitting: bool,
-    /// Chats, in denen gerade eine geplante Aufgabe läuft: Kennung → Name (Meldung am Ende, E119)
+    /// Chats, in denen gerade eine geplante Aufgabe läuft: Kennung → Name (Meldung am Ende, E120)
     scheduled: HashMap<String, String>,
 }
 
@@ -539,7 +539,7 @@ impl App {
         }
     }
 
-    /// Was die Werkzeuge spaeter_nachsehen, geplante_aufgabe und nach_updates_suchen brauchen (plantools.rs, E119)
+    /// Was die Werkzeuge spaeter_nachsehen, geplante_aufgabe und nach_updates_suchen brauchen (plantools.rs, E120)
     fn planning(&self) -> Arc<crate::plantools::Planning> {
         let me = self.me.clone();
         Arc::new(crate::plantools::Planning {
@@ -584,7 +584,7 @@ impl App {
         let path = crate::schedule::file();
         let now = crate::util::now_ms();
         let signed_in = self.ask.status()["state"] == "angemeldet";
-        // Unter der Sperre: ASK kann gleichzeitig mit spaeter_nachsehen und geplante_aufgabe schreiben (E119)
+        // Unter der Sperre: ASK kann gleichzeitig mit spaeter_nachsehen und geplante_aufgabe schreiben (E120)
         let runs = crate::schedule::edit(&path, |list| {
             let due = crate::schedule::due(list, now);
             if due.is_empty() {
@@ -636,7 +636,7 @@ impl App {
         }
         let (folder, name) = (str_of(task, "ordner"), str_of(task, "name"));
         let a = self.background_agent(&folder, &format!("Geplant: {name}"), None).await?;
-        // Meldung beim Start und am Ende (E119), auch wenn das Fenster vorne ist
+        // Meldung beim Start und am Ende (E120), auch wenn das Fenster vorne ist
         self.st.lock().scheduled.insert(a.chat_id(), name.clone());
         if bool_of(&self.prefs(), "notify") {
             let (me, f, id) = (self.me.clone(), folder.clone(), a.chat_id());
@@ -652,7 +652,7 @@ impl App {
         Ok(())
     }
 
-    /// Nachsehen (E119): im Chat, in dem ASK es geplant hat; läuft dort gerade ein Auftrag, danach
+    /// Nachsehen (E120): im Chat, in dem ASK es geplant hat; läuft dort gerade ein Auftrag, danach
     async fn run_check(self: &Arc<Self>, task: &Value) -> anyhow::Result<()> {
         let a = self.background_agent(&str_of(task, "ordner"), "Nachsehen", Some(&str_of(task, "chat"))).await?;
         let now = now_ms();
@@ -1613,7 +1613,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         if !["done", "question", "approval"].contains(&kind.as_str()) || !bool_of(&self.prefs(), "notify") {
             return;
         }
-        // Geplante Aufgabe fertig (E119): immer melden, auch kurz und wenn man hinschaut
+        // Geplante Aufgabe fertig (E120): immer melden, auch kurz und wenn man hinschaut
         if kind == "done" {
             let name = self.st.lock().scheduled.remove(&a.chat_id());
             if let Some(name) = name {
@@ -2386,7 +2386,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         if let Some(r) = self.handle_groups(channel, a).await {
             return r;
         }
-        // Geteilte Ordner von ASK, nur zum Lesen (E118)
+        // Geteilte Ordner von ASK (E118), mit Schreibrecht auch Ordner anlegen und umbenennen (E119)
         if let Some(rest) = channel.strip_prefix("shared:") {
             let api = crate::shared::Shared::new(self.ask.clone());
             let fail = |e: anyhow::Error| json!({ "ok": false, "reason": e.to_string() });
@@ -2394,6 +2394,9 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 "list" => { let me = api.me().await; api.folders(&me).await.map(|f| json!({ "ok": true, "folders": f })).unwrap_or_else(fail) }
                 "chats" => { let me = api.me().await; api.chats(&sarg(a, 0), &me).await.map(|c| json!({ "ok": true, "chats": c })).unwrap_or_else(fail) }
                 "chat" => api.chat(&sarg(a, 0)).await.map(|c| json!({ "ok": true, "chat": c })).unwrap_or_else(fail),
+                // Mit Schreibrecht (E119): Unterordner anlegen, umbenennen
+                "folder-create" => { let me = api.me().await; api.create_folder(&sarg(a, 0), &sarg(a, 1), &me).await.map(|f| json!({ "ok": true, "folder": f })).unwrap_or_else(fail) }
+                "folder-rename" => api.rename_folder(&sarg(a, 0), &sarg(a, 1)).await.map(|_| json!({ "ok": true })).unwrap_or_else(fail),
                 _ => return Err(format!("Unbekannter Aufruf: {channel}")),
             });
         }
@@ -2725,7 +2728,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "schedule:remove" => {
                 let id = arg(a, 0);
                 let ok = crate::schedule::edit(&crate::schedule::file(), |list| { list.retain(|t| t["id"] != id); Ok(()) }).is_ok();
-                self.push_state(); // Karte «Nachsehen» im Chat (E119)
+                self.push_state(); // Karte «Nachsehen» im Chat (E120)
                 json!(ok)
             }
             "schedule:run" => {

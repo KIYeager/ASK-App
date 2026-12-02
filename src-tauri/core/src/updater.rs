@@ -253,7 +253,7 @@ impl Updater {
         }
     }
 
-    /// Suche, um die die Person ASK im Chat gebeten hat (Werkzeug nach_updates_suchen, ENTSCHEIDE E119): ohne eigene
+    /// Suche, um die die Person ASK im Chat gebeten hat (Werkzeug nach_updates_suchen, ENTSCHEIDE E120): ohne eigene
     /// Meldungen und nie ein Neustart (anders als `check(true)` im Zustand «geladen»). Ist eine Version da, kommt das
     /// Update-Fenster wie sonst, während ASK arbeitet erst danach; dort entscheidet die Person. Gibt den Stand zurück.
     pub async fn check_quiet(self: &Arc<Self>) -> Value {

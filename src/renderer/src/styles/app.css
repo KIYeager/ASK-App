@@ -1503,7 +1503,7 @@ button.docs-quote:hover { filter: brightness(.97); }
 .weekdays { display: flex; gap: 6px; flex-wrap: wrap; }
 .schedule-list .off { opacity: .6; }
 .loop-bar { border-color: var(--accent, #0082B4); }
-/* Nachsehen (E119): Karte über dem Eingabefeld und Eingabe von ASK im Chat */
+/* Nachsehen (E120): Karte über dem Eingabefeld und Eingabe von ASK im Chat */
 .check-bar { border-color: var(--accent, #0082B4); border-style: dashed; }
 .msg.checkin { font-size: 13px; padding: 6px 10px; border-left: 3px dashed var(--accent, #0082B4); margin: 8px 0; }
 .msg.checkin .checkin-text { white-space: pre-wrap; }
@@ -1736,3 +1736,15 @@ button.ctx:hover { background: var(--hover); }
 .shared-who .muted { font-weight: 400; }
 .shared-msg.user .shared-text { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px; }
 .shared-msg.assistant .shared-who .icon { color: var(--acc-text); }
+/* Rechte im geteilten Ordner (E119): + und Stift nur mit Schreibrecht, beim Darüberfahren; Auge = nur lesen */
+.shared-row { display: flex; align-items: center; border-radius: 8px; min-width: 0; }
+.shared-row:hover { background: var(--hover); }
+.shared-row .shared-head { flex: 1; min-width: 0; }
+.shared-row .shared-head:hover { background: none; }
+.shared-head.editing { cursor: default; }
+.shared-head.editing .chat-rename { flex: 1; min-width: 0; }
+.shared-actions { display: none; gap: 1px; padding-right: 4px; flex: none; }
+.shared-row:hover .shared-actions, .shared-row:focus-within .shared-actions { display: flex; }
+.shared-actions .icon-btn { width: 22px; height: 22px; }
+.shared-readonly { color: var(--dim); flex: none; margin-right: 8px; opacity: 0; }
+.shared-row:hover .shared-readonly { opacity: 1; }

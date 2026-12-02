@@ -103,7 +103,7 @@ pub fn effort_tool() -> Value {
     })
 }
 
-/// Werkzeug wiederholen (ENTSCHEIDE E119): ASK startet /loop selbst, nur nach einem Ja der Person; mindestens alle 5
+/// Werkzeug wiederholen (ENTSCHEIDE E120): ASK startet /loop selbst, nur nach einem Ja der Person; mindestens alle 5
 /// Minuten (die Person selbst ab 1 Minute), höchstens `LOOP_MAX_RUNS` Läufe
 pub const LOOP_TOOL: &str = "wiederholen";
 pub const LOOP_TOOL_MIN_MS: i64 = 5 * 60_000;
@@ -294,7 +294,7 @@ fn every_text(ms: i64) -> String {
     if m >= 1440 && m % 1440 == 0 { format!("{} {}", m / 1440, if m == 1440 { "Tag" } else { "Tage" }) } else if m >= 60 && m % 60 == 0 { format!("{} Std.", m / 60) } else { format!("{m} Min.") }
 }
 
-/// Wie oft ASK zuletzt nacheinander nachgesehen hat (spaeter_nachsehen, E119): Nachrichten «Nachsehen» seit der letzten
+/// Wie oft ASK zuletzt nacheinander nachgesehen hat (spaeter_nachsehen, E120): Nachrichten «Nachsehen» seit der letzten
 /// eigenen Nachricht der Person
 pub fn check_chain(messages: &[Value]) -> u32 {
     let mut n = 0;
@@ -779,7 +779,7 @@ pub struct AgentOptions {
     pub get_compact_reserve: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// Quellen des Projekts (ENTSCHEIDE E84): (gibt es Unterlagen, «Nur aus Quellen»), bei jedem Schritt gelesen
     pub get_sources: Arc<dyn Fn() -> (bool, bool) + Send + Sync>,
-    /// Offene Nachsehen eines Chats (E119), für die Karte über dem Eingabefeld
+    /// Offene Nachsehen eines Chats (E120), für die Karte über dem Eingabefeld
     pub get_checks: Arc<dyn Fn(&str) -> Value + Send + Sync>,
     /// Lernmodus (/lernen) erlaubt? In den Einstellungen abschaltbar
     pub get_learn_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -2048,7 +2048,7 @@ impl Agent {
         self.emit_changed();
     }
 
-    /// Werkzeug wiederholen (E119): Start nur nach einem Ja der Person, mindestens alle 5 Minuten
+    /// Werkzeug wiederholen (E120): Start nur nach einem Ja der Person, mindestens alle 5 Minuten
     async fn loop_tool(self: &Arc<Self>, arguments: &str) -> ToolResult {
         let a = serde_json::from_str::<Value>(if arguments.trim().is_empty() { "{}" } else { arguments }).unwrap_or(json!({}));
         if a["aktion"] == "stopp" {
@@ -2229,7 +2229,7 @@ Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit ×
         if extra["check"] == "abgabe" {
             message["check"] = json!("abgabe");
         }
-        // Nachsehen (E119): eine Eingabe von ASK selbst, nicht der Person; der Chat zeigt nur den Auftrag
+        // Nachsehen (E120): eine Eingabe von ASK selbst, nicht der Person; der Chat zeigt nur den Auftrag
         let check = extra.get("nachsehen").filter(|v| v.is_object()).cloned();
         if let Some(c) = &check {
             message["note"] = json!("nachsehen");
@@ -2487,7 +2487,7 @@ Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit ×
         let (has_sources, strict) = (self.o.get_sources)();
         // einstellung_aendern (E114) nur, wenn die App ihre Einstellungen dafür hergibt
         let settings_tool = self.o.knowledge.as_ref().is_some_and(|k| k.app_settings.is_some());
-        // Nachsehen, geplante Aufgaben und Updates (E119) nur, wenn die App sie hergibt
+        // Nachsehen, geplante Aufgaben und Updates (E120) nur, wenn die App sie hergibt
         let planning = self.o.knowledge.as_ref().is_some_and(|k| k.planning.is_some());
         let offline = self.offline(); // Schalter «Web» aus (E113); «Nur aus Quellen» ist `strict`
         let code = self.is_code();
@@ -5113,7 +5113,7 @@ mod tests {
         assert!(!crate::helpers::HELPER_TOOLS.contains(&"einstellung_aendern"), "nicht für Hilfsagenten");
     }
 
-    // ---------- ASK plant selbst (E119) ----------
+    // ---------- ASK plant selbst (E120) ----------
 
     #[tokio::test]
     async fn nachsehen_zaehlt_und_erscheint_als_eigene_nachricht() {

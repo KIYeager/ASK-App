@@ -413,7 +413,7 @@ pub struct ToolCtx {
     pub panel: bool,
     /// Ohne Internet (Schalter «Web» aus oder «Nur aus Quellen», ENTSCHEIDE E113): der Browser öffnet nur Lokales
     pub offline: bool,
-    /// So oft hat ASK in diesem Chat nacheinander nachgesehen (spaeter_nachsehen, E119)
+    /// So oft hat ASK in diesem Chat nacheinander nachgesehen (spaeter_nachsehen, E120)
     pub check_chain: u32,
 }
 
@@ -946,7 +946,7 @@ async fn github_status(ctx: &ToolCtx) -> Result<ToolResult> {
     Ok(ToolResult::new(true, output, summary))
 }
 
-/// Prüfungen auf GitHub lesen (ENTSCHEIDE E119)
+/// Prüfungen auf GitHub lesen (ENTSCHEIDE E120)
 async fn github_pruefungen(ctx: &ToolCtx, a: &Value) -> Result<ToolResult> {
     let g = github_gate(ctx)?;
     let Gate::Go(gh, folder) = g else { return Ok(gate_stop(g)) };

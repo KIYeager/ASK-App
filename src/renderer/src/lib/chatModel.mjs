@@ -153,7 +153,7 @@ export function fromTranscript(items, running = false) {
     else if (item.role === 'user') {
       m = endTurn(m, turn);
       turn = item;
-      // Nachsehen (E119): eine Eingabe von ASK selbst, mit eigener Darstellung
+      // Nachsehen (E120): eine Eingabe von ASK selbst, mit eigener Darstellung
       m = add(m, { k: 'user', text: item.content || '', attachments: item.attachments || [], time: item.time || 0, snapshot: item.snapshot || null, checkin: item.checkin || null });
     } else if (item.role === 'assistant') {
       m = { ...m, turnStats: [...m.turnStats, item.stats] };

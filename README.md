@@ -222,7 +222,7 @@ Mit `/goal <Ziel>` setzt man ein Ziel für den Chat (Leiste «◎ Ziel» über d
 
 **Mermaid-Diagramme.** Ein Codeblock ```mermaid in einer Antwort wird wie in Open WebUI als Diagramm gezeichnet; «Code» zeigt den Text (E117).
 
-**Geteilte Ordner.** Ordner, die in ASK mit dir geteilt sind, stehen links unter «Geteilt» wie im Browser, mit Unterordnern und den Chats aller. Ein Klick zeigt den Chat zum Lesen; weiterschreiben geht im Browser bei ASK (E118).
+**Geteilte Ordner.** Ordner, die in ASK mit dir geteilt sind, stehen links unter «Geteilt» wie im Browser, mit Unterordnern und den Chats aller. Ein Klick zeigt den Chat zum Lesen; weiterschreiben geht im Browser bei ASK (E118). Wer im Ordner schreiben darf, legt mit «+» Unterordner an und benennt Ordner um; ein Auge heisst «nur lesen» (E119).
 
 **Hilfe bei Fehlern.** Fehler zeigen, was zu tun ist, und «Details kopieren» für die Lehrperson (E69).
 
@@ -232,7 +232,7 @@ Mit `/goal <Ziel>` setzt man ein Ziel für den Chat (Leiste «◎ Ziel» über d
 
 **Fenster.** ASK startet so, wie man es geschlossen hat: gleiche Grösse und Position, auf demselben Bildschirm, maximiert oder nicht, auch maximiert auf dem zweiten Bildschirm. Beim ersten Start oder wenn der Bildschirm fehlt, passt das Fenster auf den Hauptbildschirm (E115).
 
-**ASK plant selbst.** Wartet ASK auf etwas, das Zeit braucht (CI auf GitHub, ein Build, ein Server), plant es selbst, in diesem Chat später nachzusehen, und sagt dann, was es gefunden hat; über dem Eingabefeld steht dafür eine Karte «Nachsehen um …» mit ×. Den Stand der CI liest ASK mit dem Werkzeug `github_pruefungen`, auf Wunsch mit dem Ende der Logs. Geplante Aufgaben und Wiederholungen (wie /geplant und /loop) legt ASK nur an, wenn man darum bittet, und erst nach einem «Ja» im Dialog; jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende. «Such nach Updates» im Chat sucht nach einem «Ja» nach einer neuen Version. Das alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft (Einstellung «Im Hintergrund weiterlaufen»; ENTSCHEIDE E119).
+**ASK plant selbst.** Wartet ASK auf etwas, das Zeit braucht (CI auf GitHub, ein Build, ein Server), plant es selbst, in diesem Chat später nachzusehen, und sagt dann, was es gefunden hat; über dem Eingabefeld steht dafür eine Karte «Nachsehen um …» mit ×. Den Stand der CI liest ASK mit dem Werkzeug `github_pruefungen`, auf Wunsch mit dem Ende der Logs. Geplante Aufgaben und Wiederholungen (wie /geplant und /loop) legt ASK nur an, wenn man darum bittet, und erst nach einem «Ja» im Dialog; jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende. «Such nach Updates» im Chat sucht nach einem «Ja» nach einer neuen Version. Das alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft (Einstellung «Im Hintergrund weiterlaufen»; ENTSCHEIDE E120).
 
 **HTML öffnen.** «Öffnen» zeigt HTML-Dateien im Browser von ASK, auch in ASK Code; «Im Standardbrowser» öffnet sie in Chrome oder Edge (E115).
 

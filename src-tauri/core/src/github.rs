@@ -730,7 +730,7 @@ impl GitHub {
         Ok(data)
     }
 
-    /// Text statt JSON (Job-Logs der Actions, E119). GitHub leitet zum Log weiter; reqwest folgt und schickt das Token
+    /// Text statt JSON (Job-Logs der Actions, E120). GitHub leitet zum Log weiter; reqwest folgt und schickt das Token
     /// dabei nicht an den fremden Server.
     pub async fn request_text(&self, url: &str) -> Result<String> {
         let token = self.store.get();
@@ -758,7 +758,7 @@ impl GitHub {
         Ok(text)
     }
 
-    /// Prüfungen (Check-Runs, z. B. GitHub Actions) eines Commits, Branches oder Pull Requests (E119).
+    /// Prüfungen (Check-Runs, z. B. GitHub Actions) eines Commits, Branches oder Pull Requests (E120).
     /// `target`: leer = `branch`, eine Zahl (auch «#12») = Pull Request, sonst Branch oder Commit.
     /// Ergebnis: (Beschriftung, Antwort der API mit `check_runs`)
     pub async fn checks(&self, repo: &str, branch: &str, target: &str) -> Result<(String, Value)> {

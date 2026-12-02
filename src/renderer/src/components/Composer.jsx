@@ -393,7 +393,7 @@ function mentionAt(text, caret) {
   return m ? { start: caret - m[2].length - 1, query: m[2] } : null;
 }
 
-// Zeit eines Nachsehens (E119): «14:35», an einem anderen Tag mit Datum
+// Zeit eines Nachsehens (E120): «14:35», an einem anderen Tag mit Datum
 function checkTime(ms) {
   const d = new Date(ms);
   const time = d.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
@@ -787,7 +787,7 @@ const Composer = forwardRef(function Composer(props, ref) {
           </div>
         ) : null}
         {(state.chat?.checks || []).map((c) => (
-          // Nachsehen (E119): ASK sieht zur Zeit selbst in diesem Chat nach; × bricht es ab
+          // Nachsehen (E120): ASK sieht zur Zeit selbst in diesem Chat nach; × bricht es ab
           <div key={c.id} className="goal-bar check-bar">
             <Icon name="history" size={14} /><span className="muted">Nachsehen um {checkTime(c.um)}:</span>
             <span className="goal-text" title={c.auftrag}>{c.auftrag}</span>

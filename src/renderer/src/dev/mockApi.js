@@ -506,7 +506,7 @@ async function demoSetting(ev, finish, to) {
   ev({ type: 'assistant-end', content: ok ? `Erledigt: Das Farbschema ist jetzt ${to}.` : 'Gut, ich lasse das Farbschema, wie es ist.', stats: stats(20) });
   return finish();
 }
-// Nachsehen (E119): ASK plant, in 10 Minuten in diesem Chat nachzusehen; die Karte über dem Eingabefeld zeigt es
+// Nachsehen (E120): ASK plant, in 10 Minuten in diesem Chat nachzusehen; die Karte über dem Eingabefeld zeigt es
 async function demoCheck(c, ev, finish) {
   const auftrag = 'Prüfe mit github_pruefungen, ob die CI von PR 70 grün ist';
   ev({ type: 'tool-start', id: 'ck', name: 'spaeter_nachsehen', label: 'Nachsehen geplant', detail: `in 10 Min. · ${auftrag}` });
@@ -799,7 +799,22 @@ const sharedChats = {
   ],
 };
 const sharedApi = {
-  sharedList: async () => ({ ok: true, folders: sharedFolders }),
+  sharedList: async () => ({ ok: true, folders: sharedFolders.map((f) => ({ ...f })) }),
+  sharedFolderCreate: async (parent, name) => {
+    record('sharedFolderCreate', parent, name);
+    const p = sharedFolders.find((f) => f.id === parent);
+    if (!p?.write) return { ok: false, reason: 'In diesem Ordner darfst du nur lesen. Schreibrechte vergibt, wem der Ordner gehört.' };
+    if (sharedFolders.some((f) => f.parent === parent && f.name === name)) return { ok: false, reason: 'Dort gibt es schon einen Ordner mit diesem Namen.' };
+    const f = { id: `sf${sharedFolders.length + 10}`, name, parent, owner: p.owner, ownerName: p.ownerName, mine: false, write: true };
+    sharedFolders.push(f); sharedChats[f.id] = [];
+    return { ok: true, folder: f };
+  },
+  sharedFolderRename: async (id, name) => {
+    record('sharedFolderRename', id, name);
+    const f = sharedFolders.find((x) => x.id === id);
+    if (!f?.write) return { ok: false, reason: 'In diesem Ordner darfst du nur lesen. Schreibrechte vergibt, wem der Ordner gehört.' };
+    f.name = name; return { ok: true };
+  },
   sharedChats: async (id) => { record('sharedChats', id); await wait(150); return { ok: true, chats: sharedChats[id] || [] }; },
   sharedChat: async (id) => {
     const c = Object.values(sharedChats).flat().find((x) => x.id === id);
@@ -1044,7 +1059,7 @@ export function install() {
     scheduleRemove: async (id) => {
       record('scheduleRemove', id);
       schedule = schedule.filter((x) => x.id !== id);
-      // Nachsehen eines Chats (E119): Karte weg
+      // Nachsehen eines Chats (E120): Karte weg
       for (const c of store.values()) if (c.checks?.some((x) => x.id === id)) c.checks = c.checks.filter((x) => x.id !== id);
       state = { ...state, chat: chatState(chatOf(state.chat.id)) }; push();
       return true;

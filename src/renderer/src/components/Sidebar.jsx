@@ -10,7 +10,7 @@ const FREE_SHOWN = 8; // Chats ohne Projekt: so viele, bis man «Alle zeigen» w
 // Linke Leiste: oben die Chats ohne Projekt (ENTSCHEIDE E78), darunter die Projekte (ein Projekt = ein Arbeitsordner) mit ihren Chats
 export default function Sidebar({ groups, chatId, running, runningChats = [], query, setQuery, renaming, onRenameDone, onNewChat, onOpenChat, onDeleteChat,
   onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false,
-  teams = [], activeTeam = null, onOpenTeam, onNewTeam, shared = [], activeShared = null, onOpenShared }) {
+  teams = [], activeTeam = null, onOpenTeam, onNewTeam, shared = [], activeShared = null, onOpenShared, onSharedChanged, notice }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   const [allFree, setAllFree] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(() => new Set()); // Gruppen, deren «Archiv» offen ist
@@ -201,7 +201,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
           </section>
         ) : null}
         {/* Geteilte Ordner von ASK (E118), nur im normalen ASK */}
-        {!codeView ? <SharedSection folders={shared} activeChat={activeShared} query={query} onOpen={onOpenShared} /> : null}
+        {!codeView ? <SharedSection folders={shared} activeChat={activeShared} query={query} onOpen={onOpenShared} onChanged={onSharedChanged} notice={notice} /> : null}
         <div className="side-label">
           <span>Projekte</span>
           <button type="button" className="icon-btn" title="Neues Projekt" aria-label="Neues Projekt" onClick={onNewProject}><Icon name="plus" size={15} /></button>

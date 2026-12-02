@@ -46,7 +46,7 @@ pub struct KnowledgeCtx {
     pub mods_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Einstellungen der App für einstellung_aendern (ENTSCHEIDE E114); fehlt es, gibt es das Werkzeug nicht
     pub app_settings: Option<Arc<AppSettings>>,
-    /// Nachsehen, geplante Aufgaben und Updates durch ASK (plantools.rs, ENTSCHEIDE E119); fehlt es, gibt es die Werkzeuge nicht
+    /// Nachsehen, geplante Aufgaben und Updates durch ASK (plantools.rs, ENTSCHEIDE E120); fehlt es, gibt es die Werkzeuge nicht
     pub planning: Option<Arc<crate::plantools::Planning>>,
 }
 
@@ -82,7 +82,7 @@ pub struct MemoryToolCtx {
     pub knowledge: Option<KnowledgeCtx>,
     /// Rückfrage an die Person (`ctx.confirm`); ohne sie gilt jede Rückfrage als abgelehnt
     pub confirm: Option<ConfirmFn>,
-    /// So oft hat ASK in diesem Chat nacheinander nachgesehen, seit die Person zuletzt geschrieben hat (E119)
+    /// So oft hat ASK in diesem Chat nacheinander nachgesehen, seit die Person zuletzt geschrieben hat (E120)
     pub check_chain: u32,
 }
 

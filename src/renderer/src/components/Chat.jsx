@@ -26,7 +26,7 @@ function Attachments({ list, ctx }) {
 }
 
 function UserMessage({ entry, ctx, editable, last }) {
-  // Nachsehen (E119): ASK sieht selbst nach, wie geplant; keine Eingabe der Person, darum ohne Bearbeiten
+  // Nachsehen (E120): ASK sieht selbst nach, wie geplant; keine Eingabe der Person, darum ohne Bearbeiten
   if (entry.checkin) {
     const at = entry.checkin.um ? new Date(entry.checkin.um).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : '';
     return (

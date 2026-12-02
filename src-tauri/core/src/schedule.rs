@@ -4,7 +4,7 @@
 //! - `woechentlich`: Uhrzeit und Wochentage (1 = Montag … 7 = Sonntag)
 //! - `einmal`: Datum und Uhrzeit; danach ist sie aus
 //! - `intervall`: alle N Minuten (5 Minuten bis 7 Tage)
-//! - `nachsehen` (ENTSCHEIDE E119): ASK sieht einmal in einem bestimmten Chat nach (Werkzeug spaeter_nachsehen), in 1 Minute
+//! - `nachsehen` (ENTSCHEIDE E120): ASK sieht einmal in einem bestimmten Chat nach (Werkzeug spaeter_nachsehen), in 1 Minute
 //!   bis 24 Stunden. Nicht in der Liste unter /geplant; der Chat zeigt sie als Karte mit ×. Nach dem Lauf fällt sie weg.
 //!
 //! Jeder Lauf beginnt einen neuen Chat «Geplant: <Name>» in ihrem Ordner (app.rs, `run_scheduled`). War die App zur
@@ -23,14 +23,14 @@ pub const MAX_INTERVAL_MIN: i64 = 7 * 24 * 60;
 pub const GRACE_MS: i64 = 10 * 60 * 1000;
 /// /loop: höchstens so viele Läufe
 pub const LOOP_MAX_RUNS: u32 = 50;
-/// Nachsehen (E119): frühestens in 1 Minute, spätestens in 24 Stunden; war ASK zu, wird es bis 24 Stunden nachgeholt
+/// Nachsehen (E120): frühestens in 1 Minute, spätestens in 24 Stunden; war ASK zu, wird es bis 24 Stunden nachgeholt
 pub const CHECK_MAX_MIN: i64 = 24 * 60;
 pub const CHECK_LATE_MS: i64 = 24 * 60 * 60 * 1000;
 /// Höchstens so viele offene pro Chat und so viele nacheinander, ohne dass die Person dazwischen schreibt
 pub const CHECK_OPEN_MAX: usize = 3;
 pub const CHECK_CHAIN_MAX: u32 = 10;
 
-/// Ein Nachsehen von ASK (E119), keine geplante Aufgabe der Person
+/// Ein Nachsehen von ASK (E120), keine geplante Aufgabe der Person
 pub fn is_check(task: &Value) -> bool {
     task["art"] == "nachsehen"
 }

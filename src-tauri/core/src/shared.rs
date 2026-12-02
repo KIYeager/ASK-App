@@ -1,11 +1,13 @@
 //! Geteilte Ordner von ASK (ENTSCHEIDE E118): Ordner, die andere in Open WebUI mit einem teilen (oder man selbst mit
 //! anderen), stehen in der App unter «Geteilt», wie in der Seitenleiste von Open WebUI: Ordner mit Unterordnern, darin
-//! die Chats aller, die dort schreiben. Die App liest sie nur; Weiterschreiben geht im Browser bei ASK, wo auch die
-//! Rechte (lesen oder schreiben) gelten.
+//! die Chats aller, die dort schreiben. Chats liest die App nur; Weiterschreiben geht im Browser bei ASK. Wer im Ordner
+//! schreiben darf (`permission: write`), legt in der App auch Unterordner an und benennt Ordner um (E119); löschen
+//! darf nur, wem der Ordner gehört (im Browser).
 //!
 //! - `GET /api/v1/folders/shared`: geteilte Ordner samt Unterordnern (`parent_id`), Besitzer und Recht
 //! - `GET /api/v1/folders/{id}/shared/chats`: Chats eines Ordners (die 60 neuesten), mit Besitzer
 //! - `GET /api/v1/chats/{id}`: ein Chat; Open WebUI gibt ihn auch heraus, wenn er in einem geteilten Ordner liegt
+//! - `POST /api/v1/folders/` mit `parent_id`, `POST /api/v1/folders/{id}/update`: Unterordner anlegen, umbenennen
 //!
 //! Kennt ASK das Teilen von Ordnern nicht (ältere Fassung: 404 oder 405), ist die Liste einfach leer.
 
@@ -80,6 +82,15 @@ pub fn chat_messages(chat: &Value) -> Vec<Value> {
     }).collect()
 }
 
+/// Name eines Ordners: getrimmt, nicht leer, höchstens 120 Zeichen, ohne Zeilenumbruch
+fn clean_name(name: &str) -> Result<String> {
+    let n = name.split(['\n', '\r']).next().unwrap_or("").trim();
+    if n.is_empty() {
+        bail!("Der Ordner braucht einen Namen.");
+    }
+    Ok(take_chars(n, 120))
+}
+
 pub struct Shared {
     ask: Arc<AskSession>,
 }
@@ -100,6 +111,40 @@ impl Shared {
             401 | 403 => bail!("ASK erlaubt das für dein Konto nicht (Ordner sind ausgeschaltet oder dir fehlt das Recht)."),
             _ => bail!("ASK antwortet mit HTTP {status}: {}", take_chars(&str_of(&v, "detail"), 200)),
         }
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Result<Value> {
+        let res = self.ask.request(path, RequestOptions::post(body.to_string())).await?;
+        let status = res.status().as_u16();
+        let v: Value = res.json().await.unwrap_or(Value::Null);
+        let detail = str_of(&v, "detail");
+        match status {
+            200..=299 => Ok(v),
+            401 | 403 | 404 => bail!("In diesem Ordner darfst du nur lesen. Schreibrechte vergibt, wem der Ordner gehört."),
+            400 if detail.to_lowercase().contains("already exists") => bail!("Dort gibt es schon einen Ordner mit diesem Namen."),
+            _ => bail!("ASK antwortet mit HTTP {status}: {}", take_chars(&detail, 200)),
+        }
+    }
+
+    /// Unterordner in einem geteilten Ordner anlegen (braucht Schreibrecht; er gehört dann wie bei Open WebUI der
+    /// Person, der der Ordner gehört)
+    pub async fn create_folder(&self, parent: &str, name: &str, me: &str) -> Result<Value> {
+        let name = clean_name(name)?;
+        let v = self.post("/api/v1/folders/", json!({ "name": name, "parent_id": parent })).await?;
+        if str_of(&v, "id").is_empty() {
+            bail!("ASK hat den Ordner nicht angelegt.");
+        }
+        let mut f = map_folder(&v, me);
+        // Die Antwort nennt kein Recht: Wer anlegen durfte, darf auch darin schreiben
+        f["write"] = json!(true);
+        Ok(f)
+    }
+
+    /// Geteilten Ordner umbenennen (braucht Schreibrecht)
+    pub async fn rename_folder(&self, id: &str, name: &str) -> Result<()> {
+        let name = clean_name(name)?;
+        self.post(&format!("/api/v1/folders/{}/update", enc(id)), json!({ "name": name })).await?;
+        Ok(())
     }
 
     pub async fn me(&self) -> String {
@@ -179,6 +224,13 @@ mod tests {
             ] })),
             "/api/v1/chats/c2" => Resp::json(200, &json!({ "id": "c2", "title": "Projektantrag", "updated_at": 5, "write_access": true,
                 "chat": { "history": { "currentId": "m1", "messages": { "m1": { "id": "m1", "role": "user", "content": "Antrag schreiben" } } } } })),
+            "/api/v1/folders/" if req.method == "POST" && req.json()["parent_id"] == "f1" => match req.json()["name"].as_str() {
+                Some("APP ASK") => Resp::json(400, &json!({ "detail": "Folder already exists" })),
+                Some(n) => Resp::json(200, &json!({ "id": "f9", "name": n, "parent_id": "f1", "user_id": "u1" })),
+                None => Resp::json(422, &json!({})),
+            },
+            "/api/v1/folders/" if req.method == "POST" => Resp::json(403, &json!({ "detail": "Access prohibited" })),
+            "/api/v1/folders/f2/update" => Resp::json(200, &json!({ "id": "f2", "name": req.json()["name"] })),
             _ => Resp::json(404, &json!({ "detail": "Not Found" })),
         }).await;
         let ask = Arc::new(AskSession::with_client(crate::askapi::test_http::client()));
@@ -199,6 +251,14 @@ mod tests {
         // Ältere Fassung von ASK ohne geteilte Ordner: leer, kein Fehler
         assert!(s.chats("unbekannt", &me).await.unwrap().is_empty());
         assert!(s.chat("weg").await.is_err());
+        // Mit Schreibrecht: Unterordner anlegen und umbenennen; ohne Recht und bei gleichem Namen eine klare Meldung
+        let f = s.create_folder("f1", "  Protokolle\nzweite Zeile", &me).await.unwrap();
+        assert_eq!((f["id"].as_str(), f["name"].as_str(), f["parent"].as_str(), f["write"].as_bool()), (Some("f9"), Some("Protokolle"), Some("f1"), Some(true)));
+        assert!(s.create_folder("f1", "APP ASK", &me).await.unwrap_err().to_string().contains("schon einen Ordner"));
+        assert!(s.create_folder("f3", "X", &me).await.unwrap_err().to_string().contains("nur lesen"));
+        assert!(s.create_folder("f1", "   ", &me).await.unwrap_err().to_string().contains("Namen"));
+        s.rename_folder("f2", "App ASK").await.unwrap();
+        assert!(s.rename_folder("f3", "Neu").await.unwrap_err().to_string().contains("nur lesen"));
     }
 
     #[tokio::test]
