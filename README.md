@@ -230,7 +230,9 @@ Mit `/goal <Ziel>` setzt man ein Ziel für den Chat (Leiste «◎ Ziel» über d
 
 **Tastatur.** Alles Anklickbare (Chats, Dateien, Arbeitsschritte, Befehle) ist mit Tab erreichbar und mit Enter oder Leertaste auslösbar. Dialoge halten den Fokus, Esc schliesst sie, und danach steht der Fokus wieder dort, wo er war. Wer im Chat gescrollt oder etwas angeklickt hat, kann einfach weitertippen: Die Buchstaben landen im Eingabefeld, und Tab springt dorthin, wenn gerade nichts gewählt ist (ENTSCHEIDE E115). Beim Start ist das Eingabefeld gleich bereit.
 
-**Fenster.** ASK startet so, wie man es geschlossen hat: gleiche Grösse und Position, auf demselben Bildschirm, maximiert oder nicht. Beim ersten Start oder wenn der Bildschirm fehlt, passt das Fenster auf den Hauptbildschirm (E115).
+**Fenster.** ASK startet so, wie man es geschlossen hat: gleiche Grösse und Position, auf demselben Bildschirm, maximiert oder nicht, auch maximiert auf dem zweiten Bildschirm. Beim ersten Start oder wenn der Bildschirm fehlt, passt das Fenster auf den Hauptbildschirm (E115).
+
+**ASK plant selbst.** Wartet ASK auf etwas, das Zeit braucht (CI auf GitHub, ein Build, ein Server), plant es selbst, in diesem Chat später nachzusehen, und sagt dann, was es gefunden hat; über dem Eingabefeld steht dafür eine Karte «Nachsehen um …» mit ×. Den Stand der CI liest ASK mit dem Werkzeug `github_pruefungen`, auf Wunsch mit dem Ende der Logs. Geplante Aufgaben und Wiederholungen (wie /geplant und /loop) legt ASK nur an, wenn man darum bittet, und erst nach einem «Ja» im Dialog; jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende. «Such nach Updates» im Chat sucht nach einem «Ja» nach einer neuen Version. Das alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft (Einstellung «Im Hintergrund weiterlaufen»; ENTSCHEIDE E120).
 
 **HTML öffnen.** «Öffnen» zeigt HTML-Dateien im Browser von ASK, auch in ASK Code; «Im Standardbrowser» öffnet sie in Chrome oder Edge (E115).
 

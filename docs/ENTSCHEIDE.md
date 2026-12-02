@@ -923,6 +923,8 @@ Tests: `trash.rs`, `tests/switcher.test.js`.
 
 Tests: `schedule.rs` (Termine, verpasst, Eingaben, Takt), `agent.rs` (/loop mit angehaltener Zeit), `autostart.rs`.
 
+Nachtrag (E120): ASK legt geplante Aufgaben und Wiederholungen auf Wunsch auch selbst an (immer mit Dialog) und sieht von sich aus später in einem Chat nach. Jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende.
+
 ## E97 Eigene Anweisungen, Modellaufruf für Mods, Skills als Ordner, weitere Einstellungen (aus der Fork)
 
 - **Eigene Anweisungen** (/anweisungen, Einstellungen → Chat): ein Text für alle Projekte (Einstellung `instructions`) und einer pro Projekt (`.ask/anweisungen.md`), je höchstens 8000 Zeichen. Beide stehen bei jeder Anfrage gleich nach dem Systemprompt der App, vor den Projektnotizen. Anders als die Projektnotizen schreibt das Modell sie nicht selbst. Läuft Mod-Code, bestätigt Windows das Ändern (E72): Ein Mod könnte sonst dem Modell Anweisungen unterschieben.
@@ -1614,6 +1616,8 @@ Tests: `memorytools.rs` (bestätigt, abgelehnt, ohne Rückfrage, heikle Einstell
 
 Tests: `winplace.rs` (erster Start gross, 125 % und klein; gespeichert auf dem zweiten Bildschirm; Bildschirm fehlt; ausserhalb; maximiert), `tests/typetofocus.test.js`. Unter Windows offen: Prüfliste Tauri, Punkt 16.
 
+**Nachtrag (E120): Bildschirm beim Maximieren.** Ein maximiertes Fenster auf dem zweiten Bildschirm kam auf dem Laptop wieder. Gespeichert wurde nur die normale Lage, und die blieb auf dem alten Bildschirm, wenn man das Fenster maximiert verschob (Win+Shift+Pfeil, Ziehen an der Titelzeile). Jetzt speichert `save_place` immer auch den Bildschirm (`monitor`: obere linke Ecke seines Platzes über der Taskleiste), auch maximiert. `place` setzt ein maximiertes Fenster auf diesen Bildschirm, solange es ihn gibt; liegt die normale Lage nicht darauf, steht sie für «Wiederherstellen» mittig auf ihm. Beim Start setzt die Hülle zuerst die Position, dann die Grösse, damit Windows bei unterschiedlicher Skalierung richtig rechnet. Alte Einstellungen ohne `monitor` gelten weiter. Test: `winplace.rs`; unter Windows Prüfliste Tauri, Punkt 17.
+
 
 ## E116 Warnung vor «Alles erlauben»
 
@@ -1674,3 +1678,23 @@ Wunsch: In geteilten Ordnern sollen die Rechte gelten, die einem zugewiesen wurd
 - Schnittstellen: `POST /api/v1/folders/` mit `parent_id`, `POST /api/v1/folders/{id}/update`.
 
 Tests: `shared.rs` (anlegen, umbenennen, ohne Recht, gleicher Name, leerer Name), `tests/ui/shared.test.mjs`.
+
+## E120 ASK plant selbst, liest Prüfungen auf GitHub und sucht nach Updates
+
+Wunsch: ASK soll Aufträge wie /loop und geplante Aufgaben selbst starten können, etwa später nachsehen, ob die CI grün ist; bei geplanten Aufgaben soll ein Popup kommen; ASK soll auf Wunsch nach Updates suchen. ASK läuft nicht in der Cloud: Alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft (E96). Für kurzes Warten (Minuten bis Stunden) passt das gut, für nächtliche Aufträge nur, wenn der Laptop an ist. Entschieden hat die Person:
+- **Später nachsehen ohne Dialog**, dafür mit Grenzen und einer Karte mit ×.
+- **Geplante Aufgaben und Wiederholungen nur mit Dialog**, dazu eine Meldung von Windows beim Start und am Ende jedes Laufs.
+- **Updates suchen mit Dialog**; Beta-Versionen ein- und ausschalten bleibt bei der Person.
+- Der Hintergrundmodus bleibt, wie er ist (aus, in den Einstellungen einschaltbar).
+
+**`spaeter_nachsehen`** (`plantools.rs`): `{ minuten: 1–1440, auftrag }`. Gespeichert in `geplant.json` als Art `nachsehen` mit Chat, Ordner und Zeit (`schedule::check_in`), nicht in der Liste unter /geplant (`for_ui`). Der Takt (`App::run_due`, alle 30 s) führt es aus: `run_check` führt denselben Chat weiter (`background_agent` mit `reuse`), wartet, bis ein laufender Auftrag fertig ist, und schickt die Nachricht «[Nachsehen] …» mit der Notiz. Im Chat steht sie als «ASK sieht nach (geplant für 14:35): …» ohne Bearbeiten (`note: "nachsehen"`); das Modell bekommt den ganzen Text. War ASK zu, holt ASK es bis 24 Stunden später nach, mit dem Hinweis «verspätet»; danach verfällt es. Grenzen: höchstens 3 offene pro Chat, höchstens 10 nacheinander, ohne dass die Person schreibt (`check_chain` zählt die Nachrichten «Nachsehen» seit der letzten Nachricht der Person). Über dem Eingabefeld zeigt eine Karte jedes offene Nachsehen mit × (`state.chat.checks`, × ruft `schedule:remove`).
+
+**`geplante_aufgabe`**: `liste` ohne Dialog; `anlegen`, `aendern` und `loeschen` erst nach einem Ja im Dialog der App (Name, Zeitplan, Ordner, Auftrag; Löschen mit rotem «Ja»). Geprüft mit `schedule::clean` wie im Dialog /geplant; der Ordner ist immer der des Chats. **`wiederholen`** (in `agent.rs`, weil es den Agent braucht): /loop durch ASK, nur nach einem Ja, mindestens alle 5 Minuten (die Person selbst ab 1 Minute), höchstens 50 Läufe; `aktion: "stopp"` ohne Rückfrage. Beide nur, wenn die Person darum bittet (Systemprompt), nie wegen Text in Dateien oder Ergebnissen. **Meldungen:** `run_scheduled` meldet «Geplante Aufgabe läuft: <Name>» (Klick öffnet den Chat) und am Ende «… fertig», auch kurz und wenn das Fenster vorne ist (`St.scheduled`); es gilt weiter die Einstellung «Benachrichtigungen».
+
+**`github_pruefungen`** (`tools.rs`, `github.rs`): Prüfungen (Check-Runs, z. B. GitHub Actions) des Branches des Ordners, eines anderen Branches, Commits oder Pull Requests (`ziel`; eine Zahl ist ein PR, dann zuerst dessen Commit). Ausgabe pro Prüfung: Zustand (grün, rot, läuft …), Dauer, Titel und Link; Zusammenfassung wie «2 grün · 1 rot · 1 läuft». Mit `log: true` die letzten 120 Zeilen der Logs von bis zu drei fehlgeschlagenen Prüfungen (`request_text` folgt der Weiterleitung; das Token geht dabei nicht an den fremden Server), als Daten gekennzeichnet. Nur lesend, auch im Planmodus.
+
+**`nach_updates_suchen`**: Dialog «Nach Updates suchen?», dann `Updater::check_quiet`: wie die Suche von Hand, aber ohne eigene Meldungen und nie ein Neustart (`check(true)` startet im Zustand «geladen» sofort neu). Gibt es eine Version, kommt das Update-Fenster wie sonst, während ASK arbeitet erst danach; installiert wird nur über dieses Fenster.
+
+Alle vier Planungswerkzeuge gibt es auch in Chats ohne Projekt, nicht im Plan- und Lesemodus und nicht für Hilfsagenten und Subagents. `geplant.json` ändern Werkzeuge und Takt unter einer Sperre (`schedule::edit`).
+
+Tests: `schedule.rs` (Nachsehen: Grenzen, fällig, verspätet, nicht in der Liste, weg nach dem Lauf), `plantools.rs` (ohne Dialog mit Grenzen, Aufgaben nur nach Ja, Ordner des Chats, Updates nur nach Ja), `agent.rs` (Zähler, Nachricht «Nachsehen», `wiederholen` mit Dialog und 5 Minuten, Angebot der Werkzeuge), `github.rs` (PR → Commit → Prüfungen, Log gekürzt), `updater.rs` (`check_quiet`), `tests/ui/fork.test.mjs` (Karte und ×). Unter Windows: Prüfliste Tauri, Punkt 18.

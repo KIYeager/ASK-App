@@ -26,6 +26,15 @@ function Attachments({ list, ctx }) {
 }
 
 function UserMessage({ entry, ctx, editable, last }) {
+  // Nachsehen (E120): ASK sieht selbst nach, wie geplant; keine Eingabe der Person, darum ohne Bearbeiten
+  if (entry.checkin) {
+    const at = entry.checkin.um ? new Date(entry.checkin.um).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : '';
+    return (
+      <div className="msg checkin">
+        <Icon name="history" size={13} /> <span className="muted">ASK sieht nach{at ? ` (geplant für ${at}${entry.checkin.verspaetet ? ', verspätet' : ''})` : ''}:</span> <span className="checkin-text">{entry.text}</span>
+      </div>
+    );
+  }
   return (
     <div className="msg user">
       <div className="bubble">

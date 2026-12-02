@@ -46,6 +46,8 @@ pub struct KnowledgeCtx {
     pub mods_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Einstellungen der App für einstellung_aendern (ENTSCHEIDE E114); fehlt es, gibt es das Werkzeug nicht
     pub app_settings: Option<Arc<AppSettings>>,
+    /// Nachsehen, geplante Aufgaben und Updates durch ASK (plantools.rs, ENTSCHEIDE E120); fehlt es, gibt es die Werkzeuge nicht
+    pub planning: Option<Arc<crate::plantools::Planning>>,
 }
 
 /// Befehl der Oberfläche ausführen (`App::handle`): Kanal und Argumente (E114)
@@ -80,6 +82,8 @@ pub struct MemoryToolCtx {
     pub knowledge: Option<KnowledgeCtx>,
     /// Rückfrage an die Person (`ctx.confirm`); ohne sie gilt jede Rückfrage als abgelehnt
     pub confirm: Option<ConfirmFn>,
+    /// So oft hat ASK in diesem Chat nacheinander nachgesehen, seit die Person zuletzt geschrieben hat (E120)
+    pub check_chain: u32,
 }
 
 /// Ergebnis eines Werkzeugs: `{ ok, output, summary, display? }`
@@ -341,6 +345,9 @@ pub fn knowledge_tools() -> Vec<KnowledgeTool> {
             }),
         },
     ]
+    .into_iter()
+    .chain(crate::plantools::plan_tools())
+    .collect()
 }
 
 /// Kurztext zum Aufruf, wie `describe` der Werkzeuge in JavaScript
@@ -359,7 +366,7 @@ pub fn describe(name: &str, a: &Value) -> String {
         "katalog_hinzufuegen" => format!("{} {}", field(a, "repo"), field(a, "pfad")),
         "mod_lesen" => [field(a, "id"), field(a, "datei")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
         "einstellung_aendern" => format!("{} → {}", field(a, "einstellung"), field(a, "wert")),
-        _ => String::new(),
+        other => crate::plantools::describe(other, a).unwrap_or_default(),
     }
 }
 
@@ -377,7 +384,7 @@ pub async fn run(name: &str, a: &Value, ctx: &MemoryToolCtx) -> Option<Result<To
         "katalog_hinzufuegen" => katalog_hinzufuegen(a, ctx).await,
         "mod_lesen" => mod_lesen(a, ctx),
         "einstellung_aendern" => einstellung_aendern(a, ctx).await,
-        _ => return None,
+        other => return crate::plantools::run(other, a, ctx).await,
     })
 }
 
@@ -923,10 +930,12 @@ mod tests {
                 catalog_sources: None,
                 mods_changed: None,
                 app_settings: None,
+                planning: None,
                 memory_on: Some(Arc::new(move || on2.load(Ordering::SeqCst))),
                 changed: Some(Arc::new(move || { ch2.fetch_add(1, Ordering::SeqCst); })),
             }),
             confirm: None,
+            check_chain: 0,
         };
         let mut r = run_tool("merken", json!({ "text": "Mag Tabellen statt Fliesstext.", "bereich": "konto", "tags": ["stil"] }), &ctx).await;
         assert!(r.ok, "{}", r.output);
@@ -1086,7 +1095,7 @@ mod tests {
     fn werkzeugbeschreibungen_im_openai_format() {
         let specs: Vec<Value> = knowledge_tools().iter().map(KnowledgeTool::spec).collect();
         let names: Vec<&str> = specs.iter().map(|s| s["function"]["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["merken", "vergessen", "skill_lesen", "skill_erstellen", "mod_liste", "mod_lesen", "katalog_suchen", "katalog_hinzufuegen", "mod_testen", "mod_einschalten", "mod_erstellen", "einstellung_aendern"]);
+        assert_eq!(names, ["merken", "vergessen", "skill_lesen", "skill_erstellen", "mod_liste", "mod_lesen", "katalog_suchen", "katalog_hinzufuegen", "mod_testen", "mod_einschalten", "mod_erstellen", "einstellung_aendern", "spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen"]);
         assert_eq!(specs[0]["type"], "function");
         assert_eq!(specs[0]["function"]["parameters"]["required"], json!(["text", "bereich"]));
         let keys: Vec<&String> = specs[0]["function"]["parameters"]["properties"].as_object().unwrap().keys().collect();

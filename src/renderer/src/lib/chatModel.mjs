@@ -153,7 +153,8 @@ export function fromTranscript(items, running = false) {
     else if (item.role === 'user') {
       m = endTurn(m, turn);
       turn = item;
-      m = add(m, { k: 'user', text: item.content || '', attachments: item.attachments || [], time: item.time || 0, snapshot: item.snapshot || null });
+      // Nachsehen (E120): eine Eingabe von ASK selbst, mit eigener Darstellung
+      m = add(m, { k: 'user', text: item.content || '', attachments: item.attachments || [], time: item.time || 0, snapshot: item.snapshot || null, checkin: item.checkin || null });
     } else if (item.role === 'assistant') {
       m = { ...m, turnStats: [...m.turnStats, item.stats] };
       m = add(m, { k: 'assistant', text: item.content || '', reasoning: item.reasoning || '', done: true, time: item.time || 0 });
@@ -190,7 +191,7 @@ export function applyEvent(model, ev) {
   switch (ev.type) {
     case 'user':
       if (ev.auto) return add(model, ev.steer ? { k: 'auto', steer: ev.text || '' } : { k: 'auto' });
-      return add({ ...model, turnStats: [] }, { k: 'user', text: ev.text || '', attachments: ev.attachments || [], time: ev.time || Date.now() });
+      return add({ ...model, turnStats: [] }, { k: 'user', text: ev.text || '', attachments: ev.attachments || [], time: ev.time || Date.now(), checkin: ev.checkin || null });
     case 'assistant-start':
       return { ...model, webSearch: !!ev.webSearch };
     case 'reasoning': {

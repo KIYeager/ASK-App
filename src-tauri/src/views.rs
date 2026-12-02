@@ -36,8 +36,9 @@ fn restore_place(window: &Window) {
     let primary = window.primary_monitor().ok().flatten();
     let index = primary.and_then(|p| monitors.iter().position(|m| m.position() == p.position() && m.size() == p.size())).unwrap_or(0);
     let p = place(saved, &areas, index);
-    let _ = window.set_size(tauri::PhysicalSize::new(p.w, p.h));
+    // Zuerst auf den Bildschirm, dann die Grösse: Bei anderer Skalierung rechnet Windows sonst die Grösse um
     let _ = window.set_position(tauri::PhysicalPosition::new(p.x, p.y));
+    let _ = window.set_size(tauri::PhysicalSize::new(p.w, p.h));
     MAXIMIZE_ON_SHOW.store(p.maximized, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -56,20 +57,29 @@ pub fn show_main(window: &Window) {
 
 /// Lage des Fensters merken (beim Schliessen, Verschieben und Ändern der Grösse). Maximiert bleibt die normale
 /// Grösse von vorher stehen, damit «Wiederherstellen» danach wieder sie ergibt; minimiert wird nichts gespeichert.
+/// Der Bildschirm wird immer gespeichert, auch maximiert: Sonst käme ein maximiert auf den zweiten Bildschirm
+/// verschobenes Fenster auf dem alten wieder (E115).
 pub fn save_place(window: &Window) {
     use ask_core::winplace::Saved;
     if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
         return;
     }
     let maximized = window.is_maximized().unwrap_or(false);
+    let monitor = window.current_monitor().ok().flatten().map(|m| {
+        let wa = m.work_area();
+        (wa.position.x, wa.position.y)
+    });
     let mut saved = serde_json::from_value::<Saved>(ask_core::settings::get("window")).ok();
     if !maximized {
         if let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) {
-            saved = Some(Saved { x: pos.x, y: pos.y, w: size.width, h: size.height, maximized: false });
+            saved = Some(Saved { x: pos.x, y: pos.y, w: size.width, h: size.height, maximized: false, monitor: None });
         }
     }
+    // Sofort maximiert, ohne normale Lage: nur der Bildschirm (die Grösse kommt dann mittig darauf)
+    let saved = saved.or_else(|| maximized.then_some(Saved { x: 0, y: 0, w: 0, h: 0, maximized: true, monitor: None }));
     if let Some(mut s) = saved {
         s.maximized = maximized;
+        s.monitor = monitor.or(s.monitor);
         if ask_core::settings::get("window") != serde_json::json!(s) {
             ask_core::settings::set(serde_json::json!({ "window": s }));
         }

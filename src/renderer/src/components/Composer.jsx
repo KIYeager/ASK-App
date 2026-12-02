@@ -393,6 +393,13 @@ function mentionAt(text, caret) {
   return m ? { start: caret - m[2].length - 1, query: m[2] } : null;
 }
 
+// Zeit eines Nachsehens (E120): «14:35», an einem anderen Tag mit Datum
+function checkTime(ms) {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit' })} ${time}`;
+}
+
 // Takt von /loop lesbar: «90 s», «10 Min.», «2 Std.»
 function loopEvery(ms) {
   if (ms % 86400000 === 0) return `${ms / 86400000} ${ms === 86400000 ? 'Tag' : 'Tage'}`;
@@ -779,6 +786,14 @@ const Composer = forwardRef(function Composer(props, ref) {
             <button id="loop-off" type="button" className="icon-btn" title="Wiederholung beenden (/loop aus)" aria-label="Wiederholung beenden" onClick={() => props.onArgCommand?.('loop', 'aus')}><Icon name="close" size={14} /></button>
           </div>
         ) : null}
+        {(state.chat?.checks || []).map((c) => (
+          // Nachsehen (E120): ASK sieht zur Zeit selbst in diesem Chat nach; × bricht es ab
+          <div key={c.id} className="goal-bar check-bar">
+            <Icon name="history" size={14} /><span className="muted">Nachsehen um {checkTime(c.um)}:</span>
+            <span className="goal-text" title={c.auftrag}>{c.auftrag}</span>
+            <button type="button" className="icon-btn check-off" title="Nachsehen abbrechen" aria-label="Nachsehen abbrechen" onClick={() => api().scheduleRemove(c.id)}><Icon name="close" size={14} /></button>
+          </div>
+        ))}
         {state.chat?.learn ? (
           <div id="learn-bar" className="goal-bar learn-bar">
             <Icon name="target" size={14} /><span className="goal-text">Lernmodus: Hinweise statt fertiger Lösungen, ASK ändert nichts</span>

@@ -730,6 +730,62 @@ impl GitHub {
         Ok(data)
     }
 
+    /// Text statt JSON (Job-Logs der Actions, E120). GitHub leitet zum Log weiter; reqwest folgt und schickt das Token
+    /// dabei nicht an den fremden Server.
+    pub async fn request_text(&self, url: &str) -> Result<String> {
+        let token = self.store.get();
+        if token.is_empty() {
+            bail!("Nicht mit GitHub verbunden. Die Person kann in der App mit /github ein Token eintragen.");
+        }
+        let res = self
+            .client
+            .get(format!("{}{}", self.api, url))
+            .timeout(Duration::from_millis(self.timeout_ms))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "ASK-Desktop")
+            .send()
+            .await?;
+        let status = res.status();
+        let text = res.text().await?;
+        if status.as_u16() == 401 {
+            bail!("GitHub lehnt das Token ab (abgelaufen oder ungültig). Mit /github neu verbinden.");
+        }
+        if !status.is_success() {
+            return Err(ApiError { status: status.as_u16(), message: format!("GitHub: HTTP {}", status.as_u16()) }.into());
+        }
+        Ok(text)
+    }
+
+    /// Prüfungen (Check-Runs, z. B. GitHub Actions) eines Commits, Branches oder Pull Requests (E120).
+    /// `target`: leer = `branch`, eine Zahl (auch «#12») = Pull Request, sonst Branch oder Commit.
+    /// Ergebnis: (Beschriftung, Antwort der API mit `check_runs`)
+    pub async fn checks(&self, repo: &str, branch: &str, target: &str) -> Result<(String, Value)> {
+        let target = target.trim();
+        let number = target.trim_start_matches('#');
+        let (label, reference) = if target.is_empty() {
+            (format!("Branch {branch}"), branch.to_string())
+        } else if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) {
+            let pr = self.request("GET", &format!("/repos/{repo}/pulls/{number}"), None).await?;
+            let sha = str_of(&pr["head"], "sha");
+            if sha.is_empty() {
+                bail!("Pull Request #{number} hat keinen Commit.");
+            }
+            (format!("Pull Request #{number} «{}» (Branch {})", str_of(&pr, "title"), str_of(&pr["head"], "ref")), sha)
+        } else {
+            (target.to_string(), target.to_string())
+        };
+        let runs = self.request("GET", &format!("/repos/{repo}/commits/{}/check-runs?per_page=100", encode_uri_component(&reference)), None).await?;
+        Ok((label, runs))
+    }
+
+    /// Ende des Logs eines Jobs der Actions (die Kennung eines Check-Runs ist die des Jobs)
+    pub async fn job_log(&self, repo: &str, id: u64, lines: usize) -> Result<String> {
+        let text = self.request_text(&format!("/repos/{repo}/actions/jobs/{id}/logs")).await?;
+        Ok(log_tail(&text, lines))
+    }
+
     /// Token prüfen und speichern; bei Fehler bleibt das alte Token. Ergebnis: Benutzername.
     pub async fn connect(&self, token: &str) -> Result<String> {
         let old = self.store.get();
@@ -1291,6 +1347,55 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     ca.len().cmp(&cb.len()).then_with(|| b.cmp(a))
 }
 
+/// Letzte `n` Zeilen eines Logs der Actions, ohne den Zeitstempel am Anfang jeder Zeile
+pub fn log_tail(text: &str, n: usize) -> String {
+    static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z ").unwrap());
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(n);
+    lines[start..].iter().map(|l| STAMP.replace(l, "").into_owned()).collect::<Vec<_>>().join("\n")
+}
+
+/// Zustand einer Prüfung in Worten, und ob sie fehlgeschlagen ist
+pub fn check_state(run: &Value) -> (&'static str, bool) {
+    if run["status"] != "completed" {
+        return (if run["status"] == "in_progress" { "läuft" } else { "wartet" }, false);
+    }
+    match run["conclusion"].as_str().unwrap_or("") {
+        "success" => ("grün", false),
+        "failure" => ("rot", true),
+        "timed_out" => ("rot (Zeit abgelaufen)", true),
+        "cancelled" => ("abgebrochen", false),
+        "skipped" => ("übersprungen", false),
+        "neutral" => ("neutral", false),
+        "action_required" => ("wartet auf Freigabe", false),
+        other => (if other.is_empty() { "fertig" } else { "anders" }, false),
+    }
+}
+
+/// Liste der Prüfungen für das Modell und kurze Zusammenfassung («2 grün · 1 rot · 1 läuft»)
+pub fn checks_report(runs: &Value) -> (String, String) {
+    let list = runs["check_runs"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        return ("Keine Prüfungen gefunden (noch nicht gestartet, oder das Repository hat keine).".into(), "keine Prüfungen".into());
+    }
+    let secs = |a: &Value, b: &Value| -> Option<i64> {
+        let (a, b) = (chrono::DateTime::parse_from_rfc3339(a.as_str()?).ok()?, chrono::DateTime::parse_from_rfc3339(b.as_str()?).ok()?);
+        Some((b - a).num_seconds())
+    };
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut lines = Vec::new();
+    for r in &list {
+        let (state, _) = check_state(r);
+        *counts.entry(match state { "grün" => "grün", "läuft" | "wartet" => "läuft", s if s.starts_with("rot") => "rot", _ => "andere" }).or_default() += 1;
+        let took = secs(&r["started_at"], &r["completed_at"]).map(|s| if s >= 60 { format!(" · {} Min. {} s", s / 60, s % 60) } else { format!(" · {s} s") }).unwrap_or_default();
+        let title = str_of(&r["output"], "title");
+        let title = if title.is_empty() { String::new() } else { format!(" · {}", take_chars(&title, 120)) };
+        lines.push(format!("- {}: {state}{took}{title} (Kennung {}, {})", str_of(r, "name"), r["id"], str_of(r, "html_url")));
+    }
+    let summary = ["grün", "rot", "läuft", "andere"].iter().filter_map(|k| counts.get(k).map(|n| format!("{n} {k}"))).collect::<Vec<_>>().join(" · ");
+    (lines.join("\n"), summary)
+}
+
 #[cfg(test)]
 pub(crate) mod test_http {
     //! Kleiner HTTP-Server für Tests (statt Netzwerk): eine Anfrage pro Verbindung.
@@ -1649,6 +1754,41 @@ pub(crate) mod tests {
             .with_web("https://github.example")
             .with_client(reqwest::Client::builder().no_proxy().build().unwrap());
         (mock, gh, task)
+    }
+
+    #[tokio::test]
+    async fn pruefungen_eines_pull_requests_mit_log() {
+        let handler: Handler = Arc::new(|req: Req| {
+            if req.headers.get("authorization").map(String::as_str) != Some("Bearer gh-test-token") {
+                return Reply::Json(401, "{}".into());
+            }
+            match req.path.as_str() {
+                "/repos/schule/web/pulls/12" => Reply::Json(200, json!({ "title": "Neue Seite", "head": { "sha": "abc123", "ref": "feature" } }).to_string()),
+                "/repos/schule/web/commits/abc123/check-runs?per_page=100" => Reply::Json(200, json!({ "check_runs": [
+                    { "id": 7, "name": "Lint", "status": "completed", "conclusion": "success", "started_at": "2026-12-02T10:00:00Z", "completed_at": "2026-12-02T10:01:30Z", "html_url": "https://github.example/r/7" },
+                    { "id": 8, "name": "Tests", "status": "completed", "conclusion": "failure", "output": { "title": "2 Tests fehlgeschlagen" } },
+                    { "id": 9, "name": "Build", "status": "in_progress" },
+                ] }).to_string()),
+                "/repos/schule/web/commits/main/check-runs?per_page=100" => Reply::Json(200, json!({ "check_runs": [] }).to_string()),
+                "/repos/schule/web/actions/jobs/8/logs" => Reply::Json(200, "2026-12-02T10:00:00.1234567Z Zeile 1\n2026-12-02T10:00:01Z Fehler: x\n".into()),
+                _ => Reply::Json(404, json!({ "message": "Not Found" }).to_string()),
+            }
+        });
+        let (base, _task) = serve(handler).await;
+        let gh = GitHub::new(Arc::new(MemoryTokenStore::new(TOKEN))).with_api(&base).with_client(reqwest::Client::builder().no_proxy().build().unwrap());
+        let (label, runs) = gh.checks("schule/web", "main", "#12").await.unwrap();
+        assert!(label.contains("#12") && label.contains("feature"), "{label}");
+        let (list, summary) = checks_report(&runs);
+        assert_eq!(summary, "1 grün · 1 rot · 1 läuft");
+        assert!(list.contains("Lint: grün · 1 Min. 30 s") && list.contains("Tests: rot · 2 Tests fehlgeschlagen") && list.contains("Build: läuft"), "{list}");
+        assert!(check_state(&runs["check_runs"][1]).1 && !check_state(&runs["check_runs"][2]).1);
+        assert_eq!(gh.job_log("schule/web", 8, 1).await.unwrap(), "Fehler: x");
+        let (label, runs) = gh.checks("schule/web", "main", "").await.unwrap();
+        assert_eq!((label.as_str(), checks_report(&runs).1.as_str()), ("Branch main", "keine Prüfungen"));
+        assert!(gh.checks("schule/web", "main", "99").await.is_err(), "unbekannter PR");
+        // Ohne Token
+        let none = GitHub::new(Arc::new(MemoryTokenStore::default())).with_api(&base);
+        assert!(none.request_text("/x").await.is_err());
     }
 
     pub(crate) fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {

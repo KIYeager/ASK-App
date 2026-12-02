@@ -178,7 +178,7 @@ const entryOf = (id) => [...freeChats, ...projects.flatMap((x) => x.chats)].find
 const titleOf = (id) => entryOf(id)?.title || '';
 const runningList = () => [...store.values()].filter((c) => c.running).map((c) => ({ folder: c.folder, id: c.id, title: titleOf(c.id) }));
 const chatState = (c) => ({ id: c.id, title: titleOf(c.id), running: c.running, started: c.running ? c.started : 0, goal: null, pinned: !!entryOf(c.id)?.pinned,
-  learn: !!c.learn, loop: c.loop || null, code: !!c.code,
+  learn: !!c.learn, loop: c.loop || null, code: !!c.code, checks: c.checks || [],
   context: c.items.length ? { tokens: 900 + c.items.length * 2400, estimated: false, limit: 131072 } : null });
 // Sichtbaren Chat wechseln (wie show_agent im Hauptprozess)
 function show(id, folder) {
@@ -247,6 +247,7 @@ async function demoRun(c, text) {
   if (/datei schreiben/i.test(text)) return demoDiff(c, ev, ask, finish);
   if (/hell(en)? modus|dunkl(en)? modus|farbschema/i.test(text)) return demoSetting(ev, finish, /dunk/i.test(text) ? 'dunkel' : 'hell');
   if (/lange arbeit/i.test(text)) return demoLong(c, ev, pause, finish);
+  if (/später nachsehen|ci grün/i.test(text)) return demoCheck(c, ev, finish);
   if (/aufteil|subagent|webseite/i.test(text)) return demoAgents(c, ev, pause, finish, /\bbau|umsetz/i.test(text));
   if (c.code && /orchestr|security|absprach|sicher/i.test(text)) return demoOrchestrator(c, ev, pause, finish);
   if (c.code) return demoCode(c, ev, pause, finish);
@@ -503,6 +504,18 @@ async function demoSetting(ev, finish, to) {
   ev({ type: 'tool-end', id: 'st', ok, summary: ok ? `Farbschema → ${to}` : 'abgelehnt', output: ok ? `Farbschema ist jetzt «${to}».` : 'Die Person hat die Änderung abgelehnt.' });
   ev({ type: 'assistant-start' });
   ev({ type: 'assistant-end', content: ok ? `Erledigt: Das Farbschema ist jetzt ${to}.` : 'Gut, ich lasse das Farbschema, wie es ist.', stats: stats(20) });
+  return finish();
+}
+// Nachsehen (E120): ASK plant, in 10 Minuten in diesem Chat nachzusehen; die Karte über dem Eingabefeld zeigt es
+async function demoCheck(c, ev, finish) {
+  const auftrag = 'Prüfe mit github_pruefungen, ob die CI von PR 70 grün ist';
+  ev({ type: 'tool-start', id: 'ck', name: 'spaeter_nachsehen', label: 'Nachsehen geplant', detail: `in 10 Min. · ${auftrag}` });
+  const um = Date.now() + 600000;
+  c.checks = [...(c.checks || []), { id: `n${Date.now()}`, um, auftrag }];
+  const at = new Date(um).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+  ev({ type: 'tool-end', id: 'ck', ok: true, summary: `um ${at}`, output: `Geplant: Um ${at} …` });
+  ev({ type: 'assistant-start' });
+  ev({ type: 'assistant-end', content: `Die CI läuft noch. Ich sehe um ${at} wieder nach.`, stats: stats(20) });
   return finish();
 }
 async function demoLong(c, ev, pause, finish) {
@@ -1043,7 +1056,14 @@ export function install() {
       schedule = schedule.some((x) => x.id === task.id) ? schedule.map((x) => (x.id === task.id ? task : x)) : [...schedule, task];
       return { ok: true, task };
     },
-    scheduleRemove: async (id) => { schedule = schedule.filter((x) => x.id !== id); return true; },
+    scheduleRemove: async (id) => {
+      record('scheduleRemove', id);
+      schedule = schedule.filter((x) => x.id !== id);
+      // Nachsehen eines Chats (E120): Karte weg
+      for (const c of store.values()) if (c.checks?.some((x) => x.id === id)) c.checks = c.checks.filter((x) => x.id !== id);
+      state = { ...state, chat: chatState(chatOf(state.chat.id)) }; push();
+      return true;
+    },
     scheduleRun: async (id) => { record('scheduleRun', id); return { ok: true }; },
     onSchedule: on('schedule:changed'),
     onTeamsChanged: on('groups:changed'),

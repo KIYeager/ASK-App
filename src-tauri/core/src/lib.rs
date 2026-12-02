@@ -36,6 +36,7 @@ pub mod mods;
 pub mod catalog;
 pub mod history;
 pub mod memorytools;
+pub mod plantools;
 pub mod workspace;
 pub mod github;
 pub mod servers;
