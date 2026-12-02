@@ -93,6 +93,10 @@ export function install() {
   chatLoopStop: () => call('chat:loop-stop'),
   // Gruppen (E109): Channels von Open WebUI mit gemeinsamem Dokument
   groupsList: () => call('groups:list'),
+  // Geteilte Ordner von ASK, nur lesen (E118)
+  sharedList: () => call('shared:list'),
+  sharedChats: (folder) => call('shared:chats', folder),
+  sharedChat: (id) => call('shared:chat', id),
   groupsCreate: (name, userIds) => call('groups:create', name, userIds),
   groupsOpen: (id) => call('groups:open', id),
   groupsMessages: (id) => call('groups:messages', id),

@@ -222,6 +222,8 @@ Mit `/goal <Ziel>` setzt man ein Ziel für den Chat (Leiste «◎ Ziel» über d
 
 **Mermaid-Diagramme.** Ein Codeblock ```mermaid in einer Antwort wird wie in Open WebUI als Diagramm gezeichnet; «Code» zeigt den Text (E117).
 
+**Geteilte Ordner.** Ordner, die in ASK mit dir geteilt sind, stehen links unter «Geteilt» wie im Browser, mit Unterordnern und den Chats aller. Ein Klick zeigt den Chat zum Lesen; weiterschreiben geht im Browser bei ASK (E118).
+
 **Hilfe bei Fehlern.** Fehler zeigen, was zu tun ist, und «Details kopieren» für die Lehrperson (E69).
 
 **Einführung.** Beim ersten Start, nach dem Hinweis und der Anmeldung, zeigt die App vier kurze Karten, die auf die Teile der Oberfläche zeigen: Chats und Projekte links, Eingabefeld mit Web, Denkaufwand und Modell, Arbeitsschritte, Fragen und Rückfragen im Chat, Dateien rechts mit «Rückgängig». «Weiter» (oder Pfeil nach rechts), «Überspringen» (oder Esc). Die App merkt sich, dass die Einführung gesehen ist; wer ASK schon vor dieser Version benutzt hat, bekommt sie nicht von selbst. «Einführung zeigen» in den Einstellungen zeigt sie wieder.

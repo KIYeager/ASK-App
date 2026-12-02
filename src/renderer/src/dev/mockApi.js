@@ -771,6 +771,32 @@ let groups = params.get('erst') ? [] : [
     messages: [{ id: 'gn1', user: 'u-noah', name: 'Noah Frei', text: 'Morgen 14 Uhr in der Bibliothek?', time: Date.now() - 2 * 86400000 }] },
 ];
 const groupOut = (g) => ({ id: g.id, name: g.name, unread: g.unread, last: g.last, owner: g.owner, mine: g.owner === ME, folder: `C:\\Users\\lernende\\ASK-Projekte\\Gruppen\\${g.name}` });
+// Geteilte Ordner von ASK (E118): wie die Seitenleiste von Open WebUI, nur lesen
+const sharedFolders = params.get('erst') ? [] : [
+  { id: 'sf1', name: 'Kernteam KI', parent: '', owner: 'u-noah', ownerName: 'Noah Frei', mine: false, write: true },
+  { id: 'sf2', name: 'APP ASK', parent: 'sf1', owner: 'u-noah', ownerName: 'Noah Frei', mine: false, write: true },
+  { id: 'sf3', name: 'Governance', parent: 'sf1', owner: 'u-noah', ownerName: 'Noah Frei', mine: false, write: false },
+];
+const sharedChats = {
+  sf1: [],
+  sf2: [{ id: 'sc1', title: 'Projektantrag', updated: Date.now() - 27 * 60000, owner: ME, ownerName: 'Lea Muster', mine: true, names: ['Lea Muster'] }],
+  sf3: [
+    { id: 'sc2', title: 'AK Governance', updated: Date.now() - 4 * 60000, owner: 'u-tim', ownerName: 'Tim Keller', mine: false, names: ['Tim Keller'] },
+    { id: 'sc3', title: 'Datenbanken im Unterricht', updated: Date.now() - 14 * 3600000, owner: 'u-sara', ownerName: 'Sara Rossi', mine: false, names: ['Sara Rossi', 'Lea Muster'] },
+  ],
+};
+const sharedApi = {
+  sharedList: async () => ({ ok: true, folders: sharedFolders }),
+  sharedChats: async (id) => { record('sharedChats', id); await wait(150); return { ok: true, chats: sharedChats[id] || [] }; },
+  sharedChat: async (id) => {
+    const c = Object.values(sharedChats).flat().find((x) => x.id === id);
+    if (!c) return { ok: false, reason: 'Diesen Chat gibt es in ASK nicht mehr.' };
+    return { ok: true, chat: { id, title: c.title, write: c.mine, updated: c.updated, url: `https://ask.ict-tfbern.ch/c/${id}`, messages: [
+      { id: 'm1', role: 'user', name: c.ownerName, text: 'Wie läuft die Freigabe eines neuen KI-Dienstes ab?', time: c.updated - 60000, files: 0 },
+      { id: 'm2', role: 'assistant', name: 'Qwen3.8 Flash Next', text: 'In drei Schritten:\n\n```mermaid\nflowchart LR\n  A[Antrag] --> B[Prüfung Datenschutz] --> C[Freigabe]\n```\n\nDer Antrag geht an das Kernteam.', time: c.updated, files: 0 },
+    ] } };
+  },
+};
 const groupsApi = {
   groupsList: async () => ({ ok: true, groups: groups.map(groupOut).sort((a, b) => b.last - a.last) }),
   groupsUsers: async (q) => { record('groupsUsers', q); return { ok: true, users: people.filter((p) => p.id !== ME && p.name.toLowerCase().includes(String(q || '').toLowerCase())) }; },
@@ -993,6 +1019,7 @@ export function install() {
     trashRestore: async (key) => { record('trashRestore', key); trash = trash.filter((t) => t.key !== key); return { ok: true }; },
     trashRemove: async (key) => { record('trashRemove', key); trash = trash.filter((t) => t.key !== key); return { ok: true }; },
     ...groupsApi,
+    ...sharedApi,
     scheduleList: async () => schedule,
     scheduleSave: async (t) => {
       record('scheduleSave', t);
