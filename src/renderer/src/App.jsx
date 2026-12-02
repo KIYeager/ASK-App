@@ -110,7 +110,7 @@ const FREE_EXAMPLES = [
   ['image', 'Bild erstellen', 'Erstelle ein Bild: ein freundlicher Roboter am Laptop, im Comic-Stil.'],
   ['pen', 'Text verbessern', 'Verbessere diesen Text sprachlich und sag kurz, was du geändert hast:\n\n'],
 ];
-// Befehle, die ein Projekt brauchen (Dateien, Terminal, GitHub, Modus)
+// Befehle, die ein Projekt brauchen (Dateien, Terminal, Git, Modus)
 const PROJECT_COMMANDS = new Set(['/explorer', '/dateien', '/github', '/plan', '/auto', '/nachfragen', '/neustart']);
 
 // Breiten der Seitenleisten (ziehbar, pro Rechner gespeichert)
@@ -516,7 +516,7 @@ export default function App() {
   const rightOpen = state?.sidebarOpen !== false;
   const browserActive = rightOpen && tab === 'browser' && !dialogName && !needsLogin && !uiMenu; // Menüs lägen sonst unter der Browser-Ansicht
 
-  // Ohne Projekt gibt es kein Repository: vom Reiter «GitHub» zurück zu den Dateien
+  // Ohne Projekt gibt es kein Repository: vom Reiter «Git» zurück zu den Dateien
   useEffect(() => { if (free && tab === 'github') setTab('dateien'); }, [free, tab]);
   // Anderes Projekt: dessen Docs, nicht das Doc des vorherigen (E81)
   const folderNow = state?.folder || '';
@@ -777,7 +777,8 @@ export default function App() {
     { cmd: '/ordner', text: 'Vorhandenen Ordner als Projekt öffnen', run: () => openFolder(() => api().chooseFolder()) },
     { cmd: '/explorer', text: 'Projektordner im Explorer öffnen', run: () => api().showFolder() },
     { cmd: '/dateien', text: 'Dateien des Projekts zeigen', run: () => { setTab('dateien'); if (!rightOpen) api().setSidebar(true); } },
-    { cmd: '/github', text: 'Mit GitHub verbinden, Repository des Projekts', run: () => setDialog({ name: 'github' }) },
+    { cmd: '/git', text: 'Git-Konten: GitHub, GitLab oder ein anderer Git-Server', run: () => setDialog({ name: 'github' }) },
+    { cmd: '/github', text: 'Git-Konten und Repository des Projekts', run: () => setDialog({ name: 'github' }) },
     { cmd: '/plan', text: 'Planmodus: ASK legt zuerst einen Plan vor', run: () => api().setSettings({ mode: 'plan' }) },
     { cmd: '/auto', text: 'Auto: ASK arbeitet ohne Rückfragen', run: () => api().setSettings({ mode: 'auto' }) },
     { cmd: '/nachfragen', text: 'Nachfragen: ASK fragt vor heiklen Schritten', run: () => api().setSettings({ mode: 'nachfragen' }) },

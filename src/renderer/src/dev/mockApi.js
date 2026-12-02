@@ -680,35 +680,57 @@ const extensionsApi = {
 };
 
 
-// GitHub: ?github=aus (nicht verbunden), ?github=leer (verbunden, kein Repository), sonst verbunden mit Beispieldaten
+// Git (E122): ?github=aus (kein Konto), ?github=leer (Konten, kein Repository), ?github=gitlab (Projekt auf GitLab),
+// sonst verbunden mit GitHub und Beispieldaten. Konten: GitHub und das GitLab der Schule.
 const ghMode = params.get('github') || '';
+let gitAccounts = ghMode === 'aus' ? [] : [
+  { id: 'github', art: 'github', name: 'GitHub', server: 'https://github.com', benutzer: 'lea-muster', host: 'github.com' },
+  { id: 'gitlab-gitlab.example.org', art: 'gitlab', name: 'GitLab gitlab.example.org', server: 'https://gitlab.example.org', benutzer: 'lea', host: 'gitlab.example.org' },
+];
+const onGitLab = ghMode === 'gitlab';
 const gh = {
-  connected: ghMode !== 'aus', linked: ghMode !== 'aus' && ghMode !== 'leer', repo: 'lea-muster/haushaltsbudget', branch: 'main',
+  connected: ghMode !== 'aus', linked: ghMode !== 'aus' && ghMode !== 'leer', repo: onGitLab ? 'klasse-3a/haushaltsbudget' : 'lea-muster/haushaltsbudget', branch: 'main',
+  konto: onGitLab ? 'gitlab-gitlab.example.org' : 'github',
   branches: ['main', 'diagramm-farben'], changed: ['auswertung.py'], added: ['auswertung.xlsx', 'bilder/diagramm.png'], deleted: ['entwurf_alt.xlsx'],
   remoteNewer: true, conflicts: [],
   pulls: [{ number: 3, title: 'Kategorien für 2027 ergänzt', url: 'https://github.com/lea-muster/haushaltsbudget/pull/3', head: 'kategorien-2027', base: 'main', user: 'lea-muster', draft: false }],
 };
-const ghUrl = () => `https://github.com/${gh.repo}`;
+const ghAcc = () => gitAccounts.find((a) => a.id === gh.konto) || gitAccounts[0] || {};
+const ghUrl = () => `${ghAcc().server || 'https://github.com'}/${gh.repo}`;
+const ghInfo = () => { const a = ghAcc(); return { konto: a.id, art: a.art, kontoName: a.name, host: a.host, forge: a.art !== 'git', prWord: a.art === 'gitlab' ? 'Merge Request' : 'Pull Request' }; };
 const ghPending = () => gh.changed.length + gh.added.length + gh.deleted.length;
 const ghMock = {
   githubStatus: async () => {
     await wait(150);
-    if (!gh.connected) return { ok: true, connected: false, linked: false, login: '' };
-    if (!gh.linked) return { ok: true, connected: true, linked: false, login: 'lea-muster', trusted: [] };
-    return { ok: true, connected: true, linked: true, login: 'lea-muster', repo: gh.repo, branch: gh.branch, url: ghUrl(), changed: gh.changed, added: gh.added,
-      deleted: gh.deleted, remoteNewer: gh.remoteNewer, conflicts: gh.conflicts, trusted: [] };
+    if (!gitAccounts.length) return { ok: true, connected: false, linked: false, login: '', accounts: [] };
+    if (!gh.linked) return { ok: true, connected: true, linked: false, login: 'lea-muster', trusted: [], accounts: gitAccounts };
+    return { ok: true, connected: true, linked: true, login: ghAcc().benutzer, repo: gh.repo, branch: gh.branch, url: ghUrl(), changed: gh.changed, added: gh.added,
+      deleted: gh.deleted, remoteNewer: gh.remoteNewer, conflicts: gh.conflicts, trusted: [], accounts: gitAccounts, ...ghInfo() };
   },
   githubConnect: async () => ({ ok: false, message: 'Nur in der App.' }),
-  githubDisconnect: async () => { gh.connected = false; },
+  githubDisconnect: async () => { gitAccounts = gitAccounts.filter((a) => a.id !== 'github'); },
+  gitAccounts: async () => gitAccounts,
+  gitAddAccount: async (a) => {
+    record('gitAddAccount', { ...a, token: a.token ? '***' : '' });
+    await wait(300);
+    if (a.art !== 'github' && !/^https?:\/\/|\./.test(a.server || '')) return { ok: false, message: 'Die Adresse des Servers fehlt, z. B. https://gitlab.example.org' };
+    const host = (a.server || 'github.com').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    const id = a.art === 'github' ? 'github' : `${a.art}-${host}`;
+    const name = a.art === 'github' ? 'GitHub' : `${a.art === 'gitlab' ? 'GitLab' : 'Git'} ${host}`;
+    const account = { id, art: a.art, name, server: a.art === 'github' ? 'https://github.com' : `https://${host}`, benutzer: a.benutzer || 'lea', host };
+    gitAccounts = [...gitAccounts.filter((x) => x.id !== id), account];
+    return { ok: true, account };
+  },
+  gitRemoveAccount: async (id) => { gitAccounts = gitAccounts.filter((a) => a.id !== id); },
   githubUntrust: async () => {},
   githubBranches: async () => ({ ok: true, current: gh.branch, default: 'main', branches: gh.branches, url: ghUrl() }),
   githubPulls: async () => ({ ok: true, pulls: gh.pulls }),
   githubPull: async () => { await wait(500); const was = gh.remoteNewer; gh.remoteNewer = false; return { ok: true, written: was ? ['ausgaben.csv'] : [], removed: [], conflicts: [] }; },
-  githubClone: async (repo) => { await wait(500); Object.assign(gh, { linked: true, repo, changed: [], added: [], deleted: [], remoteNewer: false }); return { ok: true, repo, written: ['README.md'], removed: [], conflicts: [] }; },
-  githubCreate: async (name) => { await wait(500); Object.assign(gh, { linked: true, repo: `lea-muster/${name}`, changed: [], added: [], deleted: [], remoteNewer: false, pulls: [] }); return { ok: true, summary: `lea-muster/${name} · 6 Dateien` }; },
+  githubClone: async (repo, konto) => { record('githubClone', repo, konto); await wait(500); Object.assign(gh, { linked: true, repo, konto: konto || 'github', changed: [], added: [], deleted: [], remoteNewer: false }); return { ok: true, repo, written: ['README.md'], removed: [], conflicts: [] }; },
+  githubCreate: async (name, privat, konto) => { record('githubCreate', name, privat, konto); await wait(500); Object.assign(gh, { linked: true, konto: konto || 'github', repo: `lea-muster/${name}`, changed: [], added: [], deleted: [], remoteNewer: false, pulls: [] }); return { ok: true, summary: `lea-muster/${name} · 6 Dateien` }; },
   githubPush: async () => {
     await wait(500);
-    if (gh.remoteNewer) return { ok: false, output: 'Auf GitHub gibt es neuere Änderungen. Zuerst holen, dann nochmals hochladen.' };
+    if (gh.remoteNewer) return { ok: false, output: 'Auf dem Server gibt es neuere Änderungen. Zuerst git_holen, dann nochmals hochladen.' };
     Object.assign(gh, { changed: [], added: [], deleted: [] });
     return { ok: true, summary: `3 hochgeladen · ${gh.repo}` };
   },
@@ -721,7 +743,7 @@ const ghMock = {
   githubBranchCreate: async (branch) => { gh.branches = [...gh.branches, branch]; gh.branch = branch; return { ok: true, branch, from: 'main' }; },
   githubPrCreate: async (title) => {
     const number = gh.pulls.length + 4;
-    const url = `${ghUrl()}/pull/${number}`;
+    const url = ghAcc().art === 'gitlab' ? `${ghUrl()}/-/merge_requests/${number}` : `${ghUrl()}/pull/${number}`;
     gh.pulls = [...gh.pulls, { number, title, url, head: gh.branch, base: 'main', user: 'lea-muster', draft: false }];
     return { ok: true, number, url, head: gh.branch, base: 'main' };
   },

@@ -41,7 +41,7 @@ fn sensitive_patterns() -> &'static Vec<Regex> {
     RE.get_or_init(|| {
         [
             r"(?i)passw(or)?t|password|kennwort|\bpin\b|token|api[-_ ]?key|secret|geheim|zugangsdaten|login-daten|anmeldedaten",
-            r"\b(ghp|github_pat|sk|xox[abp])[-_][A-Za-z0-9_]{8,}",
+            r"\b(ghp|github_pat|glpat|sk|xox[abp])[-_][A-Za-z0-9_]{8,}",
             r"\b[A-Za-z0-9+/_-]{32,}\b", // lange Zeichenketten sehen aus wie Schlüssel
             r"(?i)\bCH\d{2}[ ]?\d{4}",
             r"(?i)\biban\b|kreditkarte|kartennummer|\bahv\b|sozialversicherung",

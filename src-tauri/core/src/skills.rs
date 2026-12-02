@@ -29,7 +29,7 @@ pub const MAX_EXTRA_TOTAL: usize = 20 * 1024 * 1024;
 /// Hier liegen die Zusatzdateien im Projekt, wenn das Modell den Skill liest
 pub const PROJECT_DIR: &str = "skill-dateien";
 /// Befehle der App: ein Skill mit diesem Namen liesse sich mit /name nicht aufrufen
-pub const RESERVED: &[&str] = &["neu", "projekt", "goal", "suchen", "ordner", "explorer", "dateien", "github", "modell", "denken", "web", "chats",
+pub const RESERVED: &[&str] = &["neu", "projekt", "goal", "suchen", "ordner", "explorer", "dateien", "github", "git", "modell", "denken", "web", "chats",
     "einstellungen", "update", "beta", "neustart", "abmelden", "gedaechtnis", "skills", "hilfe", "plan", "auto", "nachfragen", "nutzung", "zusammenfassen", "finden",
     // aus der Fork (E91–E97)
     "lernen", "abgabe", "review", "loop", "geplant", "anweisungen", "btw", "quellen"];

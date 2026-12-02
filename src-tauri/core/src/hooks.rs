@@ -124,7 +124,9 @@ pub fn load(folder: &Path) -> Result<Option<Hooks>, String> {
 
 /// Gilt der Hook für dieses Werkzeug?
 pub fn matches(h: &Hook, tool: &str) -> bool {
-    h.werkzeug.iter().any(|w| w == "*" || w == tool)
+    // Alte Namen (github_push) und neue (git_hochladen) gelten gleich (E122)
+    let tool = crate::tools::canonical_tool(tool);
+    h.werkzeug.iter().any(|w| w == "*" || crate::tools::canonical_tool(w) == tool)
 }
 
 /// `{pfad}` einsetzen. None: Der Befehl braucht einen Pfad, das Werkzeug hat keinen.

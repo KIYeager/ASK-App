@@ -610,6 +610,11 @@ button.work-head:hover { background: var(--hover); }
 .recent .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .logs { font: 11.5px/1.45 var(--mono); background: var(--code); border-radius: 8px; padding: 10px; max-height: 50vh; overflow: auto; white-space: pre-wrap; margin: 0; }
 .trusted { margin: 0; padding-left: 20px; }
+/* Git-Konten (E122) */
+.git-accounts { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.git-account { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.git-form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.git-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .setting { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .setting:last-child { border-bottom: 0; }
 .s-title { font-weight: 600; }

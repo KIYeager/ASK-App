@@ -19,6 +19,8 @@ chrono = { version = "0.4", features = ["clock"] }
 dirs = "6"
 dunce = "1"
 futures = "0.3"
+# Git-Transport für GitLab und andere Git-Server (ENTSCHEIDE E122): libgit2, unter Windows mit WinHTTP
+git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2"] }
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 notify = "8"

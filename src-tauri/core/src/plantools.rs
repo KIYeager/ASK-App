@@ -40,7 +40,7 @@ pub fn plan_tools() -> Vec<KnowledgeTool> {
             name: "spaeter_nachsehen",
             label: "Nachsehen geplant",
             description: concat!(
-                "Plant, dass du später in diesem Chat selbst nachsiehst, z. B. ob die CI auf GitHub fertig ist, ein Server läuft oder ein Download fertig ist. ",
+                "Plant, dass du später in diesem Chat selbst nachsiehst, z. B. ob die CI auf GitHub oder GitLab fertig ist, ein Server läuft oder ein Download fertig ist. ",
                 "Zur geplanten Zeit bekommt der Chat die Nachricht «Nachsehen» mit deinem Auftrag, und du arbeitest weiter. Die Person sieht eine Karte und kann es abbrechen. ",
                 "Nimm es, statt die Person zu bitten, später selbst nachzufragen. Danach beende den Auftrag mit einem kurzen Satz, wann du nachsiehst. ",
                 "Nur, wenn wirklich etwas Zeit braucht; wähle die Wartezeit passend (CI meist 5 bis 15 Minuten). Höchstens 3 offene pro Chat."
