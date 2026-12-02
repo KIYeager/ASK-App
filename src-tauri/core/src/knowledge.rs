@@ -207,6 +207,7 @@ impl Knowledge {
                 Arc::new(move || { send("mods:changed", json!({})); on_settings(); })
             }),
             app_settings: None, // setzt die App (einstellung_aendern, E114)
+            planning: None,     // setzt die App (plantools, E119)
         }
     }
 

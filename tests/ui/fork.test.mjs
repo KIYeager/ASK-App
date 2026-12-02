@@ -152,6 +152,17 @@ test('/loop zeigt den Balken, × beendet', async () => {
   await page.waitForSelector('#loop-bar', { state: 'detached' });
 });
 
+test('Nachsehen von ASK: Karte über dem Eingabefeld, × bricht ab (E119)', async () => {
+  const page = await h.page();
+  await type(page, 'Pushe und schau später nachsehen, ob die CI grün ist');
+  const card = page.locator('.check-bar:has-text("PR 70")');
+  await card.waitFor();
+  assert.match(await card.innerText(), /Nachsehen um \d{2}:\d{2}/);
+  await card.locator('.check-off').click();
+  await page.waitForSelector('.check-bar', { state: 'detached' });
+  assert.equal((await page.calls('scheduleRemove')).length, 1);
+});
+
 test('Dateien eines Auftrags einzeln ansehen und zurücksetzen', async () => {
   const page = await h.page();
   await page.click('.files-toggle');

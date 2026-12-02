@@ -103,6 +103,28 @@ pub fn effort_tool() -> Value {
     })
 }
 
+/// Werkzeug wiederholen (ENTSCHEIDE E119): ASK startet /loop selbst, nur nach einem Ja der Person; mindestens alle 5
+/// Minuten (die Person selbst ab 1 Minute), höchstens `LOOP_MAX_RUNS` Läufe
+pub const LOOP_TOOL: &str = "wiederholen";
+pub const LOOP_TOOL_MIN_MS: i64 = 5 * 60_000;
+pub fn loop_tool() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": LOOP_TOOL,
+            "description": "Wiederholt einen Auftrag in diesem Chat in festen Abständen (wie /loop), z. B. alle 30 Minuten den Stand eines Builds zusammenfassen. Nur, wenn die Person darum bittet; sie bestätigt es in einem Dialog und kann es jederzeit mit × beenden. Mindestens alle 5 Minuten, höchstens 50 Läufe. Für einmaliges späteres Nachsehen nimm spaeter_nachsehen. aktion «stopp» beendet eine laufende Wiederholung ohne Rückfrage.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "intervall": { "type": "string", "description": "Abstand, z. B. 5m, 30m, 2h, 1d" },
+                    "auftrag": { "type": "string", "description": "Was ASK bei jedem Lauf tut" },
+                    "aktion": { "type": "string", "enum": ["start", "stopp"], "description": "Standard: start" },
+                },
+            },
+        },
+    })
+}
+
 /// Werkzeug frage_stellen: Das Modell fragt die Person im Chat und wartet auf die Antwort (wie
 /// AskUserQuestion in Claude Code). Die App zeigt die Frage mit Antworten zum Anklicken und einem Feld
 /// für eine eigene Antwort; auch eine Eingabe im normalen Eingabefeld gilt als Antwort.
@@ -156,14 +178,15 @@ pub fn plan_tool() -> Value {
 pub const WAIT_TOOL: &str = "teilaufgaben_abwarten";
 
 const PLAN_ALLOWED: &[&str] = &[WAIT_TOOL, "read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER, SUBTASK,
-    "chat_search", "chat_read", "github_status", "server_liste", "skill_lesen", "mod_liste", "mod_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
+    "chat_search", "chat_read", "github_status", "github_pruefungen", "server_liste", "skill_lesen", "mod_liste", "mod_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
     "doc_liste", "doc_lesen"];
 /// Chat ohne Projekt (ENTSCHEIDE E78): Gespräch, Web, Bilder, Anhänge lesen und Gedächtnis. Nichts, was Dateien
 /// ändert, Befehle ausführt oder nach aussen wirkt; andere Aufrufe lehnt `step` auch dann ab, wenn das Modell sie
 /// trotzdem schickt. Docs (ENTSCHEIDE E81) gibt es auch hier: Sie liegen im Ordner dieser Chats unter docs/.
 const FREE_ALLOWED: &[&str] = &["read_file", "view_file", "web_search", "web_fetch", "bild_erstellen", "chat_search", "chat_read", "skill_lesen",
     "merken", "vergessen", "update_tasks", "frage_stellen", "goal_done", EFFORT_TOOL,
-    "doc_liste", "doc_lesen", "doc_erstellen", "doc_bearbeiten", "doc_kommentieren", "einstellung_aendern"];
+    "doc_liste", "doc_lesen", "doc_erstellen", "doc_bearbeiten", "doc_kommentieren", "einstellung_aendern",
+    "spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen", LOOP_TOOL];
 /// Nebenfrage mit /btw (ENTSCHEIDE E86): eigene Anfrage neben dem Auftrag, ohne Werkzeuge
 const BTW_PROMPT: &str = "\n\n# Nebenfrage\nDie Person stellt mit /btw eine Nebenfrage, während du am Auftrag arbeitest (oder danach). Beantworte nur diese Frage, kurz und direkt, aus dem bisherigen Chat und deinem Wissen. Hier hast du keine Werkzeuge: Du kannst nichts lesen, suchen, ändern oder ausführen, und du rufst keine Werkzeuge auf. Der Auftrag läuft unabhängig weiter; ändere ihn nicht und versprich nichts für ihn. Braucht die Frage Werkzeuge, oder soll sich am Auftrag etwas ändern, sag der Person in einem Satz, sie soll es als normale Nachricht schicken.";
 const BTW_HEAD: &str = "[Nebenfrage, der Auftrag läuft weiter] ";
@@ -265,6 +288,26 @@ fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::remove_dir_all(from)
 }
 
+/// Abstand lesbar: «5 Min.», «2 Std.», «1 Tag»
+fn every_text(ms: i64) -> String {
+    let m = ms / 60_000;
+    if m >= 1440 && m % 1440 == 0 { format!("{} {}", m / 1440, if m == 1440 { "Tag" } else { "Tage" }) } else if m >= 60 && m % 60 == 0 { format!("{} Std.", m / 60) } else { format!("{m} Min.") }
+}
+
+/// Wie oft ASK zuletzt nacheinander nachgesehen hat (spaeter_nachsehen, E119): Nachrichten «Nachsehen» seit der letzten
+/// eigenen Nachricht der Person
+pub fn check_chain(messages: &[Value]) -> u32 {
+    let mut n = 0;
+    for m in messages.iter().rev() {
+        if m["note"] == "nachsehen" {
+            n += 1;
+        } else if turn_start(m) && m.get("note").is_none_or(Value::is_null) {
+            break;
+        }
+    }
+    n
+}
+
 /// Beginnt hier ein Auftrag der Person? (nicht: Anstoss im Ziel-Modus, Bilder einer Ansicht)
 fn turn_start(m: &Value) -> bool {
     m["role"] == "user" && !truthy(&m["auto"]) && m["note"] != "view"
@@ -297,6 +340,7 @@ pub fn compact_text(messages: &[Value], max: usize) -> String {
             // Steuern während der Arbeit (E93): eine Anweisung der Person, sie gehört in die Zusammenfassung
             "user" if m["note"] == "steer" => lines.push(format!("Person (während der Arbeit): {}", clip(&js_string(&m["steer"]), 2000))),
             "user" if truthy(&m["auto"]) => {}
+            "user" if m["note"] == "nachsehen" => lines.push(format!("ASK sieht nach (geplant): {}", clip(&js_string(&m["nachsehen"]["auftrag"]), 500))),
             "user" => {
                 let files: Vec<String> = arr(&m["attachments"]).iter().map(|a| js_string(&a["name"])).collect();
                 let tail = if files.is_empty() { String::new() } else { format!(" [Anhänge: {}]", files.join(", ")) };
@@ -735,6 +779,8 @@ pub struct AgentOptions {
     pub get_compact_reserve: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// Quellen des Projekts (ENTSCHEIDE E84): (gibt es Unterlagen, «Nur aus Quellen»), bei jedem Schritt gelesen
     pub get_sources: Arc<dyn Fn() -> (bool, bool) + Send + Sync>,
+    /// Offene Nachsehen eines Chats (E119), für die Karte über dem Eingabefeld
+    pub get_checks: Arc<dyn Fn(&str) -> Value + Send + Sync>,
     /// Lernmodus (/lernen) erlaubt? In den Einstellungen abschaltbar
     pub get_learn_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Einstellung «Vor jeder Dateiänderung fragen»: write_file und edit_file immer mit Rückfrage und Vorschau
@@ -791,6 +837,7 @@ impl AgentOptions {
             free: false,
             get_compact_reserve: Arc::new(|| 0),
             get_sources: Arc::new(|| (false, false)),
+            get_checks: Arc::new(|_| json!([])),
             get_learn_allowed: Arc::new(|| true),
             get_approve_files: Arc::new(|| false),
             goal_judge: false,
@@ -1218,6 +1265,7 @@ impl Agent {
             "pinned": truthy(&g.chat["pinned"]), "context": context, "code": truthy(&g.chat["code"]),
             "learn": truthy(&g.chat["learn"]) && (self.o.get_learn_allowed)() && !truthy(&g.chat["code"]),
             "loop": g.looping.as_ref().filter(|l| l.chat == js_string(&g.chat["id"])).map(|l| json!({ "text": l.text, "every": l.every, "runs": l.runs, "max": crate::schedule::LOOP_MAX_RUNS })).unwrap_or(Value::Null),
+            "checks": (self.o.get_checks)(&js_string(&g.chat["id"])),
             "askTools": g.chat.get("askTools").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({})),
             // Beginn des laufenden Auftrags: Wer in einen Chat wechselt, der schon arbeitet, sieht die richtige Dauer
             "started": if self.running() { self.turn_started.load(Ordering::SeqCst) } else { 0 },
@@ -2000,6 +2048,38 @@ impl Agent {
         self.emit_changed();
     }
 
+    /// Werkzeug wiederholen (E119): Start nur nach einem Ja der Person, mindestens alle 5 Minuten
+    async fn loop_tool(self: &Arc<Self>, arguments: &str) -> ToolResult {
+        let a = serde_json::from_str::<Value>(if arguments.trim().is_empty() { "{}" } else { arguments }).unwrap_or(json!({}));
+        if a["aktion"] == "stopp" {
+            let had = self.inner.lock().looping.is_some();
+            self.stop_loop();
+            return ToolResult::new(true, if had { "Die Wiederholung ist beendet." } else { "Es lief keine Wiederholung." }, "beendet");
+        }
+        let text = js_string(&a["auftrag"]).trim().to_string();
+        let Some(every) = crate::schedule::parse_interval(&js_string(&a["intervall"])) else {
+            return ToolResult::new(false, "Ungültiges intervall. Beispiele: 5m, 30m, 2h, 1d (höchstens 7 Tage).", "ungültig");
+        };
+        if every < LOOP_TOOL_MIN_MS {
+            return ToolResult::new(false, "Du darfst höchstens alle 5 Minuten wiederholen. Wähle 5m oder mehr.", "zu kurz");
+        }
+        if text.is_empty() {
+            return ToolResult::new(false, "Es fehlt der auftrag, der wiederholt werden soll.", "ohne Auftrag");
+        }
+        let detail = format!("Alle {}: {}
+
+Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit × über dem Eingabefeld beenden.",
+            every_text(every), take_chars(&text, 400), crate::schedule::LOOP_MAX_RUNS);
+        if !(self.confirm_fn())("Auftrag wiederholen?".into(), detail, ConfirmOptions::default()).await.ok {
+            return ToolResult::new(false, "Die Person hat abgelehnt. Es wird nichts wiederholt.", "abgelehnt");
+        }
+        // Dieser Auftrag läuft gerade: Nach seinem Ende plant `plan_loop` den ersten Lauf in `every`
+        let id = rand::random::<u64>();
+        self.inner.lock().looping = Some(LoopState { id, chat: self.chat_id(), text, every, runs: 0 });
+        self.emit_changed();
+        ToolResult::new(true, format!("Die Wiederholung läuft: alle {}, der erste Lauf nach diesem Auftrag in diesem Abstand. Die Person sieht sie über dem Eingabefeld und kann sie beenden. Beende den Auftrag jetzt kurz.", every_text(every)), format!("alle {}", every_text(every)))
+    }
+
     /// Einen Lauf der Wiederholung starten, wenn sie noch gilt
     fn loop_run(self: &Arc<Self>, id: u64) {
         let text = {
@@ -2149,6 +2229,12 @@ impl Agent {
         if extra["check"] == "abgabe" {
             message["check"] = json!("abgabe");
         }
+        // Nachsehen (E119): eine Eingabe von ASK selbst, nicht der Person; der Chat zeigt nur den Auftrag
+        let check = extra.get("nachsehen").filter(|v| v.is_object()).cloned();
+        if let Some(c) = &check {
+            message["note"] = json!("nachsehen");
+            message["nachsehen"] = c.clone();
+        }
         // Code-Sitzung (E102): die erste Eingabe aus der Ansicht ASK Code macht den Chat dazu, für immer
         if extra["code"] == true && arr(&self.inner.lock().chat["messages"]).is_empty() {
             self.inner.lock().chat["code"] = json!(true);
@@ -2159,7 +2245,10 @@ impl Agent {
         let message_time = message["time"].clone();
         self.push(message);
         let index = self.messages().len() - 1;
-        self.event(json!({ "type": "user", "text": text, "attachments": attachments, "time": message_time }));
+        match &check {
+            Some(c) => self.event(json!({ "type": "user", "text": c["auftrag"], "checkin": c, "time": message_time })),
+            None => self.event(json!({ "type": "user", "text": text, "attachments": attachments, "time": message_time })),
+        }
         {
             let mut g = self.inner.lock();
             g.turn_sources = Some(TurnSources::default()); // web_fetch und web_search in diesem Auftrag
@@ -2398,6 +2487,8 @@ impl Agent {
         let (has_sources, strict) = (self.o.get_sources)();
         // einstellung_aendern (E114) nur, wenn die App ihre Einstellungen dafür hergibt
         let settings_tool = self.o.knowledge.as_ref().is_some_and(|k| k.app_settings.is_some());
+        // Nachsehen, geplante Aufgaben und Updates (E119) nur, wenn die App sie hergibt
+        let planning = self.o.knowledge.as_ref().is_some_and(|k| k.planning.is_some());
         let offline = self.offline(); // Schalter «Web» aus (E113); «Nur aus Quellen» ist `strict`
         let code = self.is_code();
         let offered = |name: &str| {
@@ -2408,6 +2499,7 @@ impl Agent {
                 && (remember || !MEMORY_TOOLS.contains(&name))
                 && (has_sources || !SOURCE_TOOLS.contains(&name))
                 && (settings_tool || name != "einstellung_aendern")
+                && (planning || !crate::plantools::PLAN_TOOLS.contains(&name))
                 && !((strict || offline) && matches!(name, "web_search" | "web_fetch"))
         };
         let free = self.o.free;
@@ -2416,6 +2508,9 @@ impl Agent {
         let name_of = |s: &Value| s["function"]["name"].as_str().unwrap_or("").to_string();
         let mut specs: Vec<Value> = tool_specs(&(self.o.get_command_hint)(&chat_id)).into_iter().filter(|s| offered(&name_of(s))).collect();
         specs.push(question_tool());
+        if planning {
+            specs.push(loop_tool());
+        }
         specs.push(subtask_tool(&all_types(&(self.o.get_folder)())));
         if self.bg_mode() {
             specs.push(wait_tool());
@@ -2677,6 +2772,8 @@ impl Agent {
                 self.finish_goal(&id, &arguments, signal).await
             } else if name == EFFORT_TOOL {
                 self.set_effort(&arguments)
+            } else if name == LOOP_TOOL {
+                self.loop_tool(&arguments).await
             } else if name == "frage_stellen" {
                 self.ask_question(call, signal).await
             } else if bg_started.contains(&id) {
@@ -2915,7 +3012,7 @@ impl Agent {
     }
 
     fn hookable(name: &str) -> bool {
-        !is_sub(name) && !name.starts_with(crate::asktools::PREFIX) && !["goal_done", "frage_stellen", "plan_vorlegen", EFFORT_TOOL].contains(&name)
+        !is_sub(name) && !name.starts_with(crate::asktools::PREFIX) && !["goal_done", "frage_stellen", "plan_vorlegen", EFFORT_TOOL, LOOP_TOOL].contains(&name)
     }
 
     fn hooks_for(&self, kind: &str, name: &str, arguments: &str) -> Vec<String> {
@@ -3010,6 +3107,7 @@ impl Agent {
             confirm: Some(self.confirm_fn()),
             panel: false,
             offline: self.no_internet(),
+            check_chain: check_chain(&self.messages()),
         };
         run_tool(self.o.terminal.as_deref(), name, &Value::String(arguments.to_string()), &ctx).await
     }
@@ -4431,6 +4529,10 @@ impl Agent {
             if m["role"] == "btw" {
                 return json!({ "role": "btw", "id": m["id"], "question": m["question"], "answer": m["answer"], "error": m["error"], "time": m["time"], "after": m["after"], "kind": m.get("kind").cloned().unwrap_or(Value::Null) });
             }
+            if m["note"] == "nachsehen" {
+                return json!({ "role": "user", "content": m["nachsehen"]["auftrag"], "checkin": m["nachsehen"], "time": m["time"],
+                    "attachments": [], "snapshot": or(&m["snapshot"], Value::Null), "changes": or(&m["changes"], Value::Null), "undone": truthy(&m["undone"]) });
+            }
             json!({ "role": if truthy(&m["auto"]) { json!("auto") } else { m["role"].clone() }, "content": m["content"], "time": m["time"],
                 "attachments": or(&m["attachments"], json!([])), "snapshot": or(&m["snapshot"], Value::Null), "changes": or(&m["changes"], Value::Null), "undone": truthy(&m["undone"]) })
         };
@@ -5009,6 +5111,82 @@ mod tests {
         assert!(FREE_ALLOWED.contains(&"einstellung_aendern"), "auch in Chats ohne Projekt");
         assert!(!PLAN_ALLOWED.contains(&"einstellung_aendern") && !crate::modes::READ_ONLY.contains(&"einstellung_aendern"), "ändert etwas: nicht im Plan- und Lesemodus");
         assert!(!crate::helpers::HELPER_TOOLS.contains(&"einstellung_aendern"), "nicht für Hilfsagenten");
+    }
+
+    // ---------- ASK plant selbst (E119) ----------
+
+    #[tokio::test]
+    async fn nachsehen_zaehlt_und_erscheint_als_eigene_nachricht() {
+        let t = make(Fake::new(vec![text("Ich sehe in 10 Minuten nach."), text("Die CI ist grün."), text("Gut.")]), |_| {});
+        t.send("Pushe und schau, ob die CI grün wird").await;
+        assert_eq!(check_chain(&t.agent.messages()), 0);
+        let check = json!({ "auftrag": "CI von PR 70 prüfen", "um": 1, "verspaetet": false });
+        t.agent.run_turn("[Nachsehen] … Deine Notiz:\nCI von PR 70 prüfen", vec![], json!({ "nachsehen": check })).await;
+        assert_eq!(check_chain(&t.agent.messages()), 1);
+        // Das Modell bekommt den ganzen Text, der Chat zeigt nur die Notiz, als Nachsehen markiert
+        let tr = t.agent.transcript();
+        let item = tr.as_array().unwrap().iter().find(|m| m.get("checkin").is_some()).cloned().unwrap();
+        assert_eq!((item["role"].as_str(), item["content"].as_str()), (Some("user"), Some("CI von PR 70 prüfen")));
+        let last = t.ask.requests().last().unwrap().messages.clone();
+        assert!(last.iter().any(|m| js_string(&m["content"]).contains("[Nachsehen]")));
+        // Eine Nachricht der Person setzt den Zähler zurück
+        t.send("danke").await;
+        assert_eq!(check_chain(&t.agent.messages()), 0);
+    }
+
+    #[tokio::test]
+    async fn wiederholen_nur_nach_bestaetigung_und_mindestens_fuenf_minuten() {
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let answer = Arc::new(AtomicBool::new(false));
+        let (a2, an2) = (asked.clone(), answer.clone());
+        let replies = vec![
+            calls(vec![call("c1", LOOP_TOOL, json!({ "intervall": "1m", "auftrag": "Build prüfen" }))]), text("Geht nicht."),
+            calls(vec![call("c2", LOOP_TOOL, json!({ "intervall": "30m", "auftrag": "Build prüfen" }))]), text("Abgelehnt."),
+            calls(vec![call("c3", LOOP_TOOL, json!({ "intervall": "30m", "auftrag": "Build prüfen" }))]), text("Läuft."),
+            calls(vec![call("c4", LOOP_TOOL, json!({ "aktion": "stopp" }))]), text("Aus."),
+        ];
+        let planning = Arc::new(crate::plantools::Planning { file: Arc::new(|| PathBuf::from("gibt-es-nicht.json")), changed: Arc::new(|| {}), updates: None, version: "0".into() });
+        let t = make(Fake::new(replies), move |o| {
+            o.knowledge = Some(KnowledgeCtx { planning: Some(planning), ..Default::default() });
+            o.confirm = Some(Arc::new(move |m, d, _o| {
+                a2.lock().push(format!("{m}\n{d}"));
+                let ok = an2.load(Ordering::SeqCst);
+                Box::pin(async move { Confirmed { ok, checked: false } })
+            }));
+        });
+        t.send("prüf alle paar Minuten den Build").await;
+        assert!(asked.lock().is_empty(), "zu kurz: gar nicht erst fragen");
+        assert!(t.agent.state()["loop"].is_null());
+        t.send("dann alle 30 Minuten").await;
+        assert_eq!(asked.lock().len(), 1);
+        assert!(t.agent.state()["loop"].is_null(), "abgelehnt");
+        answer.store(true, Ordering::SeqCst);
+        t.send("doch").await;
+        assert_eq!(t.agent.state()["loop"]["every"], 30 * 60_000);
+        t.send("hör auf").await;
+        assert_eq!(asked.lock().len(), 2, "stoppen ohne Rückfrage");
+        assert!(t.agent.state()["loop"].is_null());
+    }
+
+    #[tokio::test]
+    async fn planen_nur_wenn_die_app_es_hergibt_und_nie_im_planmodus() {
+        let t = make(Fake::new(vec![text("Gut.")]), |_| {});
+        t.send("schau später nach").await;
+        let names = tool_names(&t.ask.requests()[0]);
+        for n in ["spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen", LOOP_TOOL] {
+            assert!(!names.iter().any(|x| x == n), "{n} ohne App");
+        }
+        assert!(names.iter().any(|x| x == "github_pruefungen"));
+        let planning = Arc::new(crate::plantools::Planning { file: Arc::new(|| PathBuf::from("x.json")), changed: Arc::new(|| {}), updates: None, version: "0".into() });
+        let t = make(Fake::new(vec![text("Gut.")]), move |o| o.knowledge = Some(KnowledgeCtx { planning: Some(planning), ..Default::default() }));
+        t.send("schau später nach").await;
+        let names = tool_names(&t.ask.requests()[0]);
+        for n in ["spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen", LOOP_TOOL] {
+            assert!(names.iter().any(|x| x == n), "{n}");
+            assert!(FREE_ALLOWED.contains(&n), "{n} auch ohne Projekt");
+            assert!(!PLAN_ALLOWED.contains(&n) && !crate::modes::READ_ONLY.contains(&n) && !crate::helpers::HELPER_TOOLS.contains(&n), "{n}");
+        }
+        assert!(PLAN_ALLOWED.contains(&"github_pruefungen"), "nur lesend");
     }
 
     #[tokio::test]

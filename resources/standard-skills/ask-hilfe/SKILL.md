@@ -272,11 +272,18 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - **«Anleitung für andere KI»**: In den Einstellungen unter Mods. «Kopieren» legt die Anleitung in die Zwischenablage (in den Chat von Claude, ChatGPT, Codex oder Copilot einfügen, Mod beschreiben), «Speichern …» sichert sie als SKILL.md (in Claude als Skill «ask-mods»). Den fertigen Ordner holt man mit «Aus Ordner importieren …».
 - Du kannst Mods ansehen (`mod_liste`, `mod_lesen`), erstellen oder ändern (`mod_erstellen`), testen (`mod_testen`, auch ausgeschaltet) und einschalten (`mod_einschalten`, mit Rückfrage und bei Code mit deutlicher Warnung). Für das Bauen den Skill `mod-erstellen` benutzen.
 
+## 10b. ASK plant selbst (später nachsehen, geplante Aufgaben)
+
+- Wartet ASK auf etwas (CI auf GitHub, Build, Server, Download), plant es mit spaeter_nachsehen, in diesem Chat später selbst nachzusehen (1 Minute bis 24 Stunden). Über dem Eingabefeld steht eine Karte «Nachsehen um 14:35 …»; × bricht es ab. Zur Zeit schreibt ASK «ASK sieht nach …» in den Chat und meldet den Stand. Höchstens 3 offene pro Chat und 10 nacheinander, ohne dass man selbst schreibt.
+- Den Stand der CI auf GitHub liest ASK mit github_pruefungen (grün, rot, läuft; auf Wunsch mit dem Ende der Logs).
+- Geplante Aufgaben (/geplant) und Wiederholungen (/loop) legt ASK nur an, wenn man darum bittet, und erst nach «Ja» im Dialog. Jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende (Einstellung «Benachrichtigungen»).
+- Das alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft: Einstellungen → «Im Hintergrund weiterlaufen». Dann schliesst das Kreuz ASK nicht, sondern ASK bleibt als Symbol unten rechts bei den ausgeblendeten Symbolen; «ASK beenden» im Menü des Symbols beendet es wirklich. Ist der Laptop aus oder ASK beendet, holt ASK ein Nachsehen beim nächsten Start nach (bis 24 Stunden später).
+
 ## 11. Updates, Beta, «Neu in ASK», Version
 
 - Die installierte App sucht 20 Sekunden nach dem Start und danach alle 6 Stunden nach einer neuen Version. Gibt es eine, fragt sie einmal «ASK x.y.z ist da. Jetzt aktualisieren?» mit der Liste der Neuerungen. Während ASK arbeitet, fragt sie nie.
 - Nach «Jetzt aktualisieren» lädt das Update im Hintergrund; man kann weiterarbeiten. Unten links zeigt eine Karte den Fortschritt, danach einen Countdown von 10 Sekunden; dann schliesst sich ASK, installiert und startet von selbst neu. «Jetzt neu starten» wartet nicht; «Später» installiert erst beim Schliessen von ASK. Chats, Ordner und Einstellungen bleiben.
-- Von Hand suchen: Profil → Nach Updates suchen, Einstellungen → Über ASK → Nach Updates suchen oder `/update`.
+- Von Hand suchen: Profil → Nach Updates suchen, Einstellungen → Über ASK → Nach Updates suchen oder `/update`. Oder im Chat «Such nach Updates»: ASK fragt in einem Dialog und sucht dann (Werkzeug nach_updates_suchen); installiert wird nur über das Update-Fenster. Beta-Versionen schaltet nur die Person selbst ein oder aus.
 - **Beta-Versionen erhalten**: Profil → Beta-Versionen erhalten, Einstellungen → Über ASK oder `/beta`. Beta-Versionen bringen Neues früher und können Fehler haben.
 - **Neu in ASK**: Nach jedem Update erscheint einmal eine Karte mit den Neuerungen. Jederzeit: Profil → Neu in ASK.
 - **Version**: Einstellungen → Über ASK (Zeile «Version …») oder im Profilmenü.

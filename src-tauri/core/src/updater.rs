@@ -253,6 +253,31 @@ impl Updater {
         }
     }
 
+    /// Suche, um die die Person ASK im Chat gebeten hat (Werkzeug nach_updates_suchen, ENTSCHEIDE E119): ohne eigene
+    /// Meldungen und nie ein Neustart (anders als `check(true)` im Zustand «geladen»). Ist eine Version da, kommt das
+    /// Update-Fenster wie sonst, während ASK arbeitet erst danach; dort entscheidet die Person. Gibt den Stand zurück.
+    pub async fn check_quiet(self: &Arc<Self>) -> Value {
+        let state = self.state();
+        if !self.enabled || matches!(state.as_str(), "lädt" | "geladen" | "neustart" | "installiert") {
+            return self.snapshot();
+        }
+        let had_offer = state == "verfügbar" && self.s.lock().info.is_some();
+        self.set("prüft", |s| s.error.clear());
+        match self.o.backend.check((self.o.beta)()).await {
+            Err(err) => {
+                let msg = err.to_string().lines().next().unwrap_or("").to_string();
+                self.set("fehler", |s| s.error = msg);
+            }
+            Ok(Some(info)) if !info.version.is_empty() => {
+                self.set("verfügbar", |s| s.info = Some(info));
+                let me = self.clone();
+                tokio::spawn(async move { me.offer().await });
+            }
+            Ok(_) => self.set(if had_offer { "verfügbar" } else { "aktuell" }, |_| {}),
+        }
+        self.snapshot()
+    }
+
     /// Klick auf «Update» in der Statuszeile oder «Jetzt neu starten» in der Karte
     pub async fn action(self: &Arc<Self>) {
         match self.state().as_str() {
@@ -556,6 +581,32 @@ mod tests {
         assert_eq!(s.u.snapshot()["state"], "installiert");
         assert_eq!(s.before.load(Ordering::SeqCst), 1);
         assert_eq!(s.fake.installs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn suche_ueber_ask_ohne_meldungen_und_ohne_neustart() {
+        // Neueste Version: keine Meldung, Stand «aktuell»
+        let s = setup(None, vec![], false, true);
+        let v = s.u.check_quiet().await;
+        assert_eq!(v["state"], "aktuell");
+        assert!(s.dialogs.lock().is_empty());
+        // Neue Version: Stand «verfügbar», das Update-Fenster kommt wie sonst
+        let s = setup(info("0.2.0", ""), vec![1], false, true);
+        let v = s.u.check_quiet().await;
+        assert_eq!((v["state"].as_str(), v["version"].as_str()), (Some("verfügbar"), Some("0.2.0")));
+        for _ in 0..50 {
+            if !s.dialogs.lock().is_empty() { break; }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(s.dialogs.lock().len(), 1);
+        // Schon geladen: nicht neu starten, nur den Stand melden
+        s.u.s.lock().state = "geladen".into();
+        assert_eq!(s.u.check_quiet().await["state"], "geladen");
+        assert_eq!(s.fake.installs.load(Ordering::SeqCst), 0);
+        // Entwicklungsmodus: keine Suche
+        let s = setup(info("0.2.0", ""), vec![], false, false);
+        assert_eq!(s.u.check_quiet().await["enabled"], false);
+        assert!(s.fake.betas.lock().is_empty());
     }
 
     #[tokio::test]

@@ -1503,6 +1503,10 @@ button.docs-quote:hover { filter: brightness(.97); }
 .weekdays { display: flex; gap: 6px; flex-wrap: wrap; }
 .schedule-list .off { opacity: .6; }
 .loop-bar { border-color: var(--accent, #0082B4); }
+/* Nachsehen (E119): Karte über dem Eingabefeld und Eingabe von ASK im Chat */
+.check-bar { border-color: var(--accent, #0082B4); border-style: dashed; }
+.msg.checkin { font-size: 13px; padding: 6px 10px; border-left: 3px dashed var(--accent, #0082B4); margin: 8px 0; }
+.msg.checkin .checkin-text { white-space: pre-wrap; }
 
 /* Darstellung aus der Fork (E97): Schriftgrösse im Chat, breiter Chat, Akzentfarbe */
 html[data-font="klein"] .transcript { font-size: 13px; }

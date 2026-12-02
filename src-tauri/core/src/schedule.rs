@@ -4,6 +4,8 @@
 //! - `woechentlich`: Uhrzeit und Wochentage (1 = Montag … 7 = Sonntag)
 //! - `einmal`: Datum und Uhrzeit; danach ist sie aus
 //! - `intervall`: alle N Minuten (5 Minuten bis 7 Tage)
+//! - `nachsehen` (ENTSCHEIDE E119): ASK sieht einmal in einem bestimmten Chat nach (Werkzeug spaeter_nachsehen), in 1 Minute
+//!   bis 24 Stunden. Nicht in der Liste unter /geplant; der Chat zeigt sie als Karte mit ×. Nach dem Lauf fällt sie weg.
 //!
 //! Jeder Lauf beginnt einen neuen Chat «Geplant: <Name>» in ihrem Ordner (app.rs, `run_scheduled`). War die App zur
 //! geplanten Zeit zu, holt ASK den Lauf beim nächsten Start nach (`nachholen`) oder überspringt ihn.
@@ -21,6 +23,49 @@ pub const MAX_INTERVAL_MIN: i64 = 7 * 24 * 60;
 pub const GRACE_MS: i64 = 10 * 60 * 1000;
 /// /loop: höchstens so viele Läufe
 pub const LOOP_MAX_RUNS: u32 = 50;
+/// Nachsehen (E119): frühestens in 1 Minute, spätestens in 24 Stunden; war ASK zu, wird es bis 24 Stunden nachgeholt
+pub const CHECK_MAX_MIN: i64 = 24 * 60;
+pub const CHECK_LATE_MS: i64 = 24 * 60 * 60 * 1000;
+/// Höchstens so viele offene pro Chat und so viele nacheinander, ohne dass die Person dazwischen schreibt
+pub const CHECK_OPEN_MAX: usize = 3;
+pub const CHECK_CHAIN_MAX: u32 = 10;
+
+/// Ein Nachsehen von ASK (E119), keine geplante Aufgabe der Person
+pub fn is_check(task: &Value) -> bool {
+    task["art"] == "nachsehen"
+}
+
+/// Neues Nachsehen im Chat `chat`. `chain`: das wievielte nacheinander (1 = das erste seit der letzten Nachricht der Person)
+pub fn check_in(chat: &str, folder: &str, minutes: i64, prompt: &str, chain: u32, now: i64) -> Result<Value> {
+    let prompt = take_chars(prompt.trim(), 2000);
+    if prompt.is_empty() {
+        bail!("Es fehlt, was du nachsehen willst (auftrag).");
+    }
+    if chat.is_empty() || folder.is_empty() {
+        bail!("Nachsehen geht nur in einem gespeicherten Chat.");
+    }
+    if !(1..=CHECK_MAX_MIN).contains(&minutes) {
+        bail!("minuten muss zwischen 1 und 1440 (24 Stunden) liegen.");
+    }
+    let at = now + minutes * 60_000;
+    Ok(json!({
+        "id": format!("n{}", hex::encode(rand::random::<[u8; 5]>())),
+        "art": "nachsehen", "name": "Nachsehen", "auftrag": prompt, "ordner": folder, "chat": chat,
+        "um": at, "naechster": at, "an": true, "erstellt": now, "kette": chain,
+    }))
+}
+
+/// Offene Nachsehen dieses Chats, das nächste zuerst
+pub fn checks_for(list: &[Value], chat: &str) -> Vec<Value> {
+    let mut v: Vec<Value> = list.iter().filter(|t| is_check(t) && t["chat"] == chat && t["an"] != json!(false)).cloned().collect();
+    v.sort_by_key(|t| t["um"].as_i64().unwrap_or(0));
+    v
+}
+
+/// Erledigte Nachsehen entfernen (sie laufen nur einmal)
+pub fn prune(list: &mut Vec<Value>) {
+    list.retain(|t| !(is_check(t) && t["an"] == json!(false)));
+}
 
 pub fn file() -> PathBuf {
     crate::paths::user_data().join("geplant.json")
@@ -28,6 +73,24 @@ pub fn file() -> PathBuf {
 
 pub fn load_from(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default()
+}
+
+static EDIT: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+
+/// Liste ändern: laden, `f`, speichern, ohne dass ein anderer Teil von ASK dazwischen schreibt (Werkzeuge von ASK und
+/// der Takt laufen gleichzeitig). Scheitert `f`, bleibt die Datei, wie sie ist.
+pub fn edit<T>(path: &std::path::Path, f: impl FnOnce(&mut Vec<Value>) -> Result<T>) -> Result<T> {
+    let _guard = EDIT.lock();
+    let mut list = load_from(path);
+    let out = f(&mut list)?;
+    save_to(path, &list)?;
+    Ok(out)
+}
+
+/// Uhrzeit für Texte: «14:35», an einem anderen Tag «03.12. 14:35»
+pub fn clock(ms: i64, now: i64) -> String {
+    let (Some(t), Some(n)) = (Local.timestamp_millis_opt(ms).single(), Local.timestamp_millis_opt(now).single()) else { return String::new() };
+    if t.date_naive() == n.date_naive() { t.format("%H:%M").to_string() } else { t.format("%d.%m. %H:%M").to_string() }
 }
 
 pub fn save_to(path: &std::path::Path, list: &[Value]) -> Result<()> {
@@ -51,6 +114,7 @@ fn local_ms(d: NaiveDate, t: NaiveTime) -> Option<i64> {
 /// Nächste Zeit nach `after` (ms), None: keine mehr (einmal schon vorbei, keine Wochentage)
 pub fn next_run(task: &Value, after: i64) -> Option<i64> {
     match js_string(&task["art"]).as_str() {
+        "nachsehen" => task["um"].as_i64().filter(|at| *at > after),
         "einmal" => {
             let d = NaiveDate::parse_from_str(&js_string(&task["datum"]), "%Y-%m-%d").ok()?;
             let at = local_ms(d, hm(&js_string(&task["zeit"]))?)?;
@@ -152,7 +216,9 @@ pub fn due(list: &[Value], now: i64) -> Vec<(usize, bool)> {
         .filter(|(_, t)| t["an"] != json!(false))
         .filter_map(|(i, t)| {
             let at = t["naechster"].as_i64()?;
-            (at <= now).then_some((i, now - at > GRACE_MS))
+            // Nachsehen: bis 24 Stunden zu spät holt ASK es noch nach (mit Hinweis «verspätet»)
+            let grace = if is_check(t) { CHECK_LATE_MS } else { GRACE_MS };
+            (at <= now).then_some((i, now - at > grace))
         })
         .collect()
 }
@@ -203,7 +269,7 @@ pub fn describe(task: &Value) -> String {
 
 /// Liste für die Oberfläche: mit Beschreibung des Zeitplans
 pub fn for_ui(list: &[Value]) -> Value {
-    Value::Array(list.iter().map(|t| { let mut t = t.clone(); t["plan"] = json!(describe(&t)); t }).collect())
+    Value::Array(list.iter().filter(|t| !is_check(t)).map(|t| { let mut t = t.clone(); t["plan"] = json!(describe(&t)); t }).collect())
 }
 
 /// Für Tests: Zeit aus Datum und Uhrzeit
@@ -272,6 +338,35 @@ mod tests {
         assert_eq!(describe(&t), "Mo, Di um 07:30");
         assert_eq!(describe(&json!({ "art": "intervall", "minuten": 120 })), "alle 2 Std.");
         assert!(hour_of(t["naechster"].as_i64().unwrap()) == 7);
+    }
+
+    #[test]
+    fn nachsehen_einmal_im_chat_und_nicht_in_der_liste() {
+        let now = at("2026-12-02", "14:00");
+        assert!(check_in("c1", "C:/p", 0, "CI prüfen", 1, now).is_err(), "unter einer Minute");
+        assert!(check_in("c1", "C:/p", 1441, "CI prüfen", 1, now).is_err(), "über 24 Stunden");
+        assert!(check_in("c1", "C:/p", 10, "  ", 1, now).is_err(), "ohne Auftrag");
+        assert!(check_in("", "C:/p", 10, "CI prüfen", 1, now).is_err(), "ohne Chat");
+        let t = check_in("c1", "C:/p", 15, "CI prüfen", 2, now).unwrap();
+        assert_eq!(t["um"], at("2026-12-02", "14:15"));
+        assert_eq!(t["kette"], 2);
+        let mut list = vec![t, clean(&json!({ "name": "A", "auftrag": "x", "ordner": "C:/p", "zeit": "07:30", "tage": [1] }), now).unwrap()];
+        // Nicht unter /geplant
+        assert_eq!(for_ui(&list).as_array().unwrap().len(), 1);
+        assert_eq!(checks_for(&list, "c1").len(), 1);
+        assert!(checks_for(&list, "c2").is_empty());
+        // Fällig zur Zeit, pünktlich
+        assert!(due(&list, at("2026-12-02", "14:10")).is_empty());
+        assert_eq!(due(&list, at("2026-12-02", "14:15")), vec![(0, false)]);
+        // Verspätet (ASK war zu): bis 24 Stunden noch nachholen, danach verpasst
+        assert_eq!(due(&list, at("2026-12-02", "20:00")), vec![(0, false)]);
+        assert_eq!(due(&list, at("2026-12-03", "14:16")), vec![(0, true)]);
+        // Nach dem Lauf aus und weg
+        advance(&mut list[0], true, at("2026-12-02", "14:15"));
+        assert_eq!(list[0]["an"], false);
+        prune(&mut list);
+        assert_eq!(list.len(), 1);
+        assert!(!is_check(&list[0]));
     }
 
     #[test]
