@@ -786,7 +786,22 @@ const sharedChats = {
   ],
 };
 const sharedApi = {
-  sharedList: async () => ({ ok: true, folders: sharedFolders }),
+  sharedList: async () => ({ ok: true, folders: sharedFolders.map((f) => ({ ...f })) }),
+  sharedFolderCreate: async (parent, name) => {
+    record('sharedFolderCreate', parent, name);
+    const p = sharedFolders.find((f) => f.id === parent);
+    if (!p?.write) return { ok: false, reason: 'In diesem Ordner darfst du nur lesen. Schreibrechte vergibt, wem der Ordner gehört.' };
+    if (sharedFolders.some((f) => f.parent === parent && f.name === name)) return { ok: false, reason: 'Dort gibt es schon einen Ordner mit diesem Namen.' };
+    const f = { id: `sf${sharedFolders.length + 10}`, name, parent, owner: p.owner, ownerName: p.ownerName, mine: false, write: true };
+    sharedFolders.push(f); sharedChats[f.id] = [];
+    return { ok: true, folder: f };
+  },
+  sharedFolderRename: async (id, name) => {
+    record('sharedFolderRename', id, name);
+    const f = sharedFolders.find((x) => x.id === id);
+    if (!f?.write) return { ok: false, reason: 'In diesem Ordner darfst du nur lesen. Schreibrechte vergibt, wem der Ordner gehört.' };
+    f.name = name; return { ok: true };
+  },
   sharedChats: async (id) => { record('sharedChats', id); await wait(150); return { ok: true, chats: sharedChats[id] || [] }; },
   sharedChat: async (id) => {
     const c = Object.values(sharedChats).flat().find((x) => x.id === id);

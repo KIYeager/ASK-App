@@ -565,12 +565,12 @@ export default function App() {
     return () => { clearInterval(t); if (typeof off === 'function') off(); };
   }, [loggedIn]);
 
-  // Geteilte Ordner: beim Anmelden und alle 5 Minuten
+  // Geteilte Ordner: beim Anmelden, alle 5 Minuten und nach eigenen Änderungen (neuer Ordner, Umbenennen)
+  const loadShared = () => api().sharedList?.().then((r) => { if (r?.ok) setShared(r.folders || []); }).catch(() => {});
   useEffect(() => {
     if (!loggedIn) { setShared([]); return undefined; }
-    const load = () => api().sharedList?.().then((r) => { if (r?.ok) setShared(r.folders || []); }).catch(() => {});
-    load();
-    const t = setInterval(load, 300000);
+    loadShared();
+    const t = setInterval(loadShared, 300000);
     return () => clearInterval(t);
   }, [loggedIn]);
   const openShared = (c, f) => {
@@ -1112,7 +1112,7 @@ export default function App() {
             update={state.update} onUpdate={() => api().updateAction()}
             onRefresh={loadChats}
             teams={teams.map((t) => (t.id === team?.id || (t.last > 0 && (seenTeams[t.id] || 0) >= t.last) ? { ...t, unread: 0 } : t))} activeTeam={team?.id || null} onOpenTeam={openTeam}
-            shared={shared} activeShared={sharedItem?.id || null} onOpenShared={openShared}
+            shared={shared} activeShared={sharedItem?.id || null} onOpenShared={openShared} onSharedChanged={loadShared} notice={notice}
             onNewTeam={() => setDialog({ name: 'group-new', onDone: (r) => { api().groupsList().then((l) => { if (l?.ok) setTeams(l.groups || []); }); if (r?.group?.id) openTeam(r.group.id); } })} />
         ) : <span />}
         {leftOpen ? <div className="resizer" data-panel="chatbar" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Breite der Projekte"
