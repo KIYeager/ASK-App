@@ -1,5 +1,7 @@
 # ASK Code und Subagents: Vergleich und Plan
 
+> Hinweis: Mods sind seit ENTSCHEIDE E121 entfernt. Wo dieser Plan Mods nennt, ist das Geschichte.
+
 Stand: 30.11.2026, `main` bei 0.4.3-beta.5 (`5a4e49c`). Das ist die Vorlage zum Entscheiden: Erst nach dem OK wird gebaut. Gelesen habe ich AGENTS.md, README.md, ENTSCHEIDE (E19, E46, E47, E51, E55, E72, E73, E76, E77, E79, E90 bis E99) und den Code (`agent.rs`, `helpers.rs`, `approvals.rs`, `modes.rs`, `snapshot.rs`, `app.rs`, `chatModel.mjs`, `Composer.jsx`, `RightPanel.jsx`, `Knowledge.jsx`).
 
 ## Teil A: Vergleich mit Claude Code

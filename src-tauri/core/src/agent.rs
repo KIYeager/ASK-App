@@ -178,7 +178,7 @@ pub fn plan_tool() -> Value {
 pub const WAIT_TOOL: &str = "teilaufgaben_abwarten";
 
 const PLAN_ALLOWED: &[&str] = &[WAIT_TOOL, "read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER, SUBTASK,
-    "chat_search", "chat_read", "github_status", "github_pruefungen", "server_liste", "skill_lesen", "mod_liste", "mod_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
+    "chat_search", "chat_read", "github_status", "github_pruefungen", "server_liste", "skill_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
     "doc_liste", "doc_lesen"];
 /// Chat ohne Projekt (ENTSCHEIDE E78): Gespräch, Web, Bilder, Anhänge lesen und Gedächtnis. Nichts, was Dateien
 /// ändert, Befehle ausführt oder nach aussen wirkt; andere Aufrufe lehnt `step` auch dann ab, wenn das Modell sie
@@ -768,8 +768,6 @@ pub struct AgentOptions {
     pub get_code_mode: Arc<dyn Fn() -> String + Send + Sync>,
     /// Zusatz im Systemprompt von Code-Sitzungen (code.md, CLAUDE.md und AGENTS.md des Projekts)
     pub get_code_prompt: Arc<dyn Fn() -> String + Send + Sync>,
-    /// Regeln eingeschalteter Mods: vor diesen Arten von Schritten immer fragen (mods.rs, E72)
-    pub get_ask_before: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
     /// Nach der ersten Antwort einen Titel von ASK schreiben lassen (in Tests aus, sonst bekäme die Attrappe eine Anfrage mehr)
     pub auto_title: bool,
     /// Chat ohne Projekt (ENTSCHEIDE E78): nur die Werkzeuge aus `FREE_ALLOWED`, kein Planmodus
@@ -832,7 +830,6 @@ impl AgentOptions {
             get_parallel: Arc::new(|| PARALLEL),
             get_code_mode: Arc::new(|| "nachfragen".into()),
             get_code_prompt: Arc::new(String::new),
-            get_ask_before: Arc::new(Vec::new),
             auto_title: false,
             free: false,
             get_compact_reserve: Arc::new(|| 0),
@@ -858,34 +855,6 @@ pub fn clean_title(text: &str) -> String {
     if clean.chars().count() < 2 || clean.contains('?') || clean.split_whitespace().count() > 8 { String::new() } else { take_chars(&clean, 60) }
 }
 
-/// Rückfrage aus einer Regel eines Mods («nachfragen»): Mods können ASK nur strenger machen
-pub fn mod_rule_risk(name: &str, args: &Value, kinds: &[String]) -> Option<Risk> {
-    let has = |k: &str| kinds.iter().any(|x| x == k);
-    let command = || js_string(args.get(if name == "server_starten" { "befehl" } else { "command" }).unwrap_or(&Value::Null));
-    let risk = |kind: &str, title: String, detail: String| Some(Risk { kind: format!("mod-{kind}"), title, detail, reason: "Ein eingeschalteter Mod verlangt hier eine Rückfrage.".into() });
-    match name {
-        "run_command" | "server_starten" if has("loeschen") && crate::approvals::analyze(&command(), 0).del => risk("loeschen", "Darf ASK Dateien löschen?".into(), take_chars(&command(), 300)),
-        "run_command" | "server_starten" if has("befehle") => risk("befehle", "Befehl ausführen?".into(), take_chars(&command(), 300)),
-        "write_file" | "edit_file" if has("schreiben") => {
-            let path = js_string(args.get("path").unwrap_or(&Value::Null));
-            risk("schreiben", format!("Darf ASK «{path}» schreiben?"), path)
-        }
-        "doc_erstellen" | "doc_bearbeiten" if has("schreiben") => {
-            let path = if name == "doc_erstellen" { js_string(args.get("titel").unwrap_or(&Value::Null)) } else { js_string(args.get("pfad").unwrap_or(&Value::Null)) };
-            risk("schreiben", format!("Darf ASK das Doc «{path}» schreiben?"), path)
-        }
-        // Hilfsagenten suchen und lesen selbst im Web (helpers.rs), ohne eigene Rückfrage: darum einmal vor dem Start
-        HELPER | SUBTASK if has("web") => {
-            let what = ["titel", "auftrag"].iter().find_map(|k| args.get(*k).filter(|v| truthy(v)).map(js_string)).unwrap_or_default();
-            risk("web", "Darf der Hilfsagent ins Internet?".into(), take_chars(&what, 300))
-        }
-        "web_search" | "web_fetch" | "browser" if has("web") => {
-            let what = ["query", "url", "address", "action"].iter().find_map(|k| args.get(*k).filter(|v| truthy(v)).map(js_string)).unwrap_or_default();
-            risk("web", "Darf ASK ins Internet?".into(), take_chars(&what, 300))
-        }
-        _ => None,
-    }
-}
 
 /// Eine Rückfrage vor einem Schritt: das Risiko und ob der Prüfer es festgestellt hat
 #[derive(Clone)]
@@ -1014,8 +983,6 @@ pub struct Agent {
     /// Laufende Prüfung mit /review: «Stopp» und ein Chatwechsel halten auch sie an
     reviewing: Mutex<Option<Signal>>,
     approvals: Mutex<HashMap<String, oneshot::Sender<String>>>,
-    /// Titel und Details offener Rückfragen (für die Bestätigung bei eingeschalteten Mods, E72)
-    approval_text: Mutex<HashMap<String, (String, String)>>,
     /// Gemeinsame Bremse der Subagents bei Überlast (E108)
     throttle: Arc<crate::helpers::Throttle>,
     /// Eigenes Modell dieses Agenten statt des gewählten (Gruppen, E111); leer: das gewählte
@@ -1094,7 +1061,6 @@ impl Agent {
             controller: Mutex::new(None),
             reviewing: Mutex::new(None),
             approvals: Mutex::new(HashMap::new()),
-            approval_text: Mutex::new(HashMap::new()),
             throttle: Arc::new(crate::helpers::Throttle::default()),
             model_override: Mutex::new(String::new()),
             questions: Mutex::new(HashMap::new()),
@@ -3217,7 +3183,6 @@ Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit ×
         if signal.is_cancelled() {
             return "no".into();
         }
-        let asked = asked.or_else(|| mod_rule_risk(&name, &args, &(self.o.get_ask_before)()).map(|risk| Asked { risk, reviewed: false }));
         let file_change = matches!(name.as_str(), "write_file" | "edit_file");
         // «Vor jeder Dateiänderung fragen» (aus der Fork): auch dort, wo die Regeln nicht fragen würden
         let asked = asked.or_else(|| {
@@ -3241,7 +3206,6 @@ Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit ×
         let (tx, rx) = oneshot::channel::<String>();
         if self.o.auto_approve.is_none() {
             self.approvals.lock().insert(id.clone(), tx);
-            self.approval_text.lock().insert(id.clone(), (asked.risk.title.clone(), asked.risk.detail.clone()));
         }
         let mut ev = json!({ "type": "approval", "id": id, "kind": asked.risk.kind, "title": asked.risk.title, "detail": asked.risk.detail,
             "reason": asked.risk.reason, "reviewed": asked.reviewed });
@@ -3264,7 +3228,6 @@ Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit ×
             }
         };
         self.approvals.lock().remove(&id);
-        self.approval_text.lock().remove(&id);
         self.close_event(&id);
         if answer == "always" {
             self.inner.lock().allowed.insert(asked.risk.kind.clone());
@@ -3416,11 +3379,6 @@ Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit ×
         let Some(tx) = self.questions.lock().remove(id) else { return false };
         let _ = tx.send(take_chars(text, 4000));
         true
-    }
-
-    /// Titel und Details einer offenen Rückfrage
-    pub fn approval_text(&self, id: &str) -> Option<(String, String)> {
-        self.approval_text.lock().get(id).cloned()
     }
 
     /// Antwort der Person auf eine Rückfrage: «yes» | «always» | «no»
@@ -4574,20 +4532,6 @@ mod tests {
         assert_eq!(clean_title("«Welche App meinst du?»"), "");
         assert_eq!(clean_title("Ich habe für dich einen schönen Titel gefunden der passt"), "", "ganzer Satz");
     }
-
-    #[test]
-    fn regeln_der_mods_machen_nur_strenger() {
-        let k = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert!(mod_rule_risk("run_command", &json!({ "command": "dir" }), &[]).is_none());
-        assert_eq!(mod_rule_risk("run_command", &json!({ "command": "dir" }), &k(&["befehle"])).unwrap().kind, "mod-befehle");
-        assert_eq!(mod_rule_risk("run_command", &json!({ "command": "del a.txt" }), &k(&["loeschen"])).unwrap().kind, "mod-loeschen");
-        assert!(mod_rule_risk("run_command", &json!({ "command": "dir" }), &k(&["loeschen"])).is_none());
-        assert_eq!(mod_rule_risk("write_file", &json!({ "path": "a.md" }), &k(&["schreiben"])).unwrap().title, "Darf ASK «a.md» schreiben?");
-        assert_eq!(mod_rule_risk("web_fetch", &json!({ "url": "https://x.ch" }), &k(&["web"])).unwrap().detail, "https://x.ch");
-        assert!(mod_rule_risk("read_file", &json!({ "path": "a.md" }), &k(&["schreiben", "web", "befehle", "loeschen"])).is_none());
-        assert_eq!(mod_rule_risk(HELPER, &json!({ "titel": "Preise", "auftrag": "x" }), &k(&["web"])).unwrap().detail, "Preise");
-        assert!(mod_rule_risk(HELPER, &json!({ "titel": "Preise" }), &k(&["schreiben"])).is_none());
-    }
     use super::*;
     use crate::askapi::ToolCall;
     use crate::memory::Memory;
@@ -5282,7 +5226,7 @@ mod tests {
         for allowed in ["read_file", "web_search", "web_fetch", "frage_stellen"] {
             assert!(names.contains(&allowed.to_string()), "{allowed} fehlt");
         }
-        for denied in ["write_file", "edit_file", "run_command", "server_starten", "github_push", "browser", "hilfsagent", "plan_vorlegen", "skill_erstellen", "mod_erstellen"] {
+        for denied in ["write_file", "edit_file", "run_command", "server_starten", "github_push", "browser", "hilfsagent", "plan_vorlegen", "skill_erstellen"] {
             assert!(!names.contains(&denied.to_string()), "{denied} darf ohne Projekt nicht angeboten werden");
         }
         assert!(names.iter().all(|n| FREE_ALLOWED.contains(&n.as_str())), "nur Werkzeuge aus FREE_ALLOWED: {names:?}");
@@ -6450,33 +6394,6 @@ mod tests {
         let sync = seen.lock().clone();
         assert_eq!(sync.len(), 2, "beide laufenden Subagents: {sync:?}");
         assert!(sync[0]["id"] == "s1" && sync[0]["nr"] == 1 && sync[0]["titel"] == "Teil 1" && sync[1]["id"] == "s2", "{sync:?}");
-    }
-
-    #[tokio::test]
-    async fn abgelehnter_hilfsagent_startet_gar_nicht_die_anderen_laufen() {
-        // Mod-Regel «web»: vor jedem Hilfsagenten eine Rückfrage; den zweiten lehnt die Person ab
-        let three: Vec<ToolCall> = (1..=3).map(|n| call(&format!("h{n}"), "hilfsagent", json!({ "titel": format!("Teil {n}"), "auftrag": format!("Teil {n} klären") }))).collect();
-        let fake = helper_fake(vec![completion("", three), completion("Fertig.", vec![])]);
-        let (agent, _folder, events) = helper_agent(fake.clone(), |o| o.get_ask_before = Arc::new(|| vec!["web".to_string()]));
-        let answers: Arc<Mutex<VecDeque<&str>>> = Arc::new(Mutex::new(VecDeque::from(["yes", "no", "yes"])));
-        let a2 = agent.clone();
-        agent.events.on("event", move |ev| {
-            if ev["type"] == "approval" {
-                let a = answers.lock().pop_front().unwrap_or("no");
-                a2.answer_approval(&js_string(&ev["id"]), a);
-            }
-        });
-        agent.run_turn("Finde alles heraus", vec![], json!({})).await;
-        let helpers: Vec<String> = fake.requests.lock().iter().filter(|r| is_helper(r)).map(|r| js_string(&r.messages.last().unwrap()["content"])).collect();
-        assert_eq!(helpers.len(), 2, "der abgelehnte lief nicht: {helpers:?}");
-        assert!(helpers.iter().all(|h| !h.contains("Teil 2")), "{helpers:?}");
-        let last = fake.requests.lock().iter().rfind(|r| !is_helper(r)).cloned().unwrap();
-        let results: Vec<&Value> = last.messages.iter().filter(|m| m["role"] == "tool").collect();
-        assert_eq!(results.iter().map(|m| js_string(&m["tool_call_id"])).collect::<Vec<_>>(), ["h1", "h2", "h3"]);
-        assert!(js_string(&results[0]["content"]).contains("Antwort zu Teil 1 klären"));
-        assert!(js_string(&results[1]["content"]).contains("abgelehnt"), "{}", results[1]["content"]);
-        assert!(js_string(&results[2]["content"]).contains("Antwort zu Teil 3 klären"), "Ergebnis richtig zugeordnet");
-        assert_eq!(events.lock().iter().filter(|e| e["type"] == "tool-start").count(), 3);
     }
 
     #[tokio::test]

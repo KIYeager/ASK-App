@@ -14,7 +14,7 @@
 //! - Die Befehle laufen wie `run_command` im Terminal, mit denselben Rückfragen (Agent, `approve_as` «Hook»).
 //! - Das Modell kann `hooks.json` selbst schreiben. Darum gilt eine Datei erst, wenn die Person sie bestätigt hat;
 //!   gemerkt wird der Fingerabdruck (SHA-256) pro Projektordner in den Einstellungen (`hooksOk`). Jede Änderung
-//!   fragt neu. Läuft Code eines Mods, kommt die Rückfrage von Windows (E72, `App::confirm`).
+//!   fragt neu.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

@@ -398,21 +398,10 @@ function BrowserTab({ browser, active, onClose, onBig, big, servers, root, notic
   );
 }
 
-// Bereich eines Mods: das Element bleibt bestehen (Zustand des Mods), es wird nur ein- und ausgehängt
-function ModPanel({ el }) {
-  const host = useRef(null);
-  useEffect(() => {
-    const box = host.current;
-    box?.appendChild(el);
-    return () => { if (el.parentNode === box) box.removeChild(el); };
-  }, [el]);
-  return <div ref={host} className="mod-panel-host" />;
-}
-
 // ---------- Panel ----------
 
 export default function RightPanel({ tab, setTab, agents, codeView = false, changes, commands, root, free, files, marks, removed, selected, onSelect, onBig, browser, browserActive, onBrowserClose, onBrowserBig, browserBig, onMention, notice,
-  servers = [], running, dialogOpen, onGithub, modPanels = [], docs = {}, code = {} }) {
+  servers = [], running, dialogOpen, onGithub, docs = {}, code = {} }) {
   const serversUp = servers.some((s) => s.state === 'läuft' || s.state === 'startet');
   // Seite und Zeitpunkt des Öffnens (Verweis auf eine Unterlage, E84) bleiben, auch wenn die Datei in «recent» steht
   const entry = selected ? { ...(files.recent.find((f) => f.path === selected.path) || selected), seite: selected.seite, opened: selected.opened } : null;
@@ -450,10 +439,6 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
           </button>
         ) : null}
         {free ? null : <button id="tab-github" type="button" role="tab" aria-selected={tab === 'github'} className={tab === 'github' ? 'on' : ''} onClick={() => setTab('github')}><Icon name="github" size={15} /> GitHub</button>}
-        {modPanels.map((p) => (
-          <button key={p.key} type="button" role="tab" aria-selected={tab === `mod:${p.key}`} className={`mod-tab${tab === `mod:${p.key}` ? ' on' : ''}`}
-            title={`${p.titel} (Mod)`} onClick={() => setTab(`mod:${p.key}`)}><Icon name="puzzle" size={14} /> {p.titel}</button>
-        ))}
       </div>
       <div className="rp-body">
         {tab === 'dateien' ? (
@@ -488,7 +473,6 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
         {tab === 'terminal' ? <TerminalPane key={code.chatId || 'chat'} commands={commands || []} servers={servers} notice={notice} onAsk={code.onAsk} onCompose={code.onCompose} /> : null}
         {tab === 'docs' ? <DocsPane root={root} free={free} files={files} running={running} notice={notice} {...docs} /> : null}
         {tab === 'github' && !free ? <GithubPane root={root} files={files} running={running} dialogOpen={dialogOpen} onConnect={onGithub} /> : null}
-        {modPanels.filter((p) => tab === `mod:${p.key}`).map((p) => <ModPanel key={p.key} el={p.el} />)}
       </div>
     </aside>
   );

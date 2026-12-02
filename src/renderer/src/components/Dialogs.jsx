@@ -7,7 +7,7 @@ import { PreviewBody } from './RightPanel.jsx';
 import Tour from './Tour.jsx';
 import HelpDialog from './Help.jsx';
 import { MemoryDialog, SkillsDialog } from './Knowledge.jsx';
-import SettingsDialog, { CatalogDialog, ModPreviewDialog, ShortcutsDialog, SkillViewDialog } from './Settings.jsx';
+import SettingsDialog, { CatalogDialog, ShortcutsDialog, SkillViewDialog } from './Settings.jsx';
 import { InstructionsDialog, ScheduleDialog, TrashDialog } from './Extras.jsx';
 
 function Dialog({ id, title, wide, full, children, actions, onClose }) {
@@ -543,8 +543,7 @@ export default function Dialogs({ state, dialog, setDialog, selected, startError
         onOpen={(target) => openFromHelp(target)}
         onAsk={(t) => { setDialog(null); onCompose(t); }}
         onLink={(url) => api().openLink(url)} /> : null}
-      {name === 'catalog' ? <CatalogDialog repo={dialog.repo} kind={dialog.kind} onClose={close} /> : null}
-      {name === 'mod-preview' ? <ModPreviewDialog id={dialog.id} onClose={close} /> : null}
+      {name === 'catalog' ? <CatalogDialog repo={dialog.repo} onClose={close} /> : null}
       {name === 'skill-view' ? <SkillViewDialog slug={dialog.slug} onClose={close}
         onCopy={(sk) => setDialog({ name: 'skills', copy: { name: sk.slug, description: sk.description, body: sk.body }, back: dialog.back })} /> : null}
       {name === 'ask-token' ? <TokenDialog state={state} onClose={close} /> : null}

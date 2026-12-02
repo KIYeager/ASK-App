@@ -145,7 +145,6 @@ window.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'r' && !e.shiftKey) key = 'reload-ask';
   else if (e.shiftKey && e.key.toLowerCase() === 'i') key = 'devtools-ask';
   else if (e.shiftKey && e.key.toLowerCase() === 'j') key = 'devtools-ui';
-  else if (e.shiftKey && e.key.toLowerCase() === 'm') key = 'mods-off';
   if (!key) return;
   e.preventDefault();
   window.__TAURI_INTERNALS__.invoke('ipc', { channel: 'ui:shortcut', args: [key] }).catch(() => {});
@@ -204,7 +203,7 @@ impl Views {
             .initialization_script(SHORTCUTS)
             .on_navigation(|url| {
                 // Die Oberfläche navigiert nie weg (wie will-navigate → preventDefault)
-                matches!(url.scheme(), "tauri" | "http" | "https") && is_own_ui(url)
+                is_own_ui_url(url)
             })
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
             .on_page_load(move |_wv, payload| {

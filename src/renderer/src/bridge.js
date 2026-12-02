@@ -215,7 +215,6 @@ export function install() {
   skillsExport: (name) => call('skills:export', name),
   skillsImport: () => call('skills:import'),
   skillsImportFolder: () => call('skills:import-folder'),
-  modAsk: (id, question, system, chat) => call('mods:ask', id, question, system, chat),
   instructionsGet: () => call('instructions:get'),
   instructionsSet: (v) => call('instructions:set', v),
   // ASK Docs (ENTSCHEIDE E81): immer im sichtbaren Projekt
@@ -242,17 +241,7 @@ export function install() {
   docsShareLink: (path) => call('docs:share-link', path),
   docsJoinLink: (link) => call('docs:join-link', link),
   onDocsSync: on('docs:sync'),
-  // Mods und Kataloge (ENTSCHEIDE E71, E72)
-  modsList: () => call('mods:list'),
-  modsGet: (id) => call('mods:get', id),
-  modsActive: () => call('mods:active'),
-  modsEnable: (id, on) => call('mods:enable', id, on),
-  modsOffAll: () => call('mods:off-all'),
-  modsRemove: (id) => call('mods:remove', id),
-  modsImport: () => call('mods:import'),
-  modsFolder: () => call('mods:folder'),
-  modsGuide: (action) => call('mods:guide', action || ''),
-  onModsChanged: on('mods:changed'),
+  // Kataloge für Skills (ENTSCHEIDE E71)
   catalogSources: (list) => call('catalog:sources', list === undefined ? null : list),
   catalogList: (repo) => call('catalog:list', repo),
   catalogInstall: (repo, kind, path) => call('catalog:install', repo, kind, path),

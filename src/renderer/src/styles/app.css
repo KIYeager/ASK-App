@@ -979,8 +979,6 @@ textarea.gh-input { resize: vertical; min-height: 56px; line-height: 1.45; }
 .win-btn:hover { background: var(--hover); color: var(--text); }
 .win-btn.close:hover { background: #c42b1c; color: #fff; }
 .win-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
-.mod-btns { display: flex; gap: 2px; flex: none; }
-.mod-btn { font-size: 15px; line-height: 1; }
 
 /* ---------- Profil unten links: ein Knopf mit Menü ---------- */
 .side-status { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 6px; }
@@ -996,7 +994,6 @@ textarea.gh-input { resize: vertical; min-height: 56px; line-height: 1.45; }
 .status-text.bad::before { background: var(--bad); }
 .status-text.bad { color: var(--bad); }
 .account-chev { color: var(--dim); flex: none; }
-.mods-dot { color: var(--warn); display: inline-grid; place-items: center; flex: none; }
 .profile-menu { min-width: 248px; }
 .menu-heading { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px 8px; font-size: 13px; font-weight: 600; min-width: 0; }
 .menu-heading-sub { font-weight: 400; font-size: 12px; color: var(--muted); }
@@ -1066,18 +1063,8 @@ textarea.gh-input { resize: vertical; min-height: 56px; line-height: 1.45; }
 .toggle:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .toggle, .toggle .knob { transition: none; } }
 
-/* Vorschau eines Mods vor dem Einschalten */
-.mod-rights { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.mod-rights li { display: flex; gap: 8px; align-items: flex-start; line-height: 1.45; }
-.mod-rights li .icon { flex: none; margin-top: 2px; color: var(--muted); }
-.mod-rights li.code { color: var(--warn); }
-.mod-rights li.code .icon { color: var(--warn); }
-.mod-files { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-height: 0; }
-.mod-file-tabs { display: flex; gap: 2px; padding: 4px; background: var(--card); border-bottom: 1px solid var(--line); overflow-x: auto; }
-.mod-file-tabs button { border: 0; background: none; padding: 5px 10px; border-radius: 6px; font-size: 12.5px; white-space: nowrap; font-family: var(--mono); }
-.mod-file-tabs button.on { background: var(--pane); box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
-.mod-file-tabs .muted { font-family: var(--sans); font-size: 11px; margin-left: 4px; }
-.mod-code { margin: 0; padding: 12px 14px; max-height: 340px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5; background: var(--code); white-space: pre; tab-size: 2; }
+/* Inhalt eines mitgelieferten Skills (Ansehen) */
+.skill-code { margin: 0; padding: 12px 14px; max-height: 340px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5; background: var(--code); white-space: pre; tab-size: 2; }
 .skill-body { white-space: pre-wrap; border-radius: 10px; max-height: 52vh; }
 .dialog .actions .check { font-size: 12.5px; }
 .dialog .actions .spacer { flex: 1; }
@@ -1090,12 +1077,6 @@ textarea.gh-input { resize: vertical; min-height: 56px; line-height: 1.45; }
 .sc-row dt { display: flex; gap: 3px; flex: none; }
 .sc-row dd { margin: 0; color: var(--muted); text-align: right; }
 .sc-row kbd { font-family: var(--sans); font-size: 11.5px; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; background: var(--card); }
-
-/* Bereiche, Meldungen und Reiter von Mods */
-.mod-tab .icon { color: var(--warn); }
-.mod-panel-host { padding: 12px; overflow: auto; height: 100%; }
-.mod-toasts { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 65; pointer-events: none; }
-.mod-toast { background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13px; box-shadow: var(--shadow); max-width: 60vw; animation: app-ask-pop .16s ease-out; }
 
 @media (max-width: 760px) {
   .settings-body { grid-template-columns: 1fr; }
@@ -1135,23 +1116,19 @@ textarea.gh-input { resize: vertical; min-height: 56px; line-height: 1.45; }
   .help-dialog .settings-nav .spacer, .help-dialog .settings-foot { display: none; }
 }
 
-/* Katalog: Mods und Skills unterscheidbar (eigene Farbe und eigenes Symbol) */
-:root { --kind-mod: #b4632f; --kind-mod-soft: #fbeee4; --kind-skill: var(--acc-text); --kind-skill-soft: var(--acc-soft); }
-@media (prefers-color-scheme: dark) { :root { --kind-mod: #f0a46c; --kind-mod-soft: rgba(240, 164, 108, .14); } }
+/* Katalog: Skills mit eigener Farbe und eigenem Symbol */
+:root { --kind-skill: var(--acc-text); --kind-skill-soft: var(--acc-soft); }
 .cat-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .cat-tools .input { flex: 1; min-width: 160px; }
 .cat-section { margin-top: 6px; }
 .cat-section h3 { display: flex; align-items: center; gap: 7px; margin: 14px 0 2px; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--text); }
-.cat-section.kind-mod h3 .icon { color: var(--kind-mod); }
 .cat-section.kind-skill h3 .icon { color: var(--kind-skill); }
 .cat-count { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--muted); }
 .cat-lead { margin-bottom: 4px !important; }
 .cat-row { gap: 14px; }
 .cat-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; align-self: flex-start; margin-top: 1px; }
-.cat-row.kind-mod .cat-icon { background: var(--kind-mod-soft); color: var(--kind-mod); }
 .cat-row.kind-skill .cat-icon { background: var(--kind-skill-soft); color: var(--kind-skill); }
 .cat-row.kind-skill .s-title { font-family: var(--mono); font-size: 13px; }
-.s-badge.kind-mod { background: var(--kind-mod-soft); border-color: transparent; color: var(--kind-mod); font-family: var(--sans); }
 .s-badge.kind-skill { background: var(--kind-skill-soft); border-color: transparent; color: var(--kind-skill); font-family: var(--sans); }
 .cat-done { display: inline-flex; align-items: center; gap: 4px; }
 
@@ -1169,7 +1146,7 @@ textarea.gh-input { resize: vertical; min-height: 56px; line-height: 1.45; }
 .projects-empty { padding: 4px 8px 6px; line-height: 1.45; }
 #free-hint { font-size: 13.5px; line-height: 1.5; }
 
-/* Reiter rechts: passen bei Standardbreite ganz hinein; mit Reitern von Mods lässt sich die Zeile seitlich schieben */
+/* Reiter rechts: passen bei Standardbreite ganz hinein; sonst lässt sich die Zeile seitlich schieben */
 .rt { overflow-x: auto; scrollbar-width: none; }
 .rt::-webkit-scrollbar { display: none; }
 @container (max-width: 430px) {

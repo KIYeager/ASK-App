@@ -1,7 +1,7 @@
-//! Kataloge für Skills und Mods (ENTSCHEIDE E71): öffentliche GitHub-Repositories, in denen Ordner mit
-//! `SKILL.md` (Skill) oder `mod.json` (Mod) liegen, z. B. anthropics/skills oder das Repository der Schule.
-//! Gelesen wird ohne Anmeldung: einmal die Liste der Dateien (GitHub-API, `git/trees`), dann die Dateien selbst
-//! über raw.githubusercontent.com. Installiert wird nichts ohne Klick der Person; ein Mod ist danach aus.
+//! Kataloge für Skills (ENTSCHEIDE E71): öffentliche GitHub-Repositories, in denen Ordner mit `SKILL.md` liegen,
+//! z. B. anthropics/skills oder das Repository der Schule. Gelesen wird ohne Anmeldung: einmal die Liste der Dateien
+//! (GitHub-API, `git/trees`), dann die Dateien selbst über raw.githubusercontent.com. Installiert wird nichts ohne
+//! Klick der Person. Ordner mit `mod.json` (Mods) zeigt ASK nicht mehr: Mods gibt es seit E121 nicht mehr.
 //!
 //! Öffentliche Schnittstelle: `parse_source`, `entries_from_tree`, `Catalog::new(client)`, `list`, `files`.
 
@@ -76,7 +76,7 @@ pub fn parse_source(text: &str) -> Result<Source> {
 /// Eintrag eines Katalogs
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Entry {
-    /// «skill» oder «mod»
+    /// Immer «skill» (Mods gibt es nicht mehr, E121)
     pub kind: String,
     /// Ordner im Repository
     pub path: String,
@@ -84,7 +84,7 @@ pub struct Entry {
     pub description: String,
 }
 
-/// Ordner mit SKILL.md oder mod.json aus der Antwort von git/trees, unter `under` (leer: alle)
+/// Ordner mit SKILL.md aus der Antwort von git/trees, unter `under` (leer: alle)
 pub fn entries_from_tree(tree: &Value, under: &str) -> Vec<(String, String)> {
     let prefix = if under.is_empty() { String::new() } else { format!("{}/", under.trim_end_matches('/')) };
     let mut out: Vec<(String, String)> = tree.get("tree").and_then(Value::as_array).cloned().unwrap_or_default().iter()
@@ -93,7 +93,7 @@ pub fn entries_from_tree(tree: &Value, under: &str) -> Vec<(String, String)> {
         .filter(|p| p.starts_with(&prefix) || format!("{p}/") == prefix)
         .filter_map(|p| {
             let (dir, file) = p.rsplit_once('/').unwrap_or(("", p.as_str()));
-            let kind = match file { "SKILL.md" => "skill", "mod.json" => "mod", _ => return None };
+            let kind = match file { "SKILL.md" => "skill", _ => return None };
             // Vorlagen und Beispiele für Autoren nicht anbieten
             if dir.split('/').any(|d| d.starts_with('.') || d == "template" || d == "template-skill") {
                 return None;
@@ -104,6 +104,14 @@ pub fn entries_from_tree(tree: &Value, under: &str) -> Vec<(String, String)> {
     out.sort();
     out.dedup();
     out
+}
+
+/// Liegt unter `under` ein Mod (`mod.json`)? Für eine klare Meldung bei einem Link auf einen Mod (E121)
+pub fn has_mod(tree: &Value, under: &str) -> bool {
+    let prefix = if under.is_empty() { String::new() } else { format!("{}/", under.trim_end_matches('/')) };
+    tree.get("tree").and_then(Value::as_array).is_some_and(|a| a.iter().any(|e| {
+        e.get("path").and_then(Value::as_str).is_some_and(|p| (p.starts_with(&prefix) || prefix.is_empty()) && (p == "mod.json" || p.ends_with("/mod.json")))
+    }))
 }
 
 /// Dateien eines Ordners aus der Antwort von git/trees (relativ zum Ordner)
@@ -180,7 +188,7 @@ impl Catalog {
         Ok((branch, tree))
     }
 
-    /// Skills und Mods eines Katalogs mit Name und Beschreibung
+    /// Skills eines Katalogs mit Name und Beschreibung
     pub async fn list(&self, src: &Source) -> Result<Vec<Entry>> {
         let key = format!("{}@{}", src.repo_name().to_lowercase(), src.branch);
         if let Some(c) = self.cache.lock().get(&key).filter(|c| c.at.elapsed() < CACHE && !c.entries.is_empty()) {
@@ -189,19 +197,12 @@ impl Catalog {
         let (branch, tree) = self.tree(src).await?;
         let found: Vec<(String, String)> = entries_from_tree(&tree, &src.path).into_iter().take(MAX_ENTRIES).collect();
         let loads = found.iter().map(|(kind, dir)| {
-            let file = if dir.is_empty() { (if kind == "skill" { "SKILL.md" } else { "mod.json" }).to_string() } else { format!("{dir}/{}", if kind == "skill" { "SKILL.md" } else { "mod.json" }) };
+            let file = if dir.is_empty() { "SKILL.md".to_string() } else { format!("{dir}/SKILL.md") };
             let branch = branch.clone();
             async move {
                 let data = self.raw(src, &branch, &file, 200 * 1024).await.ok()?;
-                let text = String::from_utf8_lossy(&data).to_string();
-                let (name, description) = if kind == "skill" {
-                    let p = crate::skills::parse(&text).ok()?;
-                    (crate::skills::slugify(&p.name), p.description)
-                } else {
-                    let m = crate::mods::parse_manifest(&text).ok()?;
-                    (m.name, m.beschreibung)
-                };
-                Some(Entry { kind: kind.clone(), path: dir.clone(), name, description })
+                let p = crate::skills::parse(&String::from_utf8_lossy(&data)).ok()?;
+                Some(Entry { kind: kind.clone(), path: dir.clone(), name: crate::skills::slugify(&p.name), description: p.description })
             }
         });
         let entries: Vec<Entry> = futures::future::join_all(loads).await.into_iter().flatten().collect();
@@ -211,109 +212,80 @@ impl Catalog {
         Ok(entries)
     }
 
-    /// Dateien eines Eintrags: Skill nur SKILL.md, Mod alle Dateien des Ordners (geprüft wie beim Speichern)
-    pub async fn files(&self, src: &Source, kind: &str, dir: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    /// Dateien eines Skills: SKILL.md zuerst, danach die Zusatzdateien des Ordners (Vorlagen, Skripte, Beispiele)
+    pub async fn files(&self, src: &Source, dir: &str) -> Result<Vec<(String, Vec<u8>)>> {
         let (branch, tree) = self.tree(src).await?;
         let join = |f: &str| if dir.is_empty() { f.to_string() } else { format!("{dir}/{f}") };
-        if kind == "skill" {
-            // SKILL.md zuerst, danach die Zusatzdateien des Ordners (Vorlagen, Skripte, Beispiele; aus der Fork)
-            let mut out = vec![("SKILL.md".to_string(), self.raw(src, &branch, &join("SKILL.md"), crate::skills::MAX_FILE).await?)];
-            let extra: Vec<(String, u64)> = files_under(&tree, dir).into_iter().filter(|(r, _)| crate::skills::Skills::check_extra_path(r).is_ok()).collect();
-            if extra.len() > crate::skills::MAX_EXTRA_FILES {
-                bail!("Der Skill hat zu viele Zusatzdateien (höchstens {}).", crate::skills::MAX_EXTRA_FILES);
-            }
-            if extra.iter().map(|(_, s)| *s as usize).sum::<usize>() > crate::skills::MAX_EXTRA_TOTAL {
-                bail!("Die Zusatzdateien des Skills sind zusammen grösser als 20 MB.");
-            }
-            for (rel, _) in extra {
-                out.push((rel.clone(), self.raw(src, &branch, &join(&rel), crate::skills::MAX_EXTRA_TOTAL).await?));
-            }
-            return Ok(out);
+        let mut out = vec![("SKILL.md".to_string(), self.raw(src, &branch, &join("SKILL.md"), crate::skills::MAX_FILE).await?)];
+        let extra: Vec<(String, u64)> = files_under(&tree, dir).into_iter().filter(|(r, _)| crate::skills::Skills::check_extra_path(r).is_ok()).collect();
+        if extra.len() > crate::skills::MAX_EXTRA_FILES {
+            bail!("Der Skill hat zu viele Zusatzdateien (höchstens {}).", crate::skills::MAX_EXTRA_FILES);
         }
-        let list = files_under(&tree, dir);
-        if list.len() > crate::mods::MAX_FILES {
-            bail!("Der Mod hat zu viele Dateien.");
+        if extra.iter().map(|(_, s)| *s as usize).sum::<usize>() > crate::skills::MAX_EXTRA_TOTAL {
+            bail!("Die Zusatzdateien des Skills sind zusammen grösser als 20 MB.");
         }
-        if list.iter().map(|(_, s)| *s as usize).sum::<usize>() > crate::mods::MAX_TOTAL {
-            bail!("Der Mod ist zu gross.");
-        }
-        let mut out = Vec::new();
-        for (rel, _) in list {
-            crate::mods::check_path(&rel)?;
-            out.push((rel.clone(), self.raw(src, &branch, &join(&rel), crate::mods::MAX_TOTAL).await?));
+        for (rel, _) in extra {
+            out.push((rel.clone(), self.raw(src, &branch, &join(&rel), crate::skills::MAX_EXTRA_TOTAL).await?));
         }
         Ok(out)
     }
 
-    /// Was liegt unter einem Link? Ein Skill, ein Mod oder ein ganzer Katalog
+    /// Was liegt unter einem Link? Ein Skill oder ein ganzer Katalog. Ein Mod ergibt eine klare Meldung (E121).
     pub async fn resolve(&self, src: &Source) -> Result<Vec<(String, String)>> {
         let (_, tree) = self.tree(src).await?;
         let exact: Vec<(String, String)> = entries_from_tree(&tree, &src.path).into_iter().filter(|(_, d)| *d == src.path).collect();
         if !exact.is_empty() {
             return Ok(exact);
         }
-        Ok(entries_from_tree(&tree, &src.path))
+        let all = entries_from_tree(&tree, &src.path);
+        if all.is_empty() && has_mod(&tree, &src.path) {
+            bail!("{NO_MODS}");
+        }
+        Ok(all)
     }
 }
 
-/// Was ein Eintrag mitbringt, bevor er gespeichert wird (für die Rückfrage)
-pub enum Prepared {
-    Skill { parsed: crate::skills::Parsed, origin: String, extra: Vec<(String, Vec<u8>)> },
-    Mod { manifest: crate::mods::Manifest, files: Vec<(String, Vec<u8>)> },
+/// Meldung bei einem Link auf einen Mod (E121)
+pub const NO_MODS: &str = "Unter diesem Link liegt ein Mod. Mods gibt es in ASK nicht mehr; hinzufügen lassen sich nur Skills (Ordner mit SKILL.md).";
+
+/// Was ein Skill mitbringt, bevor er gespeichert wird (für die Rückfrage)
+pub struct Prepared {
+    parsed: crate::skills::Parsed,
+    origin: String,
+    extra: Vec<(String, Vec<u8>)>,
 }
 
-/// Eintrag laden und prüfen, noch nichts speichern
-pub async fn prepare(catalog: &Catalog, src: &Source, kind: &str, path: &str) -> Result<Prepared> {
-    let files = catalog.files(src, kind, path).await?;
+/// Skill laden und prüfen, noch nichts speichern
+pub async fn prepare(catalog: &Catalog, src: &Source, path: &str) -> Result<Prepared> {
+    let files = catalog.files(src, path).await?;
     let origin = format!("https://github.com/{}{}", src.repo_name(), if path.is_empty() { String::new() } else { format!("/tree/HEAD/{path}") });
-    if kind == "skill" {
-        let parsed = crate::skills::Skills::read_import(&files[0].1)?;
-        return Ok(Prepared::Skill { parsed, origin, extra: files.into_iter().skip(1).collect() });
-    }
-    let manifest = crate::mods::Mods::check_files(&files)?;
-    Ok(Prepared::Mod { manifest, files })
+    let parsed = crate::skills::Skills::read_import(&files[0].1)?;
+    Ok(Prepared { parsed, origin, extra: files.into_iter().skip(1).collect() })
 }
 
 /// Speichern. `ask_first`: immer vorher fragen (das Modell fügt hinzu); sonst nur vor dem Ersetzen (Klick der Person).
-/// Ergebnis wie in der Oberfläche: `{ ok, kind, skill|mod }` oder `{ ok: false, canceled: true }`.
-pub async fn install(prepared: Prepared, skills: &crate::skills::Skills, mods: &crate::mods::Mods, confirm: &crate::host::ConfirmFn, ask_first: bool, repo: &str) -> Result<Value> {
+/// Ergebnis wie in der Oberfläche: `{ ok, kind, skill }` oder `{ ok: false, canceled: true }`.
+pub async fn install(prepared: Prepared, skills: &crate::skills::Skills, confirm: &crate::host::ConfirmFn, ask_first: bool, repo: &str) -> Result<Value> {
     use crate::host::ConfirmOptions;
     let canceled = || serde_json::json!({ "ok": false, "canceled": true });
-    match prepared {
-        Prepared::Skill { parsed, origin, extra } => {
-            let exists = skills.own(&parsed.name).is_some();
-            if ask_first || exists {
-                let message = if exists { format!("Skill «/{}» aus {repo} ersetzen?", parsed.name) } else { format!("Skill «/{}» aus {repo} hinzufügen?", parsed.name) };
-                let preview = crate::util::take_chars(&parsed.body, 1500);
-                let files = if extra.is_empty() { String::new() } else { format!("\n\nZusatzdateien: {}", extra.iter().map(|(p, _)| p.as_str()).take(20).collect::<Vec<_>>().join(", ")) };
-                let detail = format!("{}\n\n{preview}{}{files}\n\nQuelle: {origin}{}", parsed.description,
-                    if parsed.body.chars().count() > 1500 { "\n…" } else { "" },
-                    if exists { "\n\nEs gibt schon einen eigenen Skill mit diesem Namen; er wird ersetzt." } else { "" });
-                if !confirm(message, detail, ConfirmOptions::default()).await.ok {
-                    return Ok(canceled());
-                }
-            }
-            let body = format!("{}\n\n<!-- Quelle: {origin} -->", parsed.body);
-            let skill = skills.save(&crate::skills::SkillInput { name: parsed.name, description: parsed.description, body },
-                &crate::skills::SaveOptions { previous: String::new(), overwrite: true })?;
-            skills.set_files(&skill.slug, &extra)?;
-            Ok(serde_json::json!({ "ok": true, "kind": "skill", "skill": skill, "files": extra.len() }))
-        }
-        Prepared::Mod { manifest, files } => {
-            let exists = mods.info(&manifest.id).is_some();
-            if ask_first || exists {
-                let message = if exists { format!("Mod «{}» aus {repo} ersetzen?", manifest.name) } else { format!("Mod «{}» aus {repo} hinzufügen?", manifest.name) };
-                let names: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
-                let code = if manifest.script.is_empty() { "" } else { "\nEnthält Code, der in ASK läuft." };
-                let detail = format!("{}\n\nDateien: {}{code}\n\nDer Mod ist danach aus. Einschalten unter Einstellungen → Mods, nach einer Vorschau.", manifest.beschreibung, names.join(", "));
-                if !confirm(message, detail, ConfirmOptions::default()).await.ok {
-                    return Ok(canceled());
-                }
-            }
-            let info = mods.save(&files, true)?;
-            Ok(serde_json::json!({ "ok": true, "kind": "mod", "mod": info }))
+    let Prepared { parsed, origin, extra } = prepared;
+    let exists = skills.own(&parsed.name).is_some();
+    if ask_first || exists {
+        let message = if exists { format!("Skill «/{}» aus {repo} ersetzen?", parsed.name) } else { format!("Skill «/{}» aus {repo} hinzufügen?", parsed.name) };
+        let preview = crate::util::take_chars(&parsed.body, 1500);
+        let files = if extra.is_empty() { String::new() } else { format!("\n\nZusatzdateien: {}", extra.iter().map(|(p, _)| p.as_str()).take(20).collect::<Vec<_>>().join(", ")) };
+        let detail = format!("{}\n\n{preview}{}{files}\n\nQuelle: {origin}{}", parsed.description,
+            if parsed.body.chars().count() > 1500 { "\n…" } else { "" },
+            if exists { "\n\nEs gibt schon einen eigenen Skill mit diesem Namen; er wird ersetzt." } else { "" });
+        if !confirm(message, detail, ConfirmOptions::default()).await.ok {
+            return Ok(canceled());
         }
     }
+    let body = format!("{}\n\n<!-- Quelle: {origin} -->", parsed.body);
+    let skill = skills.save(&crate::skills::SkillInput { name: parsed.name, description: parsed.description, body },
+        &crate::skills::SaveOptions { previous: String::new(), overwrite: true })?;
+    skills.set_files(&skill.slug, &extra)?;
+    Ok(serde_json::json!({ "ok": true, "kind": "skill", "skill": skill, "files": extra.len() }))
 }
 
 /// Einträge, die zu einer Suche passen: jedes Wort muss in Name, Beschreibung oder Pfad vorkommen
@@ -343,10 +315,10 @@ mod tests {
 
     #[test]
     fn suche_alle_woerter_in_name_beschreibung_oder_pfad() {
-        let e = Entry { kind: "mod".into(), path: "mods/robo-helfer".into(), name: "Robo-Helfer".into(), description: "Ein kleiner Roboter, der reagiert.".into() };
+        let e = Entry { kind: "skill".into(), path: "skills/robo-helfer".into(), name: "Robo-Helfer".into(), description: "Ein kleiner Roboter, der reagiert.".into() };
         assert!(matches(&e, ""));
         assert!(matches(&e, "roboter KLEINER"));
-        assert!(matches(&e, "mods/robo"));
+        assert!(matches(&e, "skills/robo"));
         assert!(!matches(&e, "roboter timer"));
     }
 
@@ -361,7 +333,9 @@ mod tests {
             { "path": "mods", "type": "tree" },
             { "path": "README.md", "type": "blob" },
         ] });
-        assert_eq!(entries_from_tree(&tree, ""), vec![("mod".to_string(), "mods/robo".to_string()), ("skill".to_string(), "skills/pdf".to_string())]);
+        // Mods gibt es nicht mehr (E121): nur der Skill
+        assert_eq!(entries_from_tree(&tree, ""), vec![("skill".to_string(), "skills/pdf".to_string())]);
+        assert!(has_mod(&tree, "mods/robo") && has_mod(&tree, "") && !has_mod(&tree, "skills/pdf"));
         assert_eq!(entries_from_tree(&tree, "skills"), vec![("skill".to_string(), "skills/pdf".to_string())]);
         assert_eq!(entries_from_tree(&tree, "skills/pdf"), vec![("skill".to_string(), "skills/pdf".to_string())]);
         assert_eq!(files_under(&tree, "mods/robo"), vec![("mod.json".to_string(), 3), ("mod.js".to_string(), 4)]);

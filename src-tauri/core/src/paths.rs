@@ -124,11 +124,6 @@ pub fn standard_skills_dir() -> PathBuf {
     resources(&["standard-skills"])
 }
 
-/// Anleitung für andere KI-Agents zum Bauen von Mods (Agent Skill «ask-mods», E75)
-pub fn mod_guide_file() -> PathBuf {
-    resources(&["mod-anleitung", "SKILL.md"])
-}
-
 
 pub fn instructions_dir() -> PathBuf {
     resources(&["anweisungen"])

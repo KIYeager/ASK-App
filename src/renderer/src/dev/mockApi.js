@@ -28,7 +28,7 @@ let state = {
   prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour'), view: params.get('ansicht') === 'code' ? 'code' : 'ask' }, // ?tour=1 zeigt die Einführung, ?ansicht=code öffnet ASK Code
   codeMode: 'nachfragen', codeSubagents: 'oft',
   chat: { id: 'c1', title: 'Ausgaben auswerten', running: false, goal: null, pinned: false, context: { tokens: 18400, estimated: false, limit: 131072 } },
-  modsCode: params.get('mods') === 'an', catalogs: [{ repo: 'KIYeager/ASK-Erweiterungen', eigen: false }, { repo: 'anthropics/skills', eigen: false }],
+  catalogs: [{ repo: 'KIYeager/ASK-Erweiterungen', eigen: false }, { repo: 'anthropics/skills', eigen: false }],
 };
 if (params.get('offline')) state = { ...state, ask: { state: 'unbekannt', loadError: { code: -106, description: 'ERR_INTERNET_DISCONNECTED' } }, models: [], model: '' }; // ?offline=1
 if (params.get('dns')) state = { ...state, secureDns: true, askUrl: 'https://ask.ict-tfbern.ch', ask: { state: 'unbekannt', loadError: { code: -105, description: 'ERR_NAME_NOT_RESOLVED', url: 'https://ask.ict-tfbern.ch/', proxy: 'DIRECT' } }, models: [], model: '' }; // ?dns=1
@@ -658,7 +658,6 @@ const standardSkills = [
   ['commit-nachricht', 'Aus den Änderungen eine gute Commit-Nachricht schreiben.'],
   ['fehler-suchen', 'Fehler systematisch finden: nachstellen, Meldung lesen, eingrenzen, beheben, prüfen.'],
   ['lernjournal', 'Lernjournal oder Wochenbericht schreiben: was gemacht, was gelernt, Probleme, nächste Schritte.'],
-  ['mod-erstellen', 'Einen Mod für ASK erstellen: Aussehen, Befehle, Bereiche, Figuren oder Regeln.'],
   ['praesentation-planen', 'Eine Präsentation planen: Ziel, Publikum, Aufbau, eine Botschaft pro Folie.'],
   ['quellen-pruefen', 'Quellen und Behauptungen prüfen: wer, wann, Belege, Vergleich mit anderen Quellen.'],
   ['skill-erstellen', 'Einen eigenen Skill schreiben: wiederkehrenden Auftrag als Anleitung festhalten.'],
@@ -666,43 +665,14 @@ const standardSkills = [
   ['webseite-gestalten', 'Gut aussehende Webseiten mit HTML und CSS gestalten.'],
 ];
 const skillsOff = new Set();
-let mods = [
-  { id: 'robo-helfer', name: 'Robo-Helfer', version: '1.0.0', beschreibung: 'Ein kleiner Roboter, der auf ASK reagiert, Tipps gibt und sich verschieben lässt.', autor: 'ASK', style: 'style.css', script: 'mod.js', befehle: [], anweisungen: '', nachfragen: [], aktiv: params.get('mods') === 'an', geaendert: false, groesse: 6400, dateien: 3, hash: 'abc', fehler: '' },
-  { id: 'vokabeln', name: 'Vokabeln und einfach erklärt', version: '1.0.0', beschreibung: 'Zwei Befehle zum Lernen: /vokabeln und /erklaer-einfach.', autor: 'ASK', style: '', script: '', befehle: [{ name: 'vokabeln', beschreibung: 'Vokabeln abfragen', prompt: 'Frag mich 10 Vokabeln ab: {{text}}' }], anweisungen: 'Korrigiere freundlich.', nachfragen: ['loeschen'], aktiv: true, geaendert: false, groesse: 700, dateien: 1, hash: 'def', fehler: '' },
-];
 let ownCatalogs = [];
 const catalogsNow = () => [{ repo: 'KIYeager/ASK-Erweiterungen', eigen: false }, { repo: 'anthropics/skills', eigen: false }, ...ownCatalogs.map((repo) => ({ repo, eigen: true }))];
-const modsChanged = () => { state = { ...state, modsCode: mods.some((m) => m.aktiv && m.script) }; emit('mods:changed', {}); push(); };
 const extensionsApi = {
-  modsList: async () => ({ mods, code: mods.some((m) => m.aktiv && m.script), folder: 'C:\\Users\\lernende\\AppData\\Roaming\\ASK\\mods' }),
-  modsGet: async (id) => { const m = mods.find((x) => x.id === id); return m ? { ...m, files: [
-    { path: 'mod.json', size: 300, text: JSON.stringify({ id: m.id, name: m.name, version: m.version, style: m.style, script: m.script }, null, 2) },
-    ...(m.style ? [{ path: m.style, size: 900, text: '.robo-helfer-figur {\n  position: fixed;\n  right: 24px;\n  bottom: 120px;\n}' }] : []),
-    ...(m.script ? [{ path: m.script, size: 5200, text: "(function (ASK) {\n  ASK.on('fertig', function () {\n    ASK.meldung('Geschafft!');\n  });\n})(ASK);" }] : []),
-  ] } : null; },
-  // ?mods=demo: Beispiel-Mods laden (die Dateien liefert der Test unter http://askmod.localhost/mod/…)
-  modsActive: async () => (params.get('modtest') ? [{ id: params.get('modtest'), name: params.get('modtest'), hash: params.get('hash') || '',
-    style: params.get('style') || '', script: params.get('script') || '', befehle: (() => { try { return JSON.parse(params.get('befehle') || '[]') || []; } catch { return []; } })() }]
-    : params.get('mods') === 'demo' ? [
-    { id: 'neon', name: 'Neon', hash: 'h', style: 'style.css', script: '', befehle: [] },
-    { id: 'robo-helfer', name: 'Robo-Helfer', hash: 'h', style: 'style.css', script: 'mod.js', befehle: [] },
-    { id: 'pomodoro', name: 'Pomodoro-Timer', hash: 'h', style: 'style.css', script: 'mod.js', befehle: [] },
-    { id: 'vokabeln', name: 'Vokabeln', hash: 'h', style: '', script: '', befehle: [{ name: 'vokabeln', beschreibung: 'Vokabeln abfragen', prompt: 'Frag mich ab: {{text}}' }] },
-  ] : []),
-  modsEnable: async (id, on) => { mods = mods.map((m) => (m.id === id ? { ...m, aktiv: !!on } : m)); modsChanged(); return { ok: true }; },
-  modsOffAll: async () => { mods = mods.map((m) => ({ ...m, aktiv: false })); modsChanged(); return { ok: true }; },
-  modsRemove: async (id) => { if (!window.confirm('Mod löschen?')) return false; mods = mods.filter((m) => m.id !== id); modsChanged(); return true; },
-  modsImport: async () => ({ ok: false, reason: 'Importieren geht nur in der App.' }),
-  modsFolder: async () => {},
-  modsGuide: async (action) => (action === 'kopieren' ? { ok: true, copied: true } : action === 'speichern' ? { ok: true, path: 'C:\\Users\\lernende\\Downloads\\SKILL.md' } : { ok: true, text: '---\nname: ask-mods\n---' }),
-  onModsChanged: on('mods:changed'),
   catalogSources: async (list) => { if (Array.isArray(list)) ownCatalogs = list; state = { ...state, catalogs: catalogsNow() }; push(); return { ok: true, catalogs: catalogsNow() }; },
   catalogList: async (repo) => { await wait(500); return /ASK-Erweiterungen/.test(repo) ? { ok: false, reason: 'Das Repository gibt es nicht oder es ist nicht öffentlich.' } : { ok: true, entries: [
     { kind: 'skill', path: 'skills/frontend-design', name: 'frontend-design', description: 'Create distinctive, production-grade frontend interfaces with high design quality.', installiert: false },
     { kind: 'skill', path: 'skills/mcp-builder', name: 'mcp-builder', description: 'Guide for creating high-quality MCP servers.', installiert: false },
     { kind: 'skill', path: 'skills/webapp-testing', name: 'webapp-testing', description: 'Toolkit for interacting with and testing local web applications using Playwright.', installiert: true },
-    { kind: 'mod', path: 'mods/neon', name: 'Neon', description: 'Ein dunkles Neon-Design mit leuchtenden Akzenten.', installiert: false },
-    { kind: 'mod', path: 'mods/robo-helfer', name: 'Robo-Helfer', description: 'Ein kleiner Roboter, der auf ASK reagiert.', installiert: false },
   ] }; },
   catalogInstall: async () => { await wait(400); return { ok: true, kind: 'skill' }; },
   catalogLink: async (url) => (/github\.com|\//.test(url) ? { ok: true, kind: 'skill', skill: { slug: 'neu' } } : { ok: false, reason: 'Das ist kein GitHub-Repository. Beispiel: anthropics/skills' }),
@@ -1073,7 +1043,6 @@ export function install() {
     deleteFile: async (rel) => { record('deleteFile', rel); for (const k of Object.keys(tree)) tree[k] = tree[k].filter((e) => e.path !== rel); return { ok: true }; },
     makeFolder: async (dir, name) => { record('makeFolder', dir, name); (tree[dir] ||= []).unshift({ path: dir ? `${dir}\\${name}` : name, name, dir: true, size: 0, modified: Date.now() }); return { ok: true }; },
     downloadFile: async (rel) => { record('downloadFile', rel); return { ok: true, path: `C:\\Users\\lernende\\Downloads\\${rel.split('\\').pop()}` }; },
-    modAsk: async () => ({ ok: true, text: 'Antwort für den Mod' }),
     skillsImportFolder: async () => ({ ok: false, reason: 'Importieren geht nur in der App.' }),
     // Rückgängig und Wiederherstellen wie in der App: Ereignis an den sichtbaren Chat
     chatUndo: async (snap) => { emit('chat:event', { type: 'undo', snapshot: snap, text: 'Rückgängig gemacht: 3 Dateien auf den Stand vor dem Auftrag gesetzt.', redo: `v-${snap}`, chatId: state.chat.id, folder: state.folder }); return { ok: true }; },

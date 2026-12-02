@@ -19,7 +19,6 @@ import { HOOKS_PROMPT, agentsOf, applyEvent, buildTurns, changesOf, commandsOf, 
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
 import { typeToFocus } from './lib/typeToFocus.mjs';
-import { emitMod, fillTemplate, loadMods, modCommandFor, modsChanged, setModHost, takeDialogAfterReload, useMods } from './lib/mods.js';
 
 // Knöpfe des Fensters (ohne Rahmen von Windows, ENTSCHEIDE E73): minimieren, maximieren, schliessen
 function WindowControls() {
@@ -41,7 +40,7 @@ function WindowControls() {
 }
 
 // Leere Stellen der Kopfzeile ziehen das Fenster, Doppelklick maximiert (Knöpfe, Tabs und Felder nicht)
-const DRAG_SKIP = 'button, a, input, select, textarea, [role="tab"], .tab, .win-ctl, .mod-btns';
+const DRAG_SKIP = 'button, a, input, select, textarea, [role="tab"], .tab, .win-ctl';
 function onBarMouseDown(e) {
   if (e.button !== 0 || e.target.closest(DRAG_SKIP)) return;
   e.preventDefault();
@@ -134,10 +133,8 @@ const CODE_EXAMPLES = [
 export default function App() {
   const [state, setState] = useState(null);
   const [model, dispatch] = useReducer(reducer, undefined, emptyChat);
-  const reloadAfterRun = useRef(false); // Mods während eines Auftrags geändert: danach neu laden
   const modelRef = useRef(model);
   modelRef.current = model;
-  const modState = useMods(); // Befehle, Bereiche und Knöpfe von Mods (lib/mods.js)
   const [chatId, setChatId] = useState(null);
   const [running, setRunning] = useState(false);
   const [runStarted, setRunStarted] = useState(0);
@@ -328,26 +325,20 @@ export default function App() {
       case 'text': setAct('Schreibt …'); break;
       case 'tool-start':
         setAct(ev.name === 'frage_stellen' ? 'Wartet auf deine Antwort' : `${ev.label} …`);
-        if (ev.name === 'frage_stellen') emitMod('frage', { text: ev.detail || '' });
         break;
       case 'tool-end': setAct('Denkt nach …'); break;
-      case 'approval': setAct('Wartet auf deine Entscheidung'); emitMod('frage', { text: ev.title || '' }); break;
+      case 'approval': setAct('Wartet auf deine Entscheidung'); break;
       case 'review': setAct('Prüft, ob der Schritt sicher ist …'); break;
       case 'compacting': setAct('Fasst ältere Aufträge zusammen …'); break;
       case 'approval-end': setAct('Denkt nach …'); break;
       case 'user':
         doneSeen.current = false;
-        if (!ev.auto) { followRef.current = true; setFollow(true); setAutoEffort(''); emitMod('gesendet', { text: ev.text || '' }); }
+        if (!ev.auto) { followRef.current = true; setFollow(true); setAutoEffort(''); }
         break;
       case 'done': doneSeen.current = true;
         // Nachrichten zum Steuern, die nicht mehr angekommen sind: zurück ins Eingabefeld
         if (ev.steerLeft?.length) setTimeout(() => composer.current?.restore({ text: ev.steerLeft.join('\n') }), 0);
-        setTimeout(() => {
-        const last = [...(modelRef.current?.entries || [])].reverse().find((e) => e.k === 'assistant' && e.text);
-        emitMod('antwort', { text: last?.text || '' });
-        emitMod('fertig', { gestoppt: !!ev.stopped, fehler: !!ev.failed });
-      }, 0); break;
-      case 'error': emitMod('fehler', { meldung: ev.text || '' }); break;
+        break;
       case 'effort': setAutoEffort(ev.level || ''); break;
       default:
     }
@@ -369,7 +360,7 @@ export default function App() {
         if (s.servers) setServers(s.servers);
         if (prev && s.folder !== prev.folder) loadChats();
         // Anderer Chat: loadTranscript setzt Chat und «arbeitet» zusammen
-        if (s.chat.id !== latestChat.current) { latestChat.current = s.chat.id; loadTranscript(); emitMod('chat', { id: s.chat.id, titel: s.chat.title || '' }); }
+        if (s.chat.id !== latestChat.current) { latestChat.current = s.chat.id; loadTranscript(); }
         else if (s.chat.id === chatIdRef.current && s.chat.running !== runningRef.current) {
           runningRef.current = s.chat.running;
           setRunning(s.chat.running);
@@ -409,9 +400,6 @@ export default function App() {
         setUiMenu({ ...m, ...pointer.current });
       }),
       a.onFolderError((reason) => setDialog({ name: 'terminal', text: reason })),
-      // Andere Mods aktiv: neu laden, damit Code und Aussehen genau den eingeschalteten Mods entsprechen
-      // Während eines Auftrags erst danach (ASK kann Mods selbst ein- und ausschalten, mod_einschalten)
-      a.onModsChanged?.(async () => { if (await modsChanged()) { if (runningRef.current) reloadAfterRun.current = true; else window.location.reload(); } }),
       a.onBrowserState((s) => setBrowser((b) => ({ ...b, ...s }))),
       a.onServers?.((list) => setServers(list || [])),
       a.onBrowserNotice((text) => setBrowser((b) => ({ ...b, log: [...b.log, { text, level: 'warning' }].slice(-6) }))),
@@ -424,10 +412,6 @@ export default function App() {
       latestChat.current = s.chat?.id ?? null;
       await loadTranscript();
       await loadChats();
-      loadMods();
-      // Nach dem Neuladen wegen Mods: wieder dort, wo man war (Einstellungen → Mods)
-      const back = takeDialogAfterReload();
-      if (back) setDialog(back);
       setFiles(await a.files());
       composer.current?.focus();
     })();
@@ -436,12 +420,6 @@ export default function App() {
 
   useEffect(() => {
     if (running) setRunStarted((t) => t || Date.now()); else setRunStarted(0);
-    // Mods geändert: Antwort kurz stehen lassen, dann neu laden (Chats im Hintergrund arbeiten dabei weiter)
-    if (!running && reloadAfterRun.current) {
-      const t = setTimeout(() => window.location.reload(), 1500);
-      return () => clearTimeout(t);
-    }
-    return undefined;
   }, [running]);
 
   // Ausführliche Ansicht aus den gespeicherten Einstellungen (einmal beim Start)
@@ -620,13 +598,6 @@ export default function App() {
   }, [allFiles]);
 
   const send = async (text, fileList, kept = [], options = {}) => {
-    // Befehle von Mods: Vorlage aus mod.json einsetzen oder den Code des Mods ausführen
-    const hit = modCommandFor(text, modState.commands);
-    if (hit?.cmd.js) {
-      try { await hit.cmd.js(hit.rest); } catch (err) { notice(`Mod: ${err?.message || err}`); }
-      return { ok: true };
-    }
-    if (hit?.cmd.prompt) text = fillTemplate(hit.cmd.prompt, hit.rest);
     const chat = chatIdRef.current;
     runningRef.current = true;
     doneSeen.current = false;
@@ -824,23 +795,13 @@ export default function App() {
     { cmd: '/abmelden', text: 'Bei ASK abmelden', run: () => api().logout() },
     { cmd: '/gedaechtnis', text: 'Gedächtnis: was ASK sich über dich und deine Projekte merkt', run: () => setDialog({ name: 'memory' }) },
     { cmd: '/skills', text: 'Skills: eigene, mitgelieferte und aus Katalogen', run: () => setDialog({ name: 'settings', pane: 'skills' }) },
-    { cmd: '/mods', text: 'Mods: Aussehen, Befehle und Erweiterungen', run: () => setDialog({ name: 'settings', pane: 'mods' }) },
     ...skillCommands,
-    ...modState.commands.map((c) => ({ cmd: c.cmd, text: c.text, skill: true, run: () => composer.current?.setText(`${c.cmd} `) })),
   ].filter((c) => !free || !PROJECT_COMMANDS.has(c.cmd));
   // ASK Code (E102): Lernmodus, Abgabe-Check und Quellen gibt es nur im normalen ASK
   const CODE_HIDDEN = new Set(['/lernen', '/abgabe', '/quellen']);
   // Nur in ASK Code (E106): Hooks einrichten lassen
   const CODE_ONLY = free ? [] : [{ cmd: '/hooks', text: 'Hooks einrichten: ASK schlägt .ask/hooks.json vor (Lint, Formatieren, Tests)', run: () => composer.current?.setText(HOOKS_PROMPT) }];
   const shownCommands = codeView ? [...commands.filter((c) => !CODE_HIDDEN.has(c.cmd)), ...CODE_ONLY] : commands;
-
-  // Was Mods von der Oberfläche benutzen dürfen (immer die aktuelle Fassung)
-  setModHost({
-    composer: composer.current,
-    send: (t) => { if (!runningRef.current && !blocker && t.trim()) send(t, []); else if (t.trim()) composer.current?.setText(t); },
-    chat: () => ({ id: stateRef.current?.chat?.id || '', titel: stateRef.current?.chat?.title || '',
-      nachrichten: (modelRef.current?.entries || []).filter((e) => e.k === 'user' || e.k === 'assistant').map((e) => ({ rolle: e.k === 'user' ? 'person' : 'ask', text: e.text || '' })) }),
-  });
 
   // Darstellung aus der Fork (E97): Schriftgrösse, Chatbreite, Akzentfarbe als Attribute am Wurzelelement
   const prefsNow = state?.prefs;
@@ -1085,14 +1046,6 @@ export default function App() {
           <span id="folder-name">{free ? 'Ohne Projekt' : project?.name || (state.folder ? baseName(state.folder) : 'Kein Projekt')}</span>
           <Icon name="chevDown" size={13} />
         </button>
-        {modState.buttons.length ? (
-          <div className="mod-btns">
-            {modState.buttons.map((b) => (
-              <button key={b.key} type="button" className="icon-btn mod-btn" title={b.titel} aria-label={b.titel}
-                onClick={() => { try { b.klick(); } catch (err) { console.error(err); } }}>{b.symbol}</button>
-            ))}
-          </div>
-        ) : null}
         <button type="button" id="sidebar-btn" className={`icon-btn${rightOpen ? ' on' : ''}`} title="Dateien, Vorschau und Browser ein- oder ausblenden" aria-label="Seitenleiste rechts"
           onClick={() => api().setSidebar(!rightOpen)}><Icon name="panel" size={17} /></button>
         <WindowControls />
@@ -1241,7 +1194,7 @@ export default function App() {
             onBrowserClose={() => { api().browserClose(); setBrowser(BROWSER0); setBrowserBig(false); setTab('dateien'); }}
             onBrowserBig={() => setBrowserBig(!browserBig)} browserBig={browserBig}
             onMention={(p) => { const rel = String(p).replaceAll('\\', '/'); composer.current?.insert(/\s/.test(rel) ? `@"${rel}"` : `@${rel}`); }} notice={notice} servers={servers}
-            running={running} dialogOpen={!!dialogName} onGithub={() => setDialog({ name: 'github' })} modPanels={modState.panels}
+            running={running} dialogOpen={!!dialogName} onGithub={() => setDialog({ name: 'github' })}
             docs={{ path: docPath, setPath: setDocPath, live: docLive,
               onAsk: (t) => { if (runningRef.current || acts.current.blocker) composer.current?.setText(t); else acts.current.send(t, []); },
               onCompose: (t) => composer.current?.setText(t) }}

@@ -1,12 +1,10 @@
-// Einstellungen als grosses Fenster mit Bereichen links (ENTSCHEIDE E73), dazu Skills, Kataloge und Mods (E70–E72).
-// Suchen filtert alle Zeilen der Bereiche. Untere Dialoge (Skill bearbeiten, Katalog, Vorschau eines Mods) kehren
-// beim Schliessen in denselben Bereich zurück (dialog.back).
+// Einstellungen als grosses Fenster mit Bereichen links (ENTSCHEIDE E73), dazu Skills und Kataloge (E70, E71).
+// Suchen filtert alle Zeilen der Bereiche. Untere Dialoge (Skill bearbeiten, Katalog) kehren beim Schliessen in
+// denselben Bereich zurück (dialog.back). Mods gibt es nicht mehr (E121).
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { api } from '../api.js';
 import { Segmented, UPDATE_TEXT, UsageView } from './Dialogs.jsx';
-import { formatSize } from '../lib/format.js';
-import { keepDialogOverReload } from '../lib/mods.js';
 
 export const PANES = [
   [
@@ -22,7 +20,6 @@ export const PANES = [
   ],
   [
     { id: 'skills', label: 'Skills', icon: 'bolt' },
-    { id: 'mods', label: 'Mods', icon: 'puzzle' },
     { id: 'github', label: 'GitHub', icon: 'github' },
   ],
   [
@@ -102,8 +99,6 @@ function rowsOf(state, go, onVerbose, close) {
       control: <Segmented name="Breite des Chats" value={state.prefs?.chatWidth || 'normal'} onChange={(chatWidth) => api().setPrefs({ chatWidth })} options={[['normal', 'Normal'], ['breit', 'Breit']]} /> },
     { pane: 'darstellung', title: 'Akzentfarbe', text: 'Farbe von Knöpfen, Markierungen und deinen Nachrichten.', keywords: 'farbe akzent violett blau grün orange pink',
       control: <Segmented name="Akzentfarbe" value={state.prefs?.accent || ''} onChange={(accent) => api().setPrefs({ accent })} options={[['', 'TF Blau'], ['violett', 'Violett'], ['blau', 'Blau'], ['gruen', 'Grün'], ['orange', 'Orange'], ['pink', 'Pink']]} /> },
-    { pane: 'darstellung', title: 'Eigenes Aussehen', text: 'Farben, Schriften und Figuren über Mods ändern.',
-      control: <button type="button" className="btn" onClick={() => go('settings', { pane: 'mods' })}>Mods …</button> },
     { pane: 'chat', title: 'Details zeigen', text: 'Gedanken und alle Arbeitsschritte zeigen (Ctrl+O).', keywords: 'ansicht ausführlich verbose',
       control: <Toggle id="pref-verbose" label="Details zeigen" checked={!!state.prefs?.verbose} onChange={onVerbose} /> },
     { pane: 'chat', title: 'Senden mit', text: 'Enter sendet, Shift+Enter macht eine neue Zeile. Mit Ctrl+Enter macht Enter eine neue Zeile, gesendet wird mit Ctrl+Enter.', keywords: 'enter senden taste neue zeile',
@@ -201,7 +196,7 @@ export default function SettingsDialog({ state, pane: initialPane, go, onClose, 
   const [query, setQuery] = useState('');
   // Bereich merken, damit untere Dialoge (Vorschau, Katalog …) dorthin zurückkehren
   const setPane = (id) => { setPaneState(id); onPane?.(id); };
-  // Ein Knopf im Fenster selbst wechselt den Bereich über den Dialog («Mods …» unter Darstellung): übernehmen.
+  // Ein Knopf im Fenster selbst wechselt den Bereich über den Dialog: übernehmen.
   // Ohne das blieb der Bereich stehen, weil er nur beim Öffnen gelesen wurde, und der Knopf tat nichts.
   useEffect(() => {
     if (ALL.some((p) => p.id === initialPane)) { setPaneState(initialPane); setQuery(''); }
@@ -211,7 +206,7 @@ export default function SettingsDialog({ state, pane: initialPane, go, onClose, 
   const rows = rowsOf(state, go, onVerbose, onClose);
   const q = query.trim().toLowerCase();
   const hits = q ? rows.filter((r) => `${r.title} ${r.text || ''} ${r.keywords || ''} ${ALL.find((p) => p.id === r.pane)?.label}`.toLowerCase().includes(q)) : [];
-  const paneHits = q ? ALL.filter((p) => p.label.toLowerCase().includes(q) || (p.id === 'skills' && /skill|katalog|anleitung/.test(q)) || (p.id === 'mods' && /mod|plugin|theme|design|figur/.test(q))) : [];
+  const paneHits = q ? ALL.filter((p) => p.label.toLowerCase().includes(q) || (p.id === 'skills' && /skill|katalog|anleitung/.test(q))) : [];
   const current = ALL.find((p) => p.id === pane);
   const showRow = (r, i) => <Row key={`${r.pane}${i}`} title={r.title} text={r.text} badge={r.badge}>{r.control}</Row>;
   return (
@@ -255,7 +250,6 @@ export default function SettingsDialog({ state, pane: initialPane, go, onClose, 
               <h2>{current.label}</h2>
               {pane === 'nutzung' ? <UsageView /> : null}
               {pane === 'skills' ? <SkillsPane state={state} go={go} onCompose={onCompose} /> : null}
-              {pane === 'mods' ? <ModsPane state={state} go={go} onCompose={onCompose} /> : null}
               {rows.filter((r) => r.pane === pane).map(showRow)}
             </>
           )}
@@ -284,12 +278,11 @@ function Message({ msg }) {
 }
 
 function installedText(res) {
-  if (res?.kind === 'mod') return `Mod «${res.mod?.name || ''}» hinzugefügt. Er ist aus, bis du ihn unter Mods einschaltest.`;
   if (res?.kind === 'skill') return `Skill «/${res.skill?.slug || ''}» hinzugefügt.`;
   return 'Hinzugefügt.';
 }
 
-function CatalogSection({ state, go, kind }) {
+function CatalogSection({ state, go }) {
   const [repo, setRepo] = useState('');
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
@@ -317,10 +310,10 @@ function CatalogSection({ state, go, kind }) {
   return (
     <>
       <h3>Kataloge</h3>
-      <p className="s-text">{kind === 'mod' ? 'Mods aus öffentlichen GitHub-Repositories.' : 'Skills aus öffentlichen GitHub-Repositories, z. B. von Anthropic (Englisch; ASK antwortet trotzdem auf Deutsch).'}</p>
+      <p className="s-text">Skills aus öffentlichen GitHub-Repositories, z. B. von Anthropic (Englisch; ASK antwortet trotzdem auf Deutsch).</p>
       {catalogs.map((c) => (
         <Row key={c.repo} title={c.repo} text={c.eigen ? 'Von dir hinzugefügt' : 'Mitgeliefert'}>
-          <button type="button" className="btn small" onClick={() => go('catalog', { repo: c.repo, kind })}>Durchsuchen …</button>
+          <button type="button" className="btn small" onClick={() => go('catalog', { repo: c.repo })}>Durchsuchen …</button>
           {c.eigen ? <button type="button" className="icon-btn" title="Katalog entfernen" aria-label={`Katalog ${c.repo} entfernen`} onClick={() => removeCatalog(c.repo)}><Icon name="close" size={14} /></button> : null}
         </Row>
       ))}
@@ -330,7 +323,7 @@ function CatalogSection({ state, go, kind }) {
         <button type="button" className="btn" disabled={!repo.trim()} onClick={addCatalog}>Katalog hinzufügen</button>
       </div>
       <h3>Von Link hinzufügen</h3>
-      <p className="s-text">Link auf einen Ordner mit SKILL.md (Skill) oder mod.json (Mod) auf GitHub.</p>
+      <p className="s-text">Link auf einen Ordner mit SKILL.md auf GitHub.</p>
       <div className="s-inline">
         <input className="input" placeholder="https://github.com/anthropics/skills/tree/main/skills/frontend-design" value={link} onChange={(e) => setLink(e.target.value)} aria-label="Link"
           onKeyDown={(e) => { if (e.key === 'Enter' && link.trim() && !busy) fromLink(); }} />
@@ -340,7 +333,7 @@ function CatalogSection({ state, go, kind }) {
         <div className="s-list">
           <p className="s-text">Unter dem Link liegen mehrere Einträge. Wähle aus:</p>
           {choose.items.map((it) => (
-            <Row key={it.path} title={it.path || choose.repo} badge={it.kind === 'mod' ? 'Mod' : 'Skill'}>
+            <Row key={it.path} title={it.path || choose.repo}>
               <button type="button" className="btn small" onClick={() => pick(it)}>Hinzufügen</button>
             </Row>
           ))}
@@ -384,74 +377,7 @@ function SkillsPane({ state, go, onCompose }) {
           <Toggle label={`Skill ${s.slug}`} checked={s.enabled} disabled={s.replaced} onChange={(v) => api().skillsEnable(s.slug, v)} />
         </Row>
       ))}
-      <CatalogSection state={state} go={go} kind="skill" />
-    </div>
-  );
-}
-
-// ---------- Mods ----------
-
-function modParts(m) {
-  return [m.style ? 'Aussehen' : '', m.script ? 'Code' : '', m.befehle?.length ? 'Befehle' : '', m.anweisungen ? 'Anweisungen' : '', m.nachfragen?.length ? 'Regeln' : ''].filter(Boolean);
-}
-
-function useModsList() {
-  const [data, setData] = useState(null);
-  useEffect(() => {
-    const load = () => api().modsList?.().then(setData).catch(() => setData({ mods: [] }));
-    load();
-    const off = api().onModsChanged?.(load);
-    return () => { if (typeof off === 'function') off(); };
-  }, []);
-  return data;
-}
-
-function ModsPane({ state, go, onCompose }) {
-  const data = useModsList();
-  const [msg, setMsg] = useState(null);
-  // Ein-/Ausschalten und Löschen laden die Oberfläche neu; danach geht es hier weiter
-  const run = async (p, reload = false) => {
-    if (reload) keepDialogOverReload({ name: 'settings', pane: 'mods' });
-    const r = await (typeof p === 'function' ? p() : p).catch((e) => ({ ok: false, reason: String(e?.message || e) }));
-    if (r?.ok === false && !r.canceled) setMsg({ bad: true, text: r.reason });
-    else if (r?.kind) setMsg({ text: installedText(r) });
-    else setMsg(null);
-  };
-  const mods = data?.mods || [];
-  return (
-    <div className="s-section">
-      <p className="s-text lead">Mods ändern ASK nach deinem Geschmack: Aussehen, eigene /Befehle, Bereiche in der Seitenleiste, Figuren oder Regeln, bei denen ASK zuerst fragt.</p>
-      {state.modsCode ? (
-        <div className="s-note warn" role="status">
-          <Icon name="shield" size={16} />
-          <div><strong>Ein Mod mit Code ist eingeschaltet.</strong> Heikle Schritte (Befehle erlauben, Modus «Auto», Skills speichern …) bestätigst du jetzt in einem Fenster von Windows. Ctrl+Shift+M schaltet alle Mods sofort aus.</div>
-          <button type="button" className="btn small" onClick={() => run(() => api().modsOffAll(), true)}>Alle ausschalten</button>
-        </div>
-      ) : (
-        <div className="s-note"><Icon name="shield" size={16} /><div>Code in einem Mod sieht und bedient alles in ASK. Schalte nur Mods ein, deren Code du angesehen hast oder deren Quelle du vertraust. Neue und geänderte Mods sind aus.</div></div>
-      )}
-      <div className="s-actions">
-        <button type="button" className="btn primary" onClick={() => onCompose('/mod-erstellen ')}><Icon name="spark" size={14} /> Mit ASK erstellen</button>
-        <button type="button" className="btn" onClick={() => run(() => api().modsImport(), true)}>Aus Ordner importieren …</button>
-        <button type="button" className="btn" onClick={() => api().modsFolder()}>Ordner öffnen</button>
-      </div>
-      <Message msg={msg} />
-      <Row title="Anleitung für andere KI" text="Mit Claude, ChatGPT, Codex oder Copilot einen Mod bauen: Anleitung kopieren und in den Chat einfügen, oder als SKILL.md speichern (in Claude als Skill «ask-mods»). Den fertigen Ordner holst du mit «Aus Ordner importieren …».">
-        <button type="button" className="btn small" onClick={async () => { const r = await api().modsGuide('kopieren'); setMsg(r?.ok ? { text: 'Anleitung kopiert. Füge sie im Chat der anderen KI ein und beschreibe deinen Mod.' } : { bad: true, text: r?.reason || 'Nicht kopiert.' }); }}>Kopieren</button>
-        <button type="button" className="btn small" onClick={async () => { const r = await api().modsGuide('speichern'); if (r?.path) setMsg({ text: `Gespeichert: ${r.path}` }); else if (r?.ok === false && !r.canceled) setMsg({ bad: true, text: r.reason }); }}>Speichern …</button>
-      </Row>
-      <h3>Deine Mods</h3>
-      {data === null ? <p className="muted">Lädt …</p> : !mods.length ? <p className="muted small">Noch keine Mods. Lass ASK einen erstellen oder hol einen aus einem Katalog (unten).</p> : mods.map((m) => (
-        <Row key={m.id} title={<>{m.name} <span className="s-ver">{m.version}</span></>}
-          text={<>{m.beschreibung}{m.geaendert ? <span className="s-warn"> Seit dem Einschalten geändert: erst nach erneuter Vorschau wieder aktiv.</span> : null}{m.fehler ? <span className="s-warn"> {m.fehler}</span> : null}
-            <span className="s-tags">{modParts(m).map((t) => <span key={t} className={`s-tag${t === 'Code' ? ' code' : ''}`}>{t}</span>)}</span></>}>
-          <button type="button" className="btn small" onClick={() => go('mod-preview', { id: m.id })}>Vorschau</button>
-          <button type="button" className="icon-btn" title="Löschen" aria-label={`Mod ${m.name} löschen`} onClick={() => run(() => api().modsRemove(m.id), m.aktiv)}><Icon name="trash" size={14} /></button>
-          <Toggle label={`Mod ${m.name}`} checked={m.aktiv} disabled={!!m.fehler}
-            onChange={(v) => (v ? go('mod-preview', { id: m.id }) : run(() => api().modsEnable(m.id, false), true))} />
-        </Row>
-      ))}
-      <CatalogSection state={state} go={go} kind="mod" />
+      <CatalogSection state={state} go={go} />
     </div>
   );
 }
@@ -471,19 +397,12 @@ export function SubDialog({ id, title, onClose, children, actions, wide = true }
   );
 }
 
-// Mods und Skills deutlich getrennt: eigene Farbe und eigenes Symbol, Umschalter oben, Abschnitte mit Erklärung
-const KINDS = {
-  mod: { label: 'Mods', one: 'Mod', icon: 'puzzle', text: 'Verändern ASK selbst: Aussehen, Bereiche, Figuren, Knöpfe oder Befehle. Nach dem Hinzufügen aus, bis du sie unter Mods einschaltest.' },
-  skill: { label: 'Skills', one: 'Skill', icon: 'bolt', text: 'Anleitungen, die ASK bei passenden Aufträgen liest. Direkt aufrufen mit /name im Eingabefeld.' },
-};
-
 function CatalogEntry({ e, repo, state, onAdd }) {
-  const k = KINDS[e.kind] || KINDS.skill;
   return (
-    <div className={`s-row cat-row kind-${e.kind}`}>
-      <span className="cat-icon" aria-hidden="true"><Icon name={k.icon} size={16} /></span>
+    <div className="s-row cat-row kind-skill">
+      <span className="cat-icon" aria-hidden="true"><Icon name="bolt" size={16} /></span>
       <div className="s-row-text">
-        <div className="s-title">{e.kind === 'skill' ? `/${e.name}` : e.name}<span className={`s-badge kind-${e.kind}`}>{k.one}</span></div>
+        <div className="s-title">/{e.name}</div>
         {e.description ? <div className="s-text">{e.description}</div> : null}
       </div>
       <div className="s-row-ctl">
@@ -495,12 +414,11 @@ function CatalogEntry({ e, repo, state, onAdd }) {
   );
 }
 
-export function CatalogDialog({ repo, kind, onClose }) {
+export function CatalogDialog({ repo, onClose }) {
   const [res, setRes] = useState(null);
   const [done, setDone] = useState({});
   const [msg, setMsg] = useState(null);
   const [filter, setFilter] = useState('');
-  const [show, setShow] = useState(null); // 'skill' | 'mod' | 'alle'
   useEffect(() => { api().catalogList(repo).then(setRes).catch((e) => setRes({ ok: false, reason: String(e?.message || e) })); }, [repo]);
   const add = async (e) => {
     setDone((d) => ({ ...d, [e.path]: 'lädt' }));
@@ -508,96 +426,28 @@ export function CatalogDialog({ repo, kind, onClose }) {
     setDone((d) => ({ ...d, [e.path]: r?.ok ? 'ok' : '' }));
     setMsg(r?.ok ? { text: installedText(r) } : r?.canceled ? null : { bad: true, text: r?.reason || 'Nicht hinzugefügt.' });
   };
-  const all = res?.entries || [];
-  const count = (k) => all.filter((e) => e.kind === k).length;
-  // Zuerst die Art, von der aus der Katalog geöffnet wurde; gibt es davon keine, alle
-  const current = show || (kind && count(kind) ? kind : 'alle');
+  // Nur Skills (Mods gibt es nicht mehr, E121)
+  const all = (res?.entries || []).filter((e) => e.kind === 'skill');
   const q = filter.trim().toLowerCase();
   const matching = all.filter((e) => `${e.name} ${e.description}`.toLowerCase().includes(q));
-  const kinds = current === 'alle' ? ['mod', 'skill'] : [current];
   return (
     <SubDialog id="dlg-catalog" title={`Katalog ${repo}`} onClose={onClose} actions={<button type="button" className="btn primary" onClick={onClose}>Fertig</button>}>
       <p className="s-text">Einträge aus <button type="button" className="linkish" onClick={() => api().openLink(`https://github.com/${repo}`)}>github.com/{repo}</button>. Sieh dir einen Eintrag an, bevor du ihn hinzufügst.</p>
       {!res ? <p className="muted">Lädt …</p> : res.ok === false ? <p className="s-msg bad" role="alert">{res.reason}</p> : (
         <>
           <div className="cat-tools">
-            <Segmented name="Art" value={current} onChange={setShow}
-              options={[['skill', `Skills (${count('skill')})`], ['mod', `Mods (${count('mod')})`], ['alle', `Alle (${all.length})`]]} />
             <input className="input" type="search" placeholder="Filtern" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Einträge filtern" />
           </div>
-          {kinds.map((k) => {
-            const list = matching.filter((e) => e.kind === k);
-            if (current === 'alle' && !list.length) return null;
-            return (
-              <section key={k} className={`cat-section kind-${k}`}>
-                <h3><Icon name={KINDS[k].icon} size={14} /> {KINDS[k].label} <span className="cat-count">{list.length}</span></h3>
-                <p className="s-text cat-lead">{KINDS[k].text}</p>
-                <div className="s-list">
-                  {!list.length ? <p className="muted small">{q ? 'Nichts gefunden.' : `Keine ${KINDS[k].label} in diesem Katalog.`}</p>
-                    : list.map((e) => <CatalogEntry key={e.path} e={e} repo={repo} state={done[e.path]} onAdd={add} />)}
-                </div>
-              </section>
-            );
-          })}
-          {current === 'alle' && !matching.length ? <p className="muted small">Nichts gefunden.</p> : null}
+          <section className="cat-section kind-skill">
+            <h3><Icon name="bolt" size={14} /> Skills <span className="cat-count">{matching.length}</span></h3>
+            <p className="s-text cat-lead">Anleitungen, die ASK bei passenden Aufträgen liest. Direkt aufrufen mit /name im Eingabefeld.</p>
+            <div className="s-list">
+              {!matching.length ? <p className="muted small">{q ? 'Nichts gefunden.' : 'Keine Skills in diesem Katalog.'}</p>
+                : matching.map((e) => <CatalogEntry key={e.path} e={e} repo={repo} state={done[e.path]} onAdd={add} />)}
+            </div>
+          </section>
         </>
       )}
-      <Message msg={msg} />
-    </SubDialog>
-  );
-}
-
-const ASK_KIND_TEXT = { loeschen: 'vor dem Löschen von Dateien', schreiben: 'vor dem Schreiben von Dateien', befehle: 'vor jedem Befehl', web: 'vor Zugriffen aufs Internet' };
-
-export function ModPreviewDialog({ id, onClose }) {
-  const [m, setM] = useState(null);
-  const [file, setFile] = useState('');
-  const [trust, setTrust] = useState(false);
-  const [msg, setMsg] = useState(null);
-  useEffect(() => {
-    api().modsGet(id).then((x) => {
-      setM(x || false);
-      if (x?.files?.length) setFile((x.files.find((f) => f.path === x.script) || x.files.find((f) => f.text) || x.files[0]).path);
-    });
-  }, [id]);
-  if (m === null) return <SubDialog id="dlg-mod" title="Mod" onClose={onClose}><p className="muted">Lädt …</p></SubDialog>;
-  if (!m) return <SubDialog id="dlg-mod" title="Mod" onClose={onClose}><p className="muted">Den Mod gibt es nicht mehr.</p></SubDialog>;
-  const shown = m.files.find((f) => f.path === file);
-  const enable = async () => {
-    keepDialogOverReload({ name: 'settings', pane: 'mods' });
-    const r = await api().modsEnable(m.id, true).catch((e) => ({ ok: false, reason: String(e?.message || e) }));
-    if (r?.ok) onClose();
-    else setMsg({ bad: true, text: r?.reason || 'Nicht eingeschaltet.' });
-  };
-  return (
-    <SubDialog id="dlg-mod" title={`${m.name}${m.version ? ` ${m.version}` : ''}`} onClose={onClose} actions={(
-      <>
-        {m.script && !m.aktiv ? <label className="check"><input type="checkbox" checked={trust} onChange={(e) => setTrust(e.target.checked)} /> Ich habe den Code angesehen und vertraue der Quelle</label> : null}
-        <span className="spacer" />
-        <button type="button" className="btn" onClick={onClose}>{m.aktiv ? 'Schliessen' : 'Abbrechen'}</button>
-        {m.aktiv ? <button type="button" className="btn" onClick={async () => { keepDialogOverReload({ name: 'settings', pane: 'mods' }); await api().modsEnable(m.id, false); onClose(); }}>Ausschalten</button>
-          : <button type="button" className="btn primary" disabled={(!!m.script && !trust) || !!m.fehler} onClick={enable}>Einschalten</button>}
-      </>
-    )}>
-      <p className="s-text">{m.beschreibung}{m.autor ? ` · von ${m.autor}` : ''}</p>
-      {m.fehler ? <p className="s-msg bad">{m.fehler}</p> : null}
-      <ul className="mod-rights">
-        {m.style ? <li><Icon name="palette" size={15} /> Ändert das Aussehen von ASK ({m.style}).</li> : null}
-        {m.script ? <li className="code"><Icon name="alert" size={15} /> Führt Code in ASK aus ({m.script}): sieht und bedient alles in der Oberfläche, auch deine Chats. Heikle Schritte bestätigst du dann in einem Fenster von Windows.</li> : null}
-        {m.befehle?.length ? <li><Icon name="term" size={15} /> Befehle: {m.befehle.map((b) => `/${b.name}`).join(', ')}</li> : null}
-        {m.anweisungen ? <li><Icon name="chat" size={15} /> Zusätzliche Anweisung an ASK: «{m.anweisungen}»</li> : null}
-        {m.nachfragen?.length ? <li><Icon name="hand" size={15} /> ASK fragt {m.nachfragen.map((k) => ASK_KIND_TEXT[k] || k).join(', ')}.</li> : null}
-      </ul>
-      <div className="mod-files">
-        <div className="mod-file-tabs" role="tablist" aria-label="Dateien">
-          {m.files.map((f) => (
-            <button key={f.path} type="button" role="tab" aria-selected={f.path === file} className={f.path === file ? 'on' : ''} onClick={() => setFile(f.path)}>
-              {f.path} <span className="muted">{formatSize(f.size)}</span>
-            </button>
-          ))}
-        </div>
-        {shown ? (shown.text ? <pre className="mod-code"><code>{shown.text}</code></pre> : <p className="muted small">Keine Textdatei ({formatSize(shown.size)}).</p>) : null}
-      </div>
       <Message msg={msg} />
     </SubDialog>
   );
@@ -618,7 +468,7 @@ export function SkillViewDialog({ slug, onClose, onCopy }) {
       {s === null ? <p className="muted">Lädt …</p> : !s ? <p className="muted">Nicht gefunden.</p> : (
         <>
           <p className="s-text">{s.description}</p>
-          <pre className="mod-code skill-body">{s.body}</pre>
+          <pre className="skill-code skill-body">{s.body}</pre>
         </>
       )}
     </SubDialog>
@@ -630,7 +480,7 @@ export const SHORTCUTS = [
   ['Suchen', [['Ctrl+F', 'Im Chat suchen'], ['Enter', 'Nächster Treffer'], ['Shift+Enter', 'Vorheriger Treffer']]],
   ['Eingabe', [['Enter', 'Senden (während eines Auftrags: ASK beim nächsten Schritt Bescheid geben)'], ['Alt+Enter', 'Während eines Auftrags: nach dem Auftrag senden'], ['Shift+Enter', 'Neue Zeile'], ['/', 'Befehle und Skills'], ['@', 'Datei erwähnen'], ['Esc', 'Auftrag stoppen']]],
   ['Ansicht', [['F1', 'Hilfe'], ['Ctrl+,', 'Einstellungen'], ['Ctrl+O', 'Details zeigen'], ['Ctrl+T', 'Aufgabenliste ein- und ausklappen'], ['Ctrl +', 'Grösser'], ['Ctrl −', 'Kleiner'], ['Ctrl+0', 'Normale Grösse']]],
-  ['Mods und Fehler', [['Ctrl+Shift+M', 'Alle Mods ausschalten und neu laden'], ['Ctrl+R', 'ASK-Seite neu laden'], ['Ctrl+Shift+J', 'Entwicklertools der Oberfläche']]],
+  ['Fehler', [['Ctrl+R', 'ASK-Seite neu laden'], ['Ctrl+Shift+J', 'Entwicklertools der Oberfläche']]],
 ];
 
 export function ShortcutsDialog({ onClose }) {

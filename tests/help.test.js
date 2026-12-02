@@ -39,6 +39,6 @@ test('Hilfe: Suche', async () => {
   assert.ok(qs('Rückgängig').some((q) => /rückgängig/.test(q)));
   assert.ok(qs('ruckgangig').some((q) => /rückgängig/.test(q)), 'ohne Umlaute');
   assert.ok(qs('dark mode').length >= 1, 'über Stichwörter');
-  assert.ok(qs('mod ausschalten').length >= 1, 'alle Wörter, egal wo');
+  assert.ok(qs('skill katalog').length >= 1, 'alle Wörter, egal wo');
   assert.equal(searchHelp('xyzzy').length, 0);
 });
