@@ -14,6 +14,7 @@ import { Turn } from './components/Chat.jsx';
 import Guard from './components/Crash.jsx';
 import { QuickSwitcher } from './components/Extras.jsx';
 import GroupView from './components/GroupView.jsx';
+import SharedChatView from './components/SharedChatView.jsx';
 import { HOOKS_PROMPT, agentsOf, applyEvent, buildTurns, changesOf, commandsOf, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
@@ -155,6 +156,9 @@ export default function App() {
   // Gruppen (E109): Liste aus ASK und die offene Gruppe { id, name, folder, doc, chat, warnung }
   const [teams, setTeams] = useState([]);
   const [team, setTeam] = useState(null);
+  // Geteilte Ordner von ASK (E118): Liste und der offene Chat daraus { id, title, folderName, ownerName }
+  const [shared, setShared] = useState([]);
+  const [sharedItem, setSharedItem] = useState(null);
   const teamRef = useRef(null);
   teamRef.current = team;
   // Bis zu welcher Nachricht (Zeit von ASK) eine Gruppe hier gelesen ist. ASK zählt selbst mit, erfährt aber nicht
@@ -547,6 +551,7 @@ export default function App() {
     setDocLive(null);
     // Anderer Ordner geöffnet (Ctrl+K, /ordner, Benachrichtigung): Die Gruppe läge sonst weiter über dem Chat
     if (t && folderNow && !here) setTeam(null);
+    if (folderNow) setSharedItem(null);
   }, [folderNow]);
 
   // Gruppen laden: beim Start, alle 30 Sekunden und wenn sich etwas ändert
@@ -560,7 +565,21 @@ export default function App() {
     return () => { clearInterval(t); if (typeof off === 'function') off(); };
   }, [loggedIn]);
 
+  // Geteilte Ordner: beim Anmelden und alle 5 Minuten
+  useEffect(() => {
+    if (!loggedIn) { setShared([]); return undefined; }
+    const load = () => api().sharedList?.().then((r) => { if (r?.ok) setShared(r.folders || []); }).catch(() => {});
+    load();
+    const t = setInterval(load, 300000);
+    return () => clearInterval(t);
+  }, [loggedIn]);
+  const openShared = (c, f) => {
+    setTeam(null);
+    setSharedItem({ id: c.id, title: c.title, folderName: f.name, ownerName: c.ownerName });
+  };
+
   const openTeam = async (id) => {
+    setSharedItem(null);
     const r = await api().groupsOpen(id);
     if (!r?.ok) { setDialog({ name: 'terminal', text: r?.reason || 'Die Gruppe lässt sich nicht öffnen.' }); return; }
     const g = teams.find((x) => x.id === id);
@@ -679,6 +698,7 @@ export default function App() {
     await api().setPrefs?.({ view });
     setTabRaw('dateien');
     setTeam(null); // Gruppen gibt es nur im normalen ASK
+    setSharedItem(null);
     const hasMessages = chatBound || model.entries.some((e) => e.k === 'user');
     const fits = !!state?.chat?.code === (view === 'code');
     if (view === 'code' && free) {
@@ -694,6 +714,7 @@ export default function App() {
 
   const newChat = async (folder) => {
     setTeam(null);
+    setSharedItem(null);
     const res = await api().chatNew(folder);
     if (res && res.ok === false && res.reason) setDialog({ name: 'terminal', text: res.reason });
     composer.current?.focus();
@@ -701,6 +722,7 @@ export default function App() {
 
   const openChat = async (folder, id) => {
     setTeam(null);
+    setSharedItem(null);
     const res = await api().chatOpen(folder, id);
     if (res && res.ok === false && res.reason) setDialog({ name: 'terminal', text: res.reason });
   };
@@ -1090,12 +1112,14 @@ export default function App() {
             update={state.update} onUpdate={() => api().updateAction()}
             onRefresh={loadChats}
             teams={teams.map((t) => (t.id === team?.id || (t.last > 0 && (seenTeams[t.id] || 0) >= t.last) ? { ...t, unread: 0 } : t))} activeTeam={team?.id || null} onOpenTeam={openTeam}
+            shared={shared} activeShared={sharedItem?.id || null} onOpenShared={openShared}
             onNewTeam={() => setDialog({ name: 'group-new', onDone: (r) => { api().groupsList().then((l) => { if (l?.ok) setTeams(l.groups || []); }); if (r?.group?.id) openTeam(r.group.id); } })} />
         ) : <span />}
         {leftOpen ? <div className="resizer" data-panel="chatbar" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Breite der Projekte"
           title="Ziehen: Breite ändern · Doppelklick: Standardbreite" onPointerDown={startResize('chatbar')} onDoubleClick={resetWidth('chatbar')} onKeyDown={keyResize('chatbar')} /> : <span />}
 
-        <section className={`chat-area${!turns.length && !needsLogin ? ' empty' : ''}${team && !needsLogin ? ' team-open' : ''}`}>
+        <section className={`chat-area${!turns.length && !needsLogin ? ' empty' : ''}${team && !needsLogin ? ' team-open' : ''}${sharedItem && !team && !needsLogin ? ' shared-open' : ''}`}>
+          {sharedItem && !team && !needsLogin ? <SharedChatView key={sharedItem.id} item={sharedItem} onCopy={(t) => api().copy(t)} /> : null}
           {team && !needsLogin ? (
             <GroupView key={team.id} group={team} notice={notice} models={state.models || []}
               onModel={async (m) => { const r = await api().groupsSetModel(team.id, m); if (r?.ok) setTeam((t) => (t ? { ...t, model: m } : t)); else notice(r?.reason || 'Das Modell liess sich nicht speichern.'); }}

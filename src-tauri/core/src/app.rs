@@ -2288,6 +2288,17 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         if let Some(r) = self.handle_groups(channel, a).await {
             return r;
         }
+        // Geteilte Ordner von ASK, nur zum Lesen (E118)
+        if let Some(rest) = channel.strip_prefix("shared:") {
+            let api = crate::shared::Shared::new(self.ask.clone());
+            let fail = |e: anyhow::Error| json!({ "ok": false, "reason": e.to_string() });
+            return Ok(match rest {
+                "list" => { let me = api.me().await; api.folders(&me).await.map(|f| json!({ "ok": true, "folders": f })).unwrap_or_else(fail) }
+                "chats" => { let me = api.me().await; api.chats(&sarg(a, 0), &me).await.map(|c| json!({ "ok": true, "chats": c })).unwrap_or_else(fail) }
+                "chat" => api.chat(&sarg(a, 0)).await.map(|c| json!({ "ok": true, "chat": c })).unwrap_or_else(fail),
+                _ => return Err(format!("Unbekannter Aufruf: {channel}")),
+            });
+        }
         if let Some(r) = self.handle_extensions(channel, a).await {
             return r;
         }

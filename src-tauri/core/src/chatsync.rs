@@ -299,7 +299,7 @@ fn history_blocks(messages: &[Value], model: &str) -> (Map<String, Value>, Strin
 }
 
 /// Zweig des Verlaufs in ASK, der gerade gilt (von der ersten Nachricht bis `currentId`)
-fn branch(chat: &Value) -> Vec<Value> {
+pub(crate) fn branch(chat: &Value) -> Vec<Value> {
     let messages = chat.pointer("/history/messages").and_then(Value::as_object).cloned().unwrap_or_default();
     let mut current = chat.pointer("/history/currentId").map(js_string).unwrap_or_default();
     let mut out = Vec::new();
@@ -316,7 +316,7 @@ fn branch(chat: &Value) -> Vec<Value> {
 }
 
 /// Antworttext einer Nachricht aus ASK ohne Blöcke für Werkzeuge und Gedanken
-fn said(m: &Value) -> String {
+pub(crate) fn said(m: &Value) -> String {
     let from_output: Vec<String> = m.get("output").and_then(Value::as_array).map(|a| a.iter()
         .filter(|i| i.get("type").and_then(Value::as_str) == Some("message"))
         .map(|i| text_of(i.get("content").unwrap_or(&Value::Null)))

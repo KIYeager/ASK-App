@@ -22,6 +22,13 @@ const CASES = [
     steps: ['Ein paar Minuten warten und nochmals senden.', 'Hält es an: der Lehrperson melden (Knopf «Details kopieren»).'],
   },
   {
+    // Open WebUI reicht den Fehler des Servers hinter einem Modell durch, z. B. «404 page not found»: Das Modell ist
+    // in ASK eingetragen, sein Dienst antwortet aber nicht (abgeschaltet, umgezogen)
+    test: /\b404\b|page not found|model.*not found|modell.*nicht gefunden/i,
+    title: 'Das gewählte Modell ist bei ASK gerade nicht erreichbar.',
+    steps: ['Unten rechts ein anderes Modell wählen und nochmals senden.', 'Geht dasselbe Modell auch im Browser bei ASK nicht, liegt es an ASK: der Lehrperson melden (Knopf «Details kopieren»).'],
+  },
+  {
     test: /timeout|zeitüberschreitung|timed out|verbindung|connect|dns|resolve|nicht erreichbar|network|netzwerk|offline|ENOTFOUND|ECONN|certificate|zertifikat/i,
     title: 'Keine Verbindung zu ASK.',
     steps: ['WLAN prüfen: Bist du im Schulnetz oder mit dem Internet verbunden?', 'ask.ict-tfbern.ch im Browser öffnen: Lädt die Seite?', 'Dann hier nochmals senden oder unten links «Erneut prüfen».'],

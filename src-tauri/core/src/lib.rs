@@ -57,6 +57,7 @@ pub mod autostart;
 pub mod knowledge;
 pub mod extensions;
 pub mod groupapp;
+pub mod shared;
 pub mod visual;
 pub mod uiblocks;
 pub mod docx;

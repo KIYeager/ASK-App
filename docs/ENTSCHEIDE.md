@@ -1631,3 +1631,32 @@ Wunsch: Beim vollen Zugriff in ASK Code soll eine Warnung kommen, als Schutz.
 - Die Attrappe zeigt denselben Dialog der App (`ui:ask`).
 
 Test: `tests/ui/code.test.mjs` (Ausrufezeichen, «Nein» lässt den Modus, «Ja» schaltet um).
+
+## E117 Mermaid-Diagramme wie in Open WebUI
+
+Wunsch: Mermaid-Diagramme in Antworten sollen gezeichnet werden wie im Original von Open WebUI.
+
+- Ein Codeblock ```mermaid wird als Diagramm gezeichnet, im Chat, in Plänen, in Gruppen und in interaktiven Antworten (alles über `Markdown.jsx`).
+- Kopf des Blocks: «Code» schaltet zwischen Diagramm und Text um, «Kopieren» kopiert den Mermaid-Code.
+- Gezeichnet wird erst, wenn der Block geschlossen ist. Beim Streamen steht bis dahin der Code da, wie in Open WebUI. Fertige Diagramme kommen aus einem Speicher (Hell/Dunkel + Code), damit sie beim weiteren Streamen nicht flackern.
+- Lässt sich ein Diagramm nicht zeichnen, bleibt der Code sichtbar, darüber eine kurze Meldung von Mermaid.
+- Hell und Dunkel folgen der App (Mermaid-Themen `default` und `dark`), Schrift wie die App.
+- Sicherheit: `securityLevel: "strict"` (keine Klick-Aktionen, kein HTML in Beschriftungen; Mermaid bereinigt das SVG mit DOMPurify). Die CSP der App bleibt gleich: Mermaid braucht kein `unsafe-eval`, geprüft mit dem gebauten Stand und der CSP aus `tauri.conf.json`.
+- Mermaid (feste Version, wie alle Pakete) ist gross und wird erst geladen, wenn ein Diagramm vorkommt; das Hauptpaket der Oberfläche wächst um etwa 4 KB.
+- Der Systemprompt sagt dem Modell, dass es Abläufe und Strukturen als ```mermaid zeigen kann. Diagramme aus Daten bleiben bei Python.
+
+Test: `tests/ui/mermaid.test.mjs` (Diagramm, Umschalten, Kopieren, Fehlerfall). In der Attrappe: `?frei=1`, dann «Zeichne ein Diagramm» oder «kaputtes Diagramm».
+
+## E118 Geteilte Ordner von ASK in der App
+
+Wunsch: Ordner, die in ASK (Open WebUI) mit einem geteilt sind, sollen auch in der App sichtbar sein, wie unter «Geteilt» in der Seitenleiste von Open WebUI.
+
+- Links steht unter den Gruppen der Abschnitt «Geteilt», nur wenn es geteilte Ordner gibt und nur im normalen ASK (nicht in ASK Code).
+- Ordner mit Unterordnern wie in Open WebUI. Die Chats eines Ordners lädt die App erst beim Aufklappen; welche Ordner offen sind, merkt sich das Fenster (`localStorage`, ohne Speicher einfach zu).
+- Jeder Chat zeigt Anfangsbuchstaben der Person (Farbe pro Name), Titel und Zeit.
+- Ein Klick öffnet den Chat zum Lesen (`SharedChatView`): Nachrichten des gültigen Zweigs, ohne Blöcke für Werkzeuge und Gedanken (wie beim Abgleich, E99), mit Markdown und Mermaid (E117).
+- Weiterschreiben geht im Browser bei ASK («Im Browser weiterschreiben» bzw. «Im Browser öffnen»). Dort gelten die Rechte des Ordners. Die App schreibt nichts in fremde Chats und legt keine Kopien an; so bleibt nur eine Fassung des Chats.
+- Schnittstellen (Open WebUI): `GET /api/v1/folders/shared`, `GET /api/v1/folders/{id}/shared/chats`, `GET /api/v1/chats/{id}`. Kennt ASK das Teilen von Ordnern nicht (404/405), bleibt der Abschnitt weg.
+- Die Liste lädt die App beim Anmelden und alle 5 Minuten neu, offene Ordner dabei auch.
+
+Tests: `shared.rs` (Abbildung, Zweig, Nachbau von ASK, ältere Fassung ohne Teilen), `tests/ui/shared.test.mjs`.
