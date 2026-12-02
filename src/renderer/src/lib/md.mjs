@@ -74,6 +74,15 @@ function renderBlocks(markdown) {
       flushPara(); flushList();
       const code = [];
       for (i++; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i++) code.push(lines[i]);
+      // Mermaid wie in Open WebUI als Diagramm (ENTSCHEIDE E117): Markdown.jsx zeichnet es, sobald der Block
+      // geschlossen ist (beim Streamen also erst am Schluss); bis dahin und bei Fehlern bleibt der Code sichtbar
+      if (/^mermaid$/i.test(fence[1]) && code.join('').trim()) {
+        const done = i < lines.length;
+        out.push(`<div class="codeblock mermaid-block"${done ? ' data-mermaid="1"' : ''}><div class="codehead"><span>mermaid</span><span>`
+          + `<button class="mermaid-toggle" type="button" hidden>Code</button><button class="copy" type="button">Kopieren</button></span></div>`
+          + `<div class="mermaid-view" hidden></div><pre class="code"><code>${esc(code.join('\n'))}</code></pre></div>`);
+        continue;
+      }
       out.push(`<div class="codeblock"><div class="codehead"><span>${esc(fence[1] || 'Code')}</span>`
         + `<button class="copy" type="button">Kopieren</button></div><pre class="code"><code>${esc(code.join('\n'))}</code></pre></div>`);
       continue;

@@ -90,3 +90,14 @@ test('Verweise auf Unterlagen (Quellen, E84): nur Pfade im Ordner Quellen, ohne 
   assert.ok(!/"onmouseover/.test(quoted), quoted);
   assert.ok(!/<img/.test(md('[<img src=x>](quelle:Quellen/a.pdf)')), 'Text des Verweises bleibt maskiert');
 });
+
+test('```mermaid: Block für das Diagramm, erst geschlossen zum Zeichnen freigegeben (E117)', () => {
+  const done = md('```mermaid\nflowchart TD\n  A --> B\n```');
+  assert.match(done, /class="codeblock mermaid-block" data-mermaid="1"/);
+  assert.match(done, /<code>flowchart TD\n {2}A --&gt; B<\/code>/, 'Code maskiert');
+  const streaming = md('```mermaid\nflowchart TD\n  A --');
+  assert.match(streaming, /mermaid-block"><div/);
+  assert.doesNotMatch(streaming, /data-mermaid/, 'offener Block wird noch nicht gezeichnet');
+  assert.doesNotMatch(md('```mermaid\n```'), /mermaid-block/, 'leer: normaler Codeblock');
+  assert.doesNotMatch(md('```js\nx\n```'), /mermaid/);
+});

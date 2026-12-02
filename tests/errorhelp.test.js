@@ -12,6 +12,7 @@ test('Fehlerhilfe erkennt häufige Meldungen', async () => {
   assert.match(errorHelp('HTTP 503 Service Unavailable').title, /Problem/);
   assert.match(errorHelp('HTTP 429 Too Many Requests').title, /zu viele/);
   assert.match(errorHelp('Terminal: Ordner nicht gefunden').title, /Terminal/);
+  assert.match(errorHelp('ASK: 404 page not found').title, /Modell.*nicht erreichbar/, 'Dienst hinter dem Modell antwortet nicht');
   assert.equal(errorHelp('Etwas ganz anderes'), null);
   const d = errorDetails('HTTP 503', { version: '0.3.11', askUrl: 'https://ask.example', ask: { state: 'angemeldet' } });
   assert.match(d, /^ASK 0\.3\.11/);
