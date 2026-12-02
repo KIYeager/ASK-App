@@ -22,7 +22,7 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 - ASK hat keine Titelleiste von Windows. Oben ist die Kopfzeile: Projekte-Knopf, Logo, Tabs, Knopf für die rechte Seitenleiste und die Knöpfe Minimieren, Maximieren und Schliessen. Leere Stellen der Kopfzeile ziehen das Fenster, ein Doppelklick maximiert.
 - Links: oben die Gruppe «Chats» (Chats ohne Projekt), darunter die Projekte mit ihren Chats.
 - Mitte: der Chat. Das Eingabefeld steht in einem leeren Chat in der Mitte (mit Vorschlägen), sobald der Chat beginnt unten.
-- Rechts: die Reiter «Dateien», «Vorschau», «Docs», «Browser» und «GitHub» (in Chats ohne Projekt ohne «GitHub»). Bei schmaler Seitenleiste stehen die Reiter ohne Symbole da.
+- Rechts: die Reiter «Dateien», «Vorschau», «Docs», «Browser» und «Git» (in Chats ohne Projekt ohne «Git»). Bei schmaler Seitenleiste stehen die Reiter ohne Symbole da.
 - Unten links: der Profil-Knopf mit Menü (Name, Einstellungen, Hilfe, Updates). Fehlt etwas (nicht angemeldet, Terminal läuft nicht), steht es dort; ein Klick zeigt Details. Während eines Updates steht dort auch eine Karte mit Fortschritt oder Countdown.
 - Die Ränder links und rechts vom Chat lassen sich mit der Maus ziehen; ein Doppelklick setzt die Standardbreite zurück. Der Chat bleibt mindestens 380 Pixel breit. Die App merkt sich die Breiten auf diesem Rechner.
 - Hell und Dunkel folgen Windows oder der Wahl in den Einstellungen.
@@ -54,7 +54,7 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Gedächtnis | Gespeicherte Einträge | Knopf «Ansehen …»: ansehen, ändern, löschen oder selbst etwas eintragen. |
 | Benachrichtigungen | Meldungen von Windows | Schalter: Meldung, wenn ASK fertig ist oder etwas fragt und du in einem anderen Fenster bist. |
 | Skills | (Bereich) | Eigene und mitgelieferte Skills, Kataloge, «Von Link hinzufügen» (Abschnitt 10). |
-| GitHub | GitHub | Knopf «GitHub …»: Projekte von GitHub holen und hochladen, Branches, Pull Requests. |
+| Git-Konten | Git-Konten | Knopf «Git-Konten …»: Konten für GitHub, GitLab und andere Git-Server verbinden und trennen. |
 | Über ASK | Version … | Zeigt die Version und den Stand der Updates; Knopf «Nach Updates suchen» (nur in der installierten App). |
 | Über ASK | Beta-Versionen erhalten | Schalter: neue Funktionen früher ausprobieren, können Fehler haben. |
 | Über ASK | Einführung | Knopf «Zeigen»: die kurze Tour nochmals ansehen. |
@@ -62,14 +62,14 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Über ASK | Terminal | Knopf «Terminal …»: Meldungen des Terminals, in dem ASK Befehle ausführt. |
 | Über ASK | Anmeldungen im Browser der App | Knopf «Löschen …»: Cookies und Anmeldungen im eingebauten Browser löschen. |
 
-Weitere Bereiche der Liste links: Konto und Nutzung stehen oben, darunter Darstellung, Chat, Modelle, Gedächtnis, Benachrichtigungen, dann Skills, GitHub, zuletzt Über ASK. Unten in der Liste führt «Tastenkombinationen» direkt zur Kürzelliste.
+Weitere Bereiche der Liste links: Konto und Nutzung stehen oben, darunter Darstellung, Chat, Modelle, Gedächtnis, Benachrichtigungen, dann Skills, Git-Konten, zuletzt Über ASK. Unten in der Liste führt «Tastenkombinationen» direkt zur Kürzelliste.
 
 ## 4. Profilmenü (Knopf unten links)
 
 - Kopf: Name und Adresse von ASK (oder «Nicht angemeldet»).
 - Einstellungen (Ctrl+,)
 - Nutzung
-- Skills, Gedächtnis, GitHub
+- Skills, Gedächtnis, Git-Konten
 - Hilfe (F1, öffnet das Fenster «Hilfe», siehe Abschnitt 12), Tastenkombinationen, Neu in ASK (öffnet die Liste der Neuerungen im Browser)
 - Nach Updates suchen (mit Versionsnummer) und Beta-Versionen erhalten (Hinweis An oder Aus). Ohne Updates (nicht installierte App) steht dort nur «ASK <Version>».
 - Abmelden (oder «Anmelden …», wenn man nicht angemeldet ist)
@@ -131,7 +131,7 @@ Beim Tippen von `/` erscheint die Liste.
 | `/ordner` | Vorhandenen Ordner als Projekt öffnen |
 | `/explorer` | Projektordner im Explorer öffnen |
 | `/dateien` | Dateien des Projekts zeigen |
-| `/github` | Mit GitHub verbinden, Repository des Projekts |
+| `/git` (auch `/github`) | Git-Konten: GitHub, GitLab oder ein anderer Git-Server |
 | `/plan` | Planmodus: ASK legt zuerst einen Plan vor |
 | `/auto` | Modus Auto |
 | `/nachfragen` | Modus Nachfragen: ASK fragt vor heiklen Schritten |
@@ -186,7 +186,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - **Projekt** = ein Arbeitsordner mit Namen und Farbe. Neu: `/projekt` (Name eingeben, ASK legt `%USERPROFILE%\ASK-Projekte\<Name>` an). Vorhandenen Ordner öffnen: `/ordner`. Im Ordner legt ASK nur das versteckte `.ask/` an (Chats, Anleitungen, Anhänge, Projektnotizen).
 - **Chat ohne Projekt**: die Gruppe «Chats» oben links, neu mit dem «+» daneben. Dort antwortet ASK, sucht im Web, liest angehängte Dateien und Bilder und erstellt Bilder, ändert aber keine Dateien und führt keine Befehle aus; im Eingabefeld gibt es darum keinen Modus, rechts keinen Reiter «GitHub». Beim ersten Start landet man in einem solchen Chat. Soll ASK mit Dateien arbeiten: «+» bei «Projekte» oder `/projekt`.
 - **Chat starten**: «Neuer Chat» oben links, `/neu`, Ctrl+N oder das «+» bei den Tabs legen einen Chat dort an, wo man gerade ist (im offenen Projekt oder ohne Projekt); «+» neben einem Projekt beginnt dort einen. Das geht auch, während ein anderer Chat arbeitet: Der arbeitet im Hintergrund weiter (Kreisel in der Liste, pulsierender Punkt am Tab). Ein Klick auf einen Chat öffnet ihn; liegt er in einem anderen Projekt, wechselt die App dorthin (das Terminal startet neu). Jeder Chat behält seinen Entwurf im Eingabefeld.
-- **Menü des Projekts** («…» oder Rechtsklick): Umbenennen, Farbe, im Explorer öffnen, Projektnotizen bearbeiten, Quellen hinzufügen …, GitHub, aus der Liste entfernen (der Ordner bleibt).
+- **Menü des Projekts** («…» oder Rechtsklick): Umbenennen, Farbe, im Explorer öffnen, Projektnotizen bearbeiten, Quellen hinzufügen …, Git, aus der Liste entfernen (der Ordner bleibt).
 - **Menü eines Chats** («…» oder Rechtsklick): Umbenennen, Anheften (angeheftete Chats stehen oben), «Verschieben nach» (in ein anderes Projekt oder zu den Chats ohne Projekt, samt Anhängen), «Exportieren …» (als Markdown-Datei), Löschen, bei laufendem Chat «Stoppen».
 - **Langer Chat**: Der Ring im Eingabefeld zeigt, wie voll der Kontext ist. Ist er bis auf die Reserve voll, fasst ASK die älteren Aufträge von selbst zusammen und arbeitet weiter; im Chat steht dann ein Hinweis, der ganze Verlauf bleibt sichtbar. Sofort geht es mit `/zusammenfassen`. Grösse und Reserve: Einstellungen → Modelle.
 - **Im Chat suchen**: Ctrl+F oder `/finden`. Gesucht wird im sichtbaren Text; Ctrl+O klappt vorher alle Arbeitsschritte auf.
@@ -219,17 +219,17 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - Umschalten: oben in der Kopfzeile «ASK | ASK Code». Gilt für das Fenster und bleibt gespeichert.
 - Ein Chat gehört zu dem Modus, in dem er begonnen wurde. In ASK Code stehen links nur die Code-Sitzungen der Projekte; Chats ohne Projekt gibt es dort nicht. In ASK stehen die übrigen Chats.
 - Chat: jeder Schritt eine Zeile wie «● Befehl(npm test)», «● Bearbeiten(src/app.js)». Klick zeigt Ausgabe oder Diff.
-- Rechts: Dateien, Änderungen (alle Dateien der Sitzung mit Vergleich und «Zurücksetzen» pro Datei), Terminal (Befehle von ASK mit Ausgabe und die Server, ohne eigene Eingabe), GitHub, Agents.
+- Rechts: Dateien, Änderungen (alle Dateien der Sitzung mit Vergleich und «Zurücksetzen» pro Datei), Terminal (Befehle von ASK mit Ausgabe und die Server, ohne eigene Eingabe), Git, Agents.
 - Modus unten (Shift+Tab wechselt): Nachfragen; Änderungen erlauben (Dateien im Projekt ohne Rückfrage, heikle Befehle mit Rückfrage); Planmodus; Auto (ASK prüft); Alles erlauben (keine Rückfragen; beim Einschalten eine Warnung, bei «Nein» bleibt der Modus; Ordnersperre und Schutz des Terminals gelten weiter, nur bis zum Neustart der App).
 - ASK liest in Code-Sitzungen zusätzlich CLAUDE.md und AGENTS.md des Projekts.
-- Bei einem mit GitHub verbundenen Projekt fragt ASK zu Beginn, ob es einen eigenen Branch anlegen soll. Ein Projekt aus einem GitHub-Repository: Projekt anlegen, dann rechts «GitHub» → «Repository verbinden» und «Holen».
+- Bei einem mit Git verbundenen Projekt (GitHub, GitLab, anderer Server) fragt ASK zu Beginn, ob es einen eigenen Branch anlegen soll. Ein Projekt aus einem Repository: Projekt anlegen, dann rechts «Git» → Konto wählen → «Repository verbinden» und «Holen».
 - Docs, Bilder, Lernmodus (/lernen), Abgabe-Check (/abgabe) und Quellen gibt es nur im normalen ASK.
 - Knöpfe:
-  - Reiter «Änderungen»: «Änderungen prüfen» (wie /review) und «Commit …» (ASK schreibt die Nachricht, lädt mit github_push hoch, Dialog zum Bestätigen)
+  - Reiter «Änderungen»: «Änderungen prüfen» (wie /review) und «Commit …» (ASK schreibt die Nachricht, lädt mit git_hochladen hoch, Dialog zum Bestätigen)
   - Reiter «Terminal»: «Behebe das» bei fehlgeschlagenen Befehlen und «Hooks einrichten» (auch /hooks: ASK schlägt .ask/hooks.json mit den Befehlen des Projekts vor)
 - Hooks: `.ask/hooks.json` im Projekt, z. B. `{ "vor": [{ "werkzeug": "write_file|edit_file", "befehl": "npm run lint" }], "nach": [{ "werkzeug": "edit_file", "befehl": "npx prettier --write {pfad}" }], "ende": ["npm test"] }`. «vor»: schlägt fehl → Schritt läuft nicht. «nach»: Ausgabe geht an ASK. «ende»: nach einem Auftrag mit Änderungen; schlägt fehl → ASK bekommt einen Versuch, es zu beheben. Ein Eintrag als Text gilt für write_file und edit_file; `*` für jedes Werkzeug; `{pfad}` = Pfad des Schritts. Gilt erst nach Bestätigung durch die Person (neu bei jeder Änderung der Datei), mit denselben Rückfragen wie andere Befehle; nur in ASK Code, nicht im Planmodus.
 
-## 9. Dateien, Vorschau, Browser, Server, GitHub
+## 9. Dateien, Vorschau, Browser, Server, Git
 
 - **Dateien** (rechts): Inhalt des Projekts wie im Explorer, live. Spalten Name, Geändert, Grösse sortieren. Was der letzte Auftrag angelegt oder geändert hat, ist «neu» bzw. «geändert» markiert, Gelöschtes durchgestrichen. Suche oben findet Dateien im ganzen Projekt. Ein Klick auf eine Datei zeigt unten «Öffnen», «Vorschau», «Im Chat erwähnen»; Rechtsklick dazu «Im Explorer zeigen». Dateien aus dem Windows-Explorer in diesen Bereich ziehen kopiert sie ins Projekt; in den Chat gezogen werden sie Anhänge.
 - **Öffnen bei HTML**: öffnet die Seite im Browser von ASK (auch in ASK Code, Reiter «Browser»); «Im Standardbrowser» öffnet sie in Chrome oder Edge. Andere Dateien öffnen mit dem Programm von Windows.
@@ -239,7 +239,8 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
   - **Live teilen:** Personen-Knopf oben im Doc → «Ordner wählen …»: ein Ordner, den alle haben (in OneDrive freigegeben, Teams-Kanal, Laufwerk der Schule); ASK legt dort «….askdoc» an. Die anderen: Personen-Knopf in der Liste der Docs → «Ordner wählen …» → diesen Ordner «….askdoc». Hat die Schule das Teilen per Link eingerichtet (App-Registrierung bei Microsoft, Sache der Informatik, docs/MICROSOFT.md), steht im Personen-Knopf stattdessen «Mit Microsoft anmelden» (einmal, Schulkonto, im Browser) → «Link erstellen» → «Link kopieren» oder «In Teams teilen»; die anderen fügen den Link in der Liste der Docs beim Personen-Knopf ein → «Öffnen» (auch sie einmal angemeldet); das Doc liegt dann im OneDrive der Person, die geteilt hat, unter «ASK Docs», und der Ordner geht weiter über «Lieber über einen Ordner teilen …». Beschreib zuerst den Weg über den Ordner, den Link nur, wenn die Person danach fragt oder ihn sieht. Danach schreiben alle gleichzeitig; die App führt absatzweise zusammen (schreiben zwei gleichzeitig im selben Absatz, gilt eine Fassung). Der Knopf mit der Zahl oben zeigt, wer mitschreibt, «Ordner öffnen» und «Nicht mehr teilen». Tempo: Laufwerk der Schule fast sofort, OneDrive Sekunden bis Minuten. Kommentare bleiben bei jeder Person. Der Ordner darf nicht in einem Projekt liegen.
 - **Browser** (rechts): eigener Browser mit Adressleiste, Zurück, Vorwärts, ↻, ⤢ (ganzes Fenster), × (schliessen). Eine Eingabe ohne Punkt sucht mit DuckDuckGo. ASK kann damit Seiten öffnen, klicken und tippen; du kannst live eingreifen. Anmelden machst du selbst, ASK gibt keine Passwörter ein. Wichtige Konten dort besser nicht anmelden. Anmeldungen löschen: Einstellungen → Über ASK → Anmeldungen im Browser der App. Downloads sind blockiert.
 - **Server**: Im Reiter Browser steht der einklappbare Bereich «Server» (Entwicklungsserver wie `npm run dev`) mit «Öffnen», «Ausgabe», «Stoppen». Höchstens 5 pro Projekt.
-- **GitHub**: Token einmal eintragen (`/github` oder Einstellungen → GitHub → GitHub …; Recht «repo»). Im Reiter «GitHub»: Repository, Branch, Änderungen, «Holen», «Hochladen», «Repository verbinden», «Neues Repository», «+ Branch», «Pull Requests». ASK kann es auch im Chat («lad die Änderungen hoch»); Hochladen, Anlegen und Pull Requests bestätigst du in einem Dialog. `.ask` wird nie hochgeladen.
+- **Git (GitHub, GitLab, andere Server)**: Konten unter `/git` oder Profil → Git-Konten → «Konto hinzufügen»: Art wählen. GitHub: Token mit dem Recht «repo». GitLab: Adresse des Servers (z. B. das GitLab der Schule) und ein Personal Access Token mit «api» und «write_repository». Anderer Git-Server: Adresse, Benutzername und Token bzw. Passwort (nur HTTPS). Mehrere Konten gehen gleichzeitig; jedes Token wird verschlüsselt gespeichert und geht nur an seinen Server. Im Reiter «Git»: Konto wählen, «Repository verbinden» (GitHub besitzer/name, GitLab gruppe/projekt, anderer Server die Adresse), «Neues Repository» (nur GitHub und GitLab), Branch, Änderungen, «Holen», «Hochladen», «+ Branch», Pull Requests (GitHub) bzw. Merge Requests (GitLab). Andere Git-Server können nur holen, hochladen und Branches. ASK kann alles auch im Chat («lad die Änderungen hoch», «erstell einen Merge Request»); Hochladen, Anlegen und Pull bzw. Merge Requests bestätigst du in einem Dialog. `.ask` wird nie hochgeladen.
+- Meldungen: «Der Server … ist nicht erreichbar» heisst meist falsches Netz (Schule oder VPN) oder falsche Adresse. «… lehnt die Anmeldung ab»: Token abgelaufen oder ohne Rechte, Konto neu verbinden. «Dem Zertifikat … vertraut Windows nicht»: Die IT muss das Zertifikat der Schule einrichten.
 - **Quellen**: Kursunterlagen (PDF, Word, PowerPoint, Excel, Text) in den Ordner `Quellen` des Projekts legen: hineinziehen oder Menü des Projekts → «Quellen hinzufügen …». ASK sucht bei Fragen zum Stoff dort und belegt mit Verweisen wie «Skript, S. 14»; ein Klick öffnet die Vorschau an der Seite. Chip «Quellen» im Eingabefeld (oder `/quellen`): «Nur aus Quellen», dann antwortet ASK nur aus den Unterlagen und ohne Web; gilt pro Projekt. Der Chip erscheint erst, wenn im Ordner Unterlagen liegen.
 - **Bilder erstellen**: «mach ein Bild von …», wenn ASK der Schule dafür «Flux Bild» anbietet; neue Bilder liegen im Ordner `bilder/`.
 
@@ -261,8 +262,8 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 
 ## 10b. ASK plant selbst (später nachsehen, geplante Aufgaben)
 
-- Wartet ASK auf etwas (CI auf GitHub, Build, Server, Download), plant es mit spaeter_nachsehen, in diesem Chat später selbst nachzusehen (1 Minute bis 24 Stunden). Über dem Eingabefeld steht eine Karte «Nachsehen um 14:35 …»; × bricht es ab. Zur Zeit schreibt ASK «ASK sieht nach …» in den Chat und meldet den Stand. Höchstens 3 offene pro Chat und 10 nacheinander, ohne dass man selbst schreibt.
-- Den Stand der CI auf GitHub liest ASK mit github_pruefungen (grün, rot, läuft; auf Wunsch mit dem Ende der Logs).
+- Wartet ASK auf etwas (CI auf GitHub oder GitLab, Build, Server, Download), plant es mit spaeter_nachsehen, in diesem Chat später selbst nachzusehen (1 Minute bis 24 Stunden). Über dem Eingabefeld steht eine Karte «Nachsehen um 14:35 …»; × bricht es ab. Zur Zeit schreibt ASK «ASK sieht nach …» in den Chat und meldet den Stand. Höchstens 3 offene pro Chat und 10 nacheinander, ohne dass man selbst schreibt.
+- Den Stand der CI liest ASK mit git_pruefungen: bei GitHub die Actions, bei GitLab die Jobs der Pipeline (grün, rot, läuft; auf Wunsch mit dem Ende der Logs).
 - Geplante Aufgaben (/geplant) und Wiederholungen (/loop) legt ASK nur an, wenn man darum bittet, und erst nach «Ja» im Dialog. Jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende (Einstellung «Benachrichtigungen»).
 - Das alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft: Einstellungen → «Im Hintergrund weiterlaufen». Dann schliesst das Kreuz ASK nicht, sondern ASK bleibt als Symbol unten rechts bei den ausgeblendeten Symbolen; «ASK beenden» im Menü des Symbols beendet es wirklich. Ist der Laptop aus oder ASK beendet, holt ASK ein Nachsehen beim nächsten Start nach (bis 24 Stunden später).
 

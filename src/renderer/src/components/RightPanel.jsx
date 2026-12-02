@@ -409,7 +409,7 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
     <aside id="sidebar" className="sidebar">
       <div className="rt" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'dateien'} className={tab === 'dateien' ? 'on' : ''} onClick={() => setTab('dateien')}><Icon name="folder" size={15} /> Dateien</button>
-        {/* ASK Code (E102): Dateien, Änderungen, Terminal, Browser (seit E115), Agents, GitHub; Vorschau und Docs nur im normalen ASK */}
+        {/* ASK Code (E102): Dateien, Änderungen, Terminal, Browser (seit E115), Agents, Git (E122); Vorschau und Docs nur im normalen ASK */}
         {codeView ? (
           <>
             <button id="tab-changes" type="button" role="tab" aria-selected={tab === 'aenderungen'} className={tab === 'aenderungen' ? 'on' : ''} onClick={() => setTab('aenderungen')}>
@@ -438,7 +438,7 @@ export default function RightPanel({ tab, setTab, agents, codeView = false, chan
             <Icon name="spark" size={15} /> Agents{agents?.agents?.some((a) => a.status === 'arbeitet' || a.status === 'wartet') ? <span className="tab-dot" aria-label="arbeitet" /> : null}
           </button>
         ) : null}
-        {free ? null : <button id="tab-github" type="button" role="tab" aria-selected={tab === 'github'} className={tab === 'github' ? 'on' : ''} onClick={() => setTab('github')}><Icon name="github" size={15} /> GitHub</button>}
+        {free ? null : <button id="tab-github" type="button" role="tab" aria-selected={tab === 'github'} className={tab === 'github' ? 'on' : ''} onClick={() => setTab('github')}><Icon name="git" size={15} /> Git</button>}
       </div>
       <div className="rp-body">
         {tab === 'dateien' ? (

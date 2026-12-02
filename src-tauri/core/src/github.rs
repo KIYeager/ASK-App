@@ -27,6 +27,8 @@
 
 use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
+use crate::gitaccounts::{Account, AccountStore, MemoryAccounts, GITHUB_ID};
+use crate::gittransport::{Creds, GitRemote};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use regex::Regex;
 use serde_json::{json, Value};
@@ -41,6 +43,8 @@ use crate::safe;
 use crate::util::{js_string, str_of, take_chars, truthy};
 
 /// GitHub lehnt grössere Dateien ab bzw. warnt
+/// Kein GitHub-Konto verbunden
+pub const NOT_CONNECTED_TEXT: &str = "Nicht mit GitHub verbunden. Unter Einstellungen → «Git-Konten» ein Konto hinzufügen (oder /github).";
 pub const MAX_FILE: u64 = 50 * 1024 * 1024;
 pub const MAX_FILES: usize = 3000;
 /// Zeitgrenze einer Anfrage an GitHub, sonst hängt der Abgleich ewig
@@ -127,7 +131,7 @@ impl std::fmt::Display for PendingChanges {
 
 impl std::error::Error for PendingChanges {}
 
-fn status_of(err: &anyhow::Error) -> Option<u16> {
+pub fn status_of(err: &anyhow::Error) -> Option<u16> {
     err.downcast_ref::<ApiError>().map(|e| e.status)
 }
 
@@ -494,28 +498,56 @@ pub fn valid_branch(name: &str) -> bool {
 /// Der gespeicherte Stand eines Ordners (Datei github.json)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
+    /// GitHub: besitzer/name; GitLab: Pfad des Projekts; anderer Git-Server: Pfad aus der Adresse (nur zur Anzeige)
     pub repo: String,
     pub branch: String,
     pub commit: Option<String>,
     /// Pfad → Git-Prüfsumme beim letzten Abgleich
     pub files: BTreeMap<String, String>,
+    /// Konto (gitaccounts.rs, E122); alte Verbindungen ohne Angabe gehören zu GitHub
+    pub konto: String,
+    /// Adresse zum Klonen (GitLab und andere Git-Server); bei GitHub leer
+    pub remote: String,
 }
 
 impl Link {
     pub fn new(repo: &str, branch: &str) -> Self {
-        Link { repo: repo.to_string(), branch: branch.to_string(), commit: None, files: BTreeMap::new() }
+        Link { repo: repo.to_string(), branch: branch.to_string(), commit: None, files: BTreeMap::new(), konto: GITHUB_ID.into(), remote: String::new() }
+    }
+
+    /// Verbindung zu einem Repository auf einem Git-Server (GitLab, andere)
+    pub fn git(konto: &str, remote: &str, repo: &str, branch: &str) -> Self {
+        Link { konto: konto.into(), remote: remote.into(), ..Link::new(repo, branch) }
+    }
+
+    pub fn is_github(&self) -> bool {
+        self.konto == GITHUB_ID
     }
 
     pub fn to_json(&self) -> Value {
         let files: serde_json::Map<String, Value> = self.files.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        json!({ "repo": self.repo, "branch": self.branch, "commit": self.commit, "files": files })
+        json!({ "repo": self.repo, "branch": self.branch, "commit": self.commit, "files": files, "konto": self.konto, "remote": self.remote })
     }
 
     /// Gespeicherte Verbindung prüfen: Repository und Branch gehen in Adressen der GitHub-API, die Pfade in Dateinamen.
     pub fn from_json(v: &Value) -> Option<Link> {
         let repo = v.get("repo")?.as_str()?;
-        if !REPO.is_match(repo) || repo.split('/').any(|part| part.chars().all(|c| c == '.')) {
+        let konto = v.get("konto").and_then(Value::as_str).unwrap_or(GITHUB_ID).to_string();
+        let remote = v.get("remote").and_then(Value::as_str).unwrap_or("").to_string();
+        if konto.is_empty() || !konto.chars().all(|c| c.is_ascii_alphanumeric() || "-.".contains(c)) {
             return None;
+        }
+        if konto == GITHUB_ID {
+            if !REPO.is_match(repo) || repo.split('/').any(|part| part.chars().all(|c| c == '.')) || !remote.is_empty() {
+                return None;
+            }
+        } else {
+            // GitLab erlaubt Untergruppen (a/b/c); die Adresse muss http(s) ohne Benutzer und Passwort sein
+            let parts_ok = !repo.is_empty() && repo.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)));
+            let url_ok = url::Url::parse(&remote).is_ok_and(|u| (matches!(u.scheme(), "https" | "http") || (cfg!(test) && u.scheme() == "file")) && u.username().is_empty() && u.password().is_none());
+            if !parts_ok || !url_ok {
+                return None;
+            }
         }
         let branch = v.get("branch")?.as_str()?;
         if !valid_branch(branch) {
@@ -534,7 +566,7 @@ impl Link {
             }
             files.insert(p.clone(), sha.to_string());
         }
-        Some(Link { repo: repo.to_string(), branch: branch.to_string(), commit, files })
+        Some(Link { repo: repo.to_string(), branch: branch.to_string(), commit, files, konto, remote })
     }
 }
 
@@ -589,6 +621,8 @@ pub struct GitHub {
     login: Mutex<String>,
     /// Ordner, in denen der Bereich «GitHub» gerade abgleicht (main.js)
     busy: Mutex<HashSet<String>>,
+    /// Weitere Git-Konten (GitLab, andere Server); GitHub ist `store` (E122)
+    accounts: Arc<dyn AccountStore>,
 }
 
 impl GitHub {
@@ -604,7 +638,14 @@ impl GitHub {
             link_file: Arc::new(|root| root.join(".ask").join("github.json")),
             login: Mutex::new(String::new()),
             busy: Mutex::new(HashSet::new()),
+            accounts: Arc::new(MemoryAccounts::default()),
         }
+    }
+
+    /// Wo die weiteren Git-Konten liegen (in der App: Einstellungen und Tresor)
+    pub fn with_accounts(mut self, accounts: Arc<dyn AccountStore>) -> Self {
+        self.accounts = accounts;
+        self
     }
 
     pub fn with_api(mut self, api: &str) -> Self {
@@ -661,7 +702,12 @@ impl GitHub {
         f().await
     }
 
+    /// Irgendein Git-Konto verbunden (GitHub oder ein weiteres)
     pub fn connected(&self) -> bool {
+        !self.store.get().is_empty() || !self.accounts.list().is_empty()
+    }
+
+    pub fn github_connected(&self) -> bool {
         !self.store.get().is_empty()
     }
 
@@ -816,6 +862,126 @@ impl GitHub {
         Ok(self.login.lock().clone())
     }
 
+    // ---------- Konten (E122) ----------
+
+    /// Alle verbundenen Konten: GitHub (wenn verbunden) zuerst, dann die weiteren
+    pub fn accounts(&self) -> Vec<Account> {
+        let mut out = Vec::new();
+        if !self.store.get().is_empty() {
+            let login = self.login.lock().clone();
+            out.push(Account { id: GITHUB_ID.into(), art: "github".into(), name: "GitHub".into(), server: self.web.clone(), benutzer: login, email: String::new() });
+        }
+        out.extend(self.accounts.list().into_iter().filter(|a| a.id != GITHUB_ID));
+        out
+    }
+
+    pub fn account(&self, id: &str) -> Option<Account> {
+        self.accounts().into_iter().find(|a| a.id == id)
+    }
+
+    fn account_of(&self, link: &Link) -> Result<Account> {
+        self.account(&link.konto).ok_or_else(|| {
+            if link.is_github() {
+                anyhow!("{NOT_CONNECTED_TEXT}")
+            } else {
+                anyhow!("Das Konto «{}» für dieses Projekt ist nicht mehr verbunden. Unter Einstellungen → «Git-Konten» wieder hinzufügen.", link.konto)
+            }
+        })
+    }
+
+    /// Konto hinzufügen und prüfen: GitLab über die API, andere Git-Server mit einem Repository (`probe`, Adresse)
+    pub async fn add_account(&self, art: &str, server: &str, benutzer: &str, token: &str, probe: &str) -> Result<Account> {
+        let token = token.trim();
+        if token.is_empty() {
+            bail!("Das Token fehlt.");
+        }
+        if art == "github" {
+            let login = self.connect(token).await?;
+            return Ok(Account { id: GITHUB_ID.into(), art: "github".into(), name: "GitHub".into(), server: self.web.clone(), benutzer: login, email: String::new() });
+        }
+        if art != "gitlab" && art != "git" {
+            bail!("Unbekannte Art «{art}». Erlaubt: github, gitlab, git.");
+        }
+        let server = crate::gitaccounts::normalize_server(server)?;
+        let list = self.accounts.list();
+        let mut acc = Account { id: crate::gitaccounts::new_id(art, &server, &list), art: art.into(), name: crate::gitaccounts::display_name(art, &server), server: server.clone(), benutzer: benutzer.trim().into(), email: String::new() };
+        if art == "gitlab" {
+            let user = crate::gitlab::GitLab::new(&server, token).with_client(self.client.clone()).user().await?;
+            acc.benutzer = str_of(&user, "username");
+            acc.email = str_of(&user, "email");
+        } else {
+            if acc.benutzer.is_empty() {
+                bail!("Für einen Git-Server braucht es den Benutzernamen.");
+            }
+            let probe = probe.trim();
+            if !probe.is_empty() {
+                if !crate::gittransport::same_host(probe, &server) {
+                    bail!("Das Test-Repository liegt nicht auf {server}.");
+                }
+                let gr = GitRemote { url: probe.into(), shadow: std::env::temp_dir().join(format!("ask-probe-{}", hex::encode(rand::random::<[u8; 6]>()))), creds: Some(Creds { server: server.clone(), user: acc.benutzer.clone(), token: token.into() }), author: (acc.benutzer.clone(), String::new()) };
+                let shadow = gr.shadow.clone();
+                let r = tokio::task::spawn_blocking(move || gr.branches()).await?;
+                let _ = std::fs::remove_dir_all(shadow);
+                r?;
+            }
+        }
+        // Dasselbe Konto (Art, Server, Benutzer) ersetzt das alte, statt doppelt dazustehen
+        let mut list: Vec<Account> = list.into_iter().filter(|a| !(a.art == acc.art && a.server == acc.server && a.benutzer == acc.benutzer)).collect();
+        if let Some(old) = self.accounts.list().into_iter().find(|a| a.art == acc.art && a.server == acc.server && a.benutzer == acc.benutzer) {
+            acc.id = old.id;
+        }
+        self.accounts.set_token(&acc.id, token);
+        list.push(acc.clone());
+        self.accounts.save(&list);
+        Ok(acc)
+    }
+
+    pub fn remove_account(&self, id: &str) {
+        if id == GITHUB_ID {
+            self.disconnect();
+            return;
+        }
+        let list: Vec<Account> = self.accounts.list().into_iter().filter(|a| a.id != id).collect();
+        self.accounts.save(&list);
+        self.accounts.set_token(id, "");
+    }
+
+    /// Schattenrepository eines Ordners: neben der Verbindung, ausserhalb des Projekts (E122)
+    fn shadow_dir(&self, root: &Path) -> PathBuf {
+        let f = self.link_file(root);
+        f.parent().map(|p| p.join("git")).unwrap_or_else(|| root.join(".ask").join("git"))
+    }
+
+    fn git_remote(&self, root: &Path, link: &Link) -> Result<GitRemote> {
+        let acc = self.account_of(link)?;
+        let user = if acc.art == "gitlab" { "oauth2".to_string() } else { acc.benutzer.clone() };
+        let email = if acc.email.is_empty() { format!("{}@{}", if acc.benutzer.is_empty() { "ask" } else { &acc.benutzer }, acc.host()) } else { acc.email.clone() };
+        Ok(GitRemote {
+            url: link.remote.clone(),
+            shadow: self.shadow_dir(root),
+            creds: Some(Creds { server: acc.server.clone(), user, token: self.accounts.token(&acc.id) }),
+            author: (if acc.benutzer.is_empty() { "ASK".into() } else { acc.benutzer.clone() }, email),
+        })
+    }
+
+    fn gitlab_of(&self, acc: &Account) -> crate::gitlab::GitLab {
+        crate::gitlab::GitLab::new(&acc.server, &self.accounts.token(&acc.id)).with_client(self.client.clone())
+    }
+
+    /// GitLab des Projekts; andere Git-Server: klare Meldung, dass es das dort nicht gibt
+    fn forge_gitlab(&self, link: &Link, what: &str) -> Result<crate::gitlab::GitLab> {
+        let acc = self.account_of(link)?;
+        if acc.art != "gitlab" {
+            bail!("{what} gibt es nur bei GitHub und GitLab. Dieses Projekt liegt auf einem anderen Git-Server ({}); dort gehen nur holen, hochladen und Branches.", acc.host());
+        }
+        Ok(self.gitlab_of(&acc))
+    }
+
+    /// Blockierenden Git-Aufruf im Hintergrund ausführen
+    async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+        tokio::task::spawn_blocking(f).await?
+    }
+
     pub fn read_link(&self, root: &Path) -> Option<Link> {
         let text = std::fs::read(self.link_file(root)).ok()?;
         let v: Value = serde_json::from_slice(&text).ok()?;
@@ -832,7 +998,23 @@ impl GitHub {
     }
 
     pub fn url(&self, link: &Link) -> String {
-        format!("{}/{}", self.web, link.repo)
+        if link.is_github() {
+            return format!("{}/{}", self.web, link.repo);
+        }
+        match self.account(&link.konto) {
+            Some(a) if a.art == "gitlab" => format!("{}/{}", a.server, link.repo),
+            _ => link.remote.trim_end_matches(".git").to_string(),
+        }
+    }
+
+    /// Stand auf dem Server, je nach Konto über die GitHub-API oder über Git
+    pub async fn remote_of(&self, root: &Path, link: &Link) -> Result<Remote> {
+        if link.is_github() {
+            return self.remote(link).await;
+        }
+        let gr = self.git_remote(root, link)?;
+        let branch = link.branch.clone();
+        Self::blocking(move || gr.state(&branch)).await
     }
 
     /// Stand auf GitHub: Commit, Dateien (Pfad → Prüfsumme), ihre Art (modes: ausführbar, Verknüpfung) und
@@ -918,18 +1100,135 @@ impl GitHub {
     }
 
     pub async fn status(&self, root: &Path) -> Result<Value> {
-        let Some(link) = self.read_link(root) else {
-            let login = if self.connected() { self.whoami().await? } else { String::new() };
-            return Ok(json!({ "linked": false, "connected": self.connected(), "login": login }));
+        let accounts: Vec<Value> = {
+            if self.github_connected() {
+                let _ = self.whoami().await;
+            }
+            self.accounts().iter().map(Account::public).collect()
         };
+        let Some(link) = self.read_link(root) else {
+            let login = if self.github_connected() { self.whoami().await.unwrap_or_default() } else { String::new() };
+            return Ok(json!({ "linked": false, "connected": self.connected(), "login": login, "accounts": accounts }));
+        };
+        let acc = self.account_of(&link)?;
         let ch = self.local_changes(root, Some(&link))?;
-        let remote = self.remote(&link).await?;
+        let remote = self.remote_of(root, &link).await?;
+        let login = if link.is_github() { self.whoami().await? } else { acc.benutzer.clone() };
         Ok(json!({
-            "linked": true, "connected": true, "login": self.whoami().await?, "repo": link.repo, "branch": link.branch,
+            "linked": true, "connected": true, "login": login, "repo": link.repo, "branch": link.branch,
+            "konto": acc.id, "art": acc.art, "kontoName": acc.name, "host": acc.host(), "forge": acc.forge(), "prWord": acc.pr_word(), "accounts": accounts,
             "url": self.url(&link), "changed": ch.changed, "added": ch.added, "deleted": ch.deleted,
             "remoteNewer": remote.commit.is_some() && remote.commit != link.commit,
             "conflicts": self.conflicts(Some(&link), &ch.local, &remote),
         }))
+    }
+
+    /// Konto für einen neuen Link: angegeben, aus der Adresse erkannt, sonst GitHub (oder das einzige Konto)
+    pub fn pick_account(&self, konto: &str, text: &str) -> Result<Account> {
+        let list = self.accounts();
+        if !konto.trim().is_empty() {
+            return list.into_iter().find(|a| a.id == konto.trim()).ok_or_else(|| anyhow!("Das Konto «{}» gibt es nicht. Verbunden: {}.", konto.trim(),
+                self.accounts().iter().map(|a| a.id.clone()).collect::<Vec<_>>().join(", ")));
+        }
+        if text.contains("://") {
+            if let Some(a) = list.iter().find(|a| crate::gittransport::same_host(text.trim(), &a.server) || url::Url::parse(text.trim()).ok().and_then(|u| u.host_str().map(str::to_string)) == Some(a.host())) {
+                return Ok(a.clone());
+            }
+            if !text.contains("github.com") {
+                bail!("Für den Server dieser Adresse ist kein Konto verbunden. Unter Einstellungen → «Git-Konten» eines hinzufügen.");
+            }
+        }
+        if let Some(a) = list.iter().find(|a| a.id == GITHUB_ID) {
+            return Ok(a.clone());
+        }
+        match list.len() {
+            1 => Ok(list[0].clone()),
+            0 => bail!("Kein Git-Konto verbunden. Unter Einstellungen → «Git-Konten» eines hinzufügen (GitHub, GitLab oder ein anderer Git-Server)."),
+            _ => bail!("Mehrere Git-Konten verbunden. Gib an, welches: {}.", list.iter().map(|a| a.id.clone()).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    /// Neues Repository auf dem Konto `konto` (GitHub oder GitLab) und den Ordner hochladen
+    pub async fn create_on(&self, root: &Path, name: &str, privat: bool, beschreibung: &str, konto: &str) -> Result<Value> {
+        let acc = self.pick_account(konto, "")?;
+        if acc.id == GITHUB_ID {
+            return self.create(root, name, privat, beschreibung).await;
+        }
+        if let Some(l) = self.read_link(root) {
+            bail!("Der Ordner ist schon mit {} verbunden.", l.repo);
+        }
+        if acc.art != "gitlab" {
+            bail!("Neue Repositories legt ASK nur auf GitHub und GitLab an. Leg es auf {} an und verbinde es dann mit git_klonen (Adresse des Repositorys).", acc.host());
+        }
+        let p = self.gitlab_of(&acc).create_project(name, privat, beschreibung).await?;
+        let link = Link::git(&acc.id, &str_of(&p, "http_url_to_repo"), &str_of(&p, "path_with_namespace"), "main");
+        self.write_link(root, &link)?;
+        let mut pushed = self.push(root, "Projekt aus ASK hochgeladen", true).await?;
+        let o = pushed.as_object_mut().expect("Objekt");
+        o.insert("repo".into(), json!(link.repo));
+        o.insert("url".into(), json!(self.url(&link)));
+        o.insert("private".into(), json!(privat));
+        Ok(pushed)
+    }
+
+    /// Repository von einem beliebigen Konto in den Ordner holen
+    pub async fn clone_on(&self, root: &Path, repo_text: &str, konto: &str) -> Result<Value> {
+        let acc = self.pick_account(konto, repo_text)?;
+        if acc.id == GITHUB_ID {
+            return self.clone_repo(root, repo_text).await;
+        }
+        let (remote, repo) = if acc.art == "gitlab" {
+            let path = crate::gitlab::parse_project(repo_text, &acc.server)?;
+            let p = self.gitlab_of(&acc).project(&path).await?;
+            (str_of(&p, "http_url_to_repo"), str_of(&p, "path_with_namespace"))
+        } else {
+            let t = repo_text.trim();
+            if !crate::gittransport::same_host(t, &acc.server) {
+                bail!("Gib die ganze Adresse des Repositorys auf {} an, z. B. {}/gruppe/projekt.git", acc.host(), acc.server);
+            }
+            let path = url::Url::parse(t).map(|u| u.path().trim_matches('/').trim_end_matches(".git").to_string()).unwrap_or_default();
+            (t.to_string(), if path.is_empty() { acc.host() } else { path })
+        };
+        let existing = self.read_link(root);
+        if let Some(e) = &existing {
+            if e.remote != remote && e.repo.to_lowercase() != repo.to_lowercase() {
+                bail!("Der Ordner ist schon mit {} verbunden. Für ein anderes Repository einen neuen Ordner nehmen.", e.repo);
+            }
+        }
+        let link = match existing {
+            Some(e) => e,
+            None => {
+                let probe = Link::git(&acc.id, &remote, &repo, "main");
+                let gr = self.git_remote(root, &probe)?;
+                let (def, _) = Self::blocking(move || gr.branches()).await?;
+                Link::git(&acc.id, &remote, &repo, if def.is_empty() { "main" } else { &def })
+            }
+        };
+        self.write_link(root, &link)?;
+        let mut r = self.pull(root).await?;
+        let o = r.as_object_mut().expect("Objekt");
+        o.insert("repo".into(), json!(link.repo));
+        o.insert("url".into(), json!(self.url(&link)));
+        Ok(r)
+    }
+
+    /// Prüfungen (CI) des Projekts: GitHub Check-Runs oder GitLab-Pipelines (E120, E122)
+    pub async fn checks_for(&self, root: &Path, target: &str) -> Result<(Link, String, Value)> {
+        let link = self.linked(root)?;
+        if link.is_github() {
+            let (label, runs) = self.checks(&link.repo, &link.branch, target).await?;
+            return Ok((link, label, runs));
+        }
+        let gl = self.forge_gitlab(&link, "Prüfungen (CI)")?;
+        let (label, runs) = gl.checks(&link.repo, &link.branch, target).await?;
+        Ok((link, label, runs))
+    }
+
+    pub async fn job_log_for(&self, link: &Link, id: u64, lines: usize) -> Result<String> {
+        if link.is_github() {
+            return self.job_log(&link.repo, id, lines).await;
+        }
+        self.forge_gitlab(link, "Logs")?.job_log(&link.repo, id, lines).await
     }
 
     pub async fn create(&self, root: &Path, name: &str, privat: bool, beschreibung: &str) -> Result<Value> {
@@ -977,8 +1276,9 @@ impl GitHub {
     pub async fn pull(&self, root: &Path) -> Result<Value> {
         let link = self
             .read_link(root)
-            .ok_or_else(|| anyhow!("Der Ordner ist mit keinem GitHub-Repository verbunden (github_clone oder github_create)."))?;
-        let remote = self.remote(&link).await?;
+            .ok_or_else(|| anyhow!("Der Ordner ist mit keinem Git-Repository verbunden (git_klonen oder git_neu)."))?;
+        let remote = self.remote_of(root, &link).await?;
+        let git = if link.is_github() { None } else { Some(self.git_remote(root, &link)?) };
         let ch = self.local_changes(root, Some(&link))?;
         let known = &link.files;
         let mut files = known.clone();
@@ -1008,16 +1308,24 @@ impl GitHub {
                 continue;
             }
             if mine.is_none() || mine.as_ref() == known.get(p) {
-                let blob = self
-                    .request_with(
-                        "GET",
-                        &format!("/repos/{}/git/blobs/{}", link.repo, sha),
-                        None,
-                        Duration::from_millis(self.timeout_ms.max(BLOB_MS)),
-                    )
-                    .await?;
-                let content: String = str_of(&blob, "content").chars().filter(|c| !c.is_whitespace()).collect();
-                let bytes = base64_decode(&content)?;
+                let bytes = match &git {
+                    Some(g) => {
+                        let (g, sha) = (g.clone(), sha.clone());
+                        Self::blocking(move || g.blob(&sha)).await?
+                    }
+                    None => {
+                        let blob = self
+                            .request_with(
+                                "GET",
+                                &format!("/repos/{}/git/blobs/{}", link.repo, sha),
+                                None,
+                                Duration::from_millis(self.timeout_ms.max(BLOB_MS)),
+                            )
+                            .await?;
+                        let content: String = str_of(&blob, "content").chars().filter(|c| !c.is_whitespace()).collect();
+                        base64_decode(&content)?
+                    }
+                };
                 if let Some(dir) = full.parent() {
                     std::fs::create_dir_all(dir)?;
                 }
@@ -1057,24 +1365,24 @@ impl GitHub {
     pub async fn push(&self, root: &Path, message: &str, overwrite: bool) -> Result<Value> {
         let link = self
             .read_link(root)
-            .ok_or_else(|| anyhow!("Der Ordner ist mit keinem GitHub-Repository verbunden (github_create oder github_clone)."))?;
-        let remote = self.remote(&link).await?;
+            .ok_or_else(|| anyhow!("Der Ordner ist mit keinem Git-Repository verbunden (git_neu oder git_klonen)."))?;
+        let remote = self.remote_of(root, &link).await?;
         if remote.commit.is_some() && remote.commit != link.commit {
-            bail!("Auf GitHub gibt es neuere Änderungen. Zuerst github_pull, dann nochmals hochladen.");
+            bail!("Auf dem Server gibt es neuere Änderungen. Zuerst git_holen, dann nochmals hochladen.");
         }
         let ch = self.local_changes(root, Some(&link))?;
         let local = &ch.local;
-        if remote.commit.is_none() {
+        if remote.commit.is_none() && link.is_github() {
             self.init_empty(&link, root, local).await?;
         }
-        let base = if remote.commit.is_some() { remote } else { self.remote(&link).await? };
+        let base = if remote.commit.is_some() || !link.is_github() { remote } else { self.remote_of(root, &link).await? };
         let clash = self.conflicts(Some(&link), local, &base);
         if !clash.is_empty() && !overwrite {
             return Err(PushConflict {
                 message: format!(
-                    "Hier und auf GitHub verschieden geändert: {}. Hochladen würde die Fassung auf GitHub ersetzen. \
-                     Die Person entscheiden lassen: Soll GitHub gewinnen, die Datei hier löschen und github_pull; \
-                     soll die Fassung hier gewinnen, github_push mit ueberschreiben: true.",
+                    "Hier und auf dem Server verschieden geändert: {}. Hochladen würde die Fassung auf dem Server ersetzen. \
+                     Die Person entscheiden lassen: Soll der Server gewinnen, die Datei hier löschen und git_holen; \
+                     soll die Fassung hier gewinnen, git_hochladen mit ueberschreiben: true.",
                     clash.iter().take(15).cloned().collect::<Vec<_>>().join(", ")
                 ),
                 conflicts: clash,
@@ -1084,16 +1392,21 @@ impl GitHub {
         let mode_of = |p: &str| base.modes.get(p).filter(|m| !m.is_empty()).cloned().unwrap_or_else(|| "100644".into());
         let mut tree: Vec<Value> = Vec::new();
         let mut uploaded = 0;
+        let mut new_blobs: Vec<Vec<u8>> = Vec::new();
         for (p, sha) in local {
             if base.files.get(p) != Some(sha) {
                 let data = std::fs::read(root.join(p.split('/').collect::<PathBuf>()))?;
-                self.request_with(
-                    "POST",
-                    &format!("/repos/{}/git/blobs", link.repo),
-                    Some(json!({ "content": base64_encode(&data), "encoding": "base64" })),
-                    Duration::from_millis(self.timeout_ms.max(BLOB_MS)),
-                )
-                .await?;
+                if link.is_github() {
+                    self.request_with(
+                        "POST",
+                        &format!("/repos/{}/git/blobs", link.repo),
+                        Some(json!({ "content": base64_encode(&data), "encoding": "base64" })),
+                        Duration::from_millis(self.timeout_ms.max(BLOB_MS)),
+                    )
+                    .await?;
+                } else {
+                    new_blobs.push(data);
+                }
                 uploaded += 1;
             }
             tree.push(json!({ "path": p, "mode": mode_of(p), "type": "blob", "sha": sha })); // ausführbar bleibt ausführbar
@@ -1119,8 +1432,21 @@ impl GitHub {
             self.write_link(root, &Link { commit: base.commit.clone(), files: local.clone(), ..link.clone() })?;
             return Ok(json!({ "commit": base.commit, "uploaded": 0, "deleted": [], "nothing": true, "url": self.url(&link) }));
         }
-        let new_tree = self.request("POST", &format!("/repos/{}/git/trees", link.repo), Some(json!({ "tree": tree }))).await?;
         let msg = if message.is_empty() { "Änderungen aus ASK" } else { message };
+        if !link.is_github() {
+            // Git (GitLab, andere Server): Commit im Schattenrepository und Push ohne Erzwingen (E122)
+            let entries: Vec<(String, String, String)> = tree.iter().map(|e| (str_of(e, "path"), str_of(e, "mode"), str_of(e, "sha"))).collect();
+            let gr = self.git_remote(root, &link)?;
+            let (branch, parent, msg) = (link.branch.clone(), base.commit.clone(), msg.to_string());
+            let sha = Self::blocking(move || gr.commit_push(&branch, parent.as_deref(), &entries, &new_blobs, &msg)).await?;
+            self.write_link(root, &Link { commit: Some(sha.clone()), files: local.clone(), ..link.clone() })?;
+            let url = match self.account(&link.konto) {
+                Some(a) if a.art == "gitlab" => format!("{}/-/commit/{sha}", self.url(&link)),
+                _ => self.url(&link),
+            };
+            return Ok(json!({ "commit": sha, "uploaded": uploaded, "deleted": deleted, "url": url }));
+        }
+        let new_tree = self.request("POST", &format!("/repos/{}/git/trees", link.repo), Some(json!({ "tree": tree }))).await?;
         let commit = self
             .request(
                 "POST",
@@ -1138,20 +1464,26 @@ impl GitHub {
 
     pub fn linked(&self, root: &Path) -> Result<Link> {
         self.read_link(root)
-            .ok_or_else(|| anyhow!("Der Ordner ist mit keinem GitHub-Repository verbunden (github_clone oder github_create)."))
+            .ok_or_else(|| anyhow!("Der Ordner ist mit keinem Git-Repository verbunden (git_klonen oder git_neu)."))
     }
 
     /// Branches des Repositorys (bis 100), dazu der Standard-Branch und der des Ordners
     pub async fn branches(&self, root: &Path) -> Result<Value> {
         let link = self.linked(root)?;
-        let (info_url, list_url) = (format!("/repos/{}", link.repo), format!("/repos/{}/branches?per_page=100", link.repo));
-        let (info, list) = tokio::try_join!(self.request("GET", &info_url, None), self.request("GET", &list_url, None))?;
-        let mut names: Vec<String> =
-            list.as_array().map(|a| a.iter().map(|b| str_of(b, "name")).filter(|n| !n.is_empty()).collect()).unwrap_or_default();
+        let (def, mut names) = if link.is_github() {
+            let (info_url, list_url) = (format!("/repos/{}", link.repo), format!("/repos/{}/branches?per_page=100", link.repo));
+            let (info, list) = tokio::try_join!(self.request("GET", &info_url, None), self.request("GET", &list_url, None))?;
+            let names: Vec<String> =
+                list.as_array().map(|a| a.iter().map(|b| str_of(b, "name")).filter(|n| !n.is_empty()).collect()).unwrap_or_default();
+            (info.get("default_branch").filter(|b| truthy(b)).map(js_string).unwrap_or_else(|| "main".into()), names)
+        } else {
+            let gr = self.git_remote(root, &link)?;
+            let (def, names) = Self::blocking(move || gr.branches()).await?;
+            (if def.is_empty() { link.branch.clone() } else { def }, names)
+        };
         if !names.contains(&link.branch) {
             names.push(link.branch.clone()); // noch nie hochgeladen (leeres Repository)
         }
-        let def = info.get("default_branch").filter(|b| truthy(b)).map(js_string).unwrap_or_else(|| "main".into());
         names.sort_by(|a, b| {
             if *a == def {
                 std::cmp::Ordering::Less
@@ -1176,8 +1508,15 @@ impl GitHub {
             bail!("Der Ordner ist schon mit dem Branch {branch} verbunden.");
         }
         let Some(commit) = link.commit.clone() else {
-            bail!("Auf GitHub gibt es noch keinen Stand, von dem ein Branch abzweigen kann. Zuerst hochladen.");
+            bail!("Auf dem Server gibt es noch keinen Stand, von dem ein Branch abzweigen kann. Zuerst hochladen.");
         };
+        if !link.is_github() {
+            let gr = self.git_remote(root, &link)?;
+            let (b, c) = (branch.clone(), commit.clone());
+            Self::blocking(move || gr.create_branch(&b, &c)).await?;
+            self.write_link(root, &Link { branch: branch.clone(), ..link.clone() })?;
+            return Ok(json!({ "branch": branch, "from": link.branch, "commit": commit, "url": self.url(&link) }));
+        }
         if let Err(err) = self
             .request("POST", &format!("/repos/{}/git/refs", link.repo), Some(json!({ "ref": format!("refs/heads/{branch}"), "sha": commit })))
             .await
@@ -1222,7 +1561,13 @@ impl GitHub {
             .into());
         }
         // Den Branch muss es geben, sonst sähe der Abgleich ein leeres Repository und würde alles löschen
-        if let Err(err) = self.request("GET", &format!("/repos/{}/git/ref/heads/{}", link.repo, ref_path(&branch)), None).await {
+        if !link.is_github() {
+            let gr = self.git_remote(root, &link)?;
+            let b = branch.clone();
+            if !Self::blocking(move || gr.branch_exists(&b)).await? {
+                bail!("Den Branch {branch} gibt es auf dem Server nicht.");
+            }
+        } else if let Err(err) = self.request("GET", &format!("/repos/{}/git/ref/heads/{}", link.repo, ref_path(&branch)), None).await {
             if matches!(status_of(&err), Some(404 | 409)) {
                 bail!("Den Branch {branch} gibt es auf GitHub nicht.");
             }
@@ -1242,6 +1587,9 @@ impl GitHub {
 
     pub async fn pull_requests(&self, root: &Path) -> Result<Value> {
         let link = self.linked(root)?;
+        if !link.is_github() {
+            return self.forge_gitlab(&link, "Merge Requests")?.merge_requests(&link.repo).await;
+        }
         let list = self.request("GET", &format!("/repos/{}/pulls?state=open&per_page=30", link.repo), None).await?;
         let out: Vec<Value> = list
             .as_array()
@@ -1266,6 +1614,17 @@ impl GitHub {
         let t = title.trim();
         if t.is_empty() {
             bail!("Der Pull Request braucht einen Titel.");
+        }
+        if !link.is_github() {
+            let gl = self.forge_gitlab(&link, "Merge Requests")?;
+            let target = if !base.trim().is_empty() { base.trim().to_string() } else {
+                let p = gl.project(&link.repo).await?;
+                p.get("default_branch").filter(|b| truthy(b)).map(js_string).unwrap_or_else(|| "main".into())
+            };
+            if target == link.branch {
+                bail!("Der Ordner ist mit {target} verbunden, dem Ziel des Merge Requests. Zuerst einen eigenen Branch anlegen, dort hochladen und dann den Merge Request erstellen.");
+            }
+            return gl.create_merge_request(&link.repo, &link.branch, &target, t, body).await;
         }
         let target = if !base.trim().is_empty() {
             base.trim().to_string()
@@ -1756,6 +2115,85 @@ pub(crate) mod tests {
         (mock, gh, task)
     }
 
+    // ---------- Git-Server (E122) ----------
+
+    /// Abgleich über Git mit einem «Server» (Bare-Repository über file://) und einem Konto der Art git
+    fn git_setup() -> (tempfile::TempDir, String, GitHub) {
+        let srv = tempfile::tempdir().unwrap();
+        git2::Repository::init_bare(srv.path()).unwrap();
+        let url = url::Url::from_file_path(srv.path()).unwrap().to_string();
+        let accounts = Arc::new(MemoryAccounts::default());
+        accounts.save(&[Account { id: "git-schule".into(), art: "git".into(), name: "Git Schule".into(), server: "https://git.example.org".into(), benutzer: "lea".into(), email: String::new() }]);
+        let gh = GitHub::new(Arc::new(MemoryTokenStore::default())).with_accounts(accounts);
+        (srv, url, gh)
+    }
+
+    #[tokio::test]
+    async fn git_server_hochladen_holen_konflikt_und_branches() {
+        let (_srv, url, gh) = git_setup();
+        let a = folder(&[("index.html", "<h1>Hallo</h1>"), ("css/style.css", "body{}"), (".gitignore", "geheim.txt\n"), ("geheim.txt", "x")]);
+        let b = folder(&[]);
+        let link = Link::git("git-schule", &url, "schule/web", "main");
+        assert!(Link::from_json(&link.to_json()).is_some(), "Verbindung mit Konto und Adresse bleibt gültig");
+        gh.write_link(a.path(), &link).unwrap();
+        gh.write_link(b.path(), &link).unwrap();
+        // Laptop A lädt in das leere Repository hoch
+        let r = gh.push(a.path(), "Erster Stand", false).await.unwrap();
+        assert_eq!(r["uploaded"], 3, "ohne geheim.txt: {r}");
+        // Laptop B holt
+        let r = gh.pull(b.path()).await.unwrap();
+        assert_eq!(read(b.path(), "css/style.css"), "body{}");
+        assert!(!b.path().join("geheim.txt").exists(), "{r}");
+        // Beide ändern dieselbe Datei: B lädt hoch, A muss zuerst holen und sieht dann den Konflikt
+        write(b.path(), "index.html", "<h1>Von B</h1>");
+        gh.push(b.path(), "B", false).await.unwrap();
+        write(a.path(), "index.html", "<h1>Von A</h1>");
+        assert!(err_of(gh.push(a.path(), "A", false).await).contains("Zuerst git_holen"));
+        let r = gh.pull(a.path()).await.unwrap();
+        assert_eq!(r["conflicts"], json!(["index.html"]), "nie still überschreiben");
+        assert_eq!(read(a.path(), "index.html"), "<h1>Von A</h1>");
+        // Branch anlegen, dort hochladen, zurückwechseln
+        gh.write_link(a.path(), &Link { files: gh.read_link(a.path()).unwrap().files, ..gh.read_link(a.path()).unwrap() }).unwrap();
+        write(a.path(), "index.html", "<h1>Von B</h1>");
+        let r = gh.create_branch(b.path(), "ask/neu").await.unwrap();
+        assert_eq!(r["branch"], "ask/neu");
+        write(b.path(), "neu.txt", "neu");
+        gh.push(b.path(), "auf dem Branch", false).await.unwrap();
+        let br = gh.branches(b.path()).await.unwrap();
+        assert_eq!(br["default"], "main");
+        assert!(br["branches"].as_array().unwrap().iter().any(|x| x == "ask/neu"));
+        let r = gh.switch_branch(b.path(), "main").await.unwrap();
+        assert_eq!(r["removed"], json!(["neu.txt"]));
+        assert!(err_of(gh.switch_branch(b.path(), "gibts-nicht").await).contains("gibt es auf dem Server nicht"));
+        // Zusätze gibt es auf einem anderen Git-Server nicht
+        assert!(err_of(gh.pull_requests(b.path()).await).contains("nur bei GitHub und GitLab"));
+        assert!(err_of(gh.checks_for(b.path(), "").await).contains("nur bei GitHub und GitLab"));
+        assert!(err_of(gh.create_on(folder(&[]).path(), "neu", true, "", "git-schule").await).contains("nur auf GitHub und GitLab"));
+        // Status mit Konto
+        let st = gh.status(b.path()).await.unwrap();
+        assert_eq!((st["art"].as_str(), st["forge"].as_bool(), st["konto"].as_str()), (Some("git"), Some(false), Some("git-schule")));
+        // Schattenrepository liegt neben der Verbindung, Git-Daten nicht im Projekt
+        assert!(!b.path().join(".git").exists());
+    }
+
+    #[test]
+    fn konten_waehlen_und_alte_verbindungen() {
+        let (_srv, _url, gh) = git_setup();
+        // Alter Link ohne Konto gehört zu GitHub
+        let old = json!({ "repo": "lea/web", "branch": "main", "commit": null, "files": {} });
+        assert_eq!(Link::from_json(&old).unwrap().konto, GITHUB_ID);
+        // GitHub mit Adresse eines Git-Servers geht nicht; fremde Adresse ohne Konto: klare Meldung
+        assert!(Link::from_json(&json!({ "repo": "lea/web", "branch": "main", "commit": null, "files": {}, "remote": "https://x.example.org/a.git" })).is_none());
+        assert!(Link::from_json(&json!({ "repo": "a/b", "branch": "main", "commit": null, "files": {}, "konto": "git-schule", "remote": "https://lea:geheim@git.example.org/a/b.git" })).is_none(), "keine Zugangsdaten in der Adresse");
+        assert_eq!(gh.pick_account("", "https://git.example.org/a/b.git").unwrap().id, "git-schule");
+        assert_eq!(gh.pick_account("", "a/b").unwrap().id, "git-schule", "das einzige Konto");
+        assert!(err_of(gh.pick_account("", "https://anders.example.com/a.git")).contains("kein Konto verbunden"));
+        assert!(err_of(gh.pick_account("gibts-nicht", "")).contains("gibt es nicht"));
+        assert!(gh.connected() && !gh.github_connected());
+        gh.remove_account("git-schule");
+        assert!(!gh.connected());
+    }
+
     #[tokio::test]
     async fn pruefungen_eines_pull_requests_mit_log() {
         let handler: Handler = Arc::new(|req: Req| {
@@ -1877,7 +2315,7 @@ pub(crate) mod tests {
 
         // Erste Sitzung: Hochladen ohne Holen wird abgelehnt, Holen übernimmt die Änderungen
         write(a, "index.html", "<h1>Spiel 2</h1>");
-        assert!(err_of(gh.push(a, "veraltet", false).await).contains("Zuerst github_pull"));
+        assert!(err_of(gh.push(a, "veraltet", false).await).contains("Zuerst git_holen"));
         let pulled = gh.pull(a).await.unwrap();
         assert_eq!(pulled["conflicts"], json!([]));
         assert_eq!(read(a, "js/spiel.js"), "let x = 2;");

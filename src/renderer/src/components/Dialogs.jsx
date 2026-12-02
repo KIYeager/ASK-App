@@ -300,53 +300,98 @@ function TerminalDialog({ state, text, onClose }) {
   );
 }
 
+// Git-Konten (ENTSCHEIDE E122): GitHub, GitLab (auch selbst gehostet) und andere Git-Server, mehrere gleichzeitig.
+// Tokens gehen nur an den Hauptprozess (verschlüsselt gespeichert), nie an das Modell oder das Terminal.
+const GIT_ARTEN = [['github', 'GitHub'], ['gitlab', 'GitLab'], ['git', 'Anderer Git-Server']];
+
+function tokenHelp(art, server) {
+  if (art === 'github') return { url: 'https://github.com/settings/tokens/new?scopes=repo&description=ASK%20Desktop', text: 'Token auf github.com erstellen', hint: 'Persönliches Token mit dem Recht «repo».', placeholder: 'ghp_… oder github_pat_…' };
+  if (art === 'gitlab') {
+    const base = (server || 'https://gitlab.com').replace(/\/+$/, '');
+    return { url: `${/^https?:\/\//.test(base) ? base : `https://${base}`}/-/user_settings/personal_access_tokens?name=ASK%20Desktop&scopes=api,write_repository`, text: 'Token auf GitLab erstellen',
+      hint: 'Personal Access Token mit den Rechten «api» und «write_repository».', placeholder: 'glpat-…' };
+  }
+  return { url: '', text: '', hint: 'Token oder Passwort für HTTPS, wie beim Klonen mit Git.', placeholder: 'Token' };
+}
+
 function GithubDialog({ onClose, free }) {
   const [s, setS] = useState(null);
-  const [token, setToken] = useState('');
+  const [form, setForm] = useState(null); // { art, server, benutzer, token, probe }
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const load = () => api().githubStatus().then(setS);
   useEffect(() => { load(); }, []);
-  const connected = !!(s?.connected && s.login);
-  const connect = async () => {
-    const res = await api().githubConnect(token);
-    if (!res.ok) { setError(res.message); return; }
-    setToken(''); setError(''); load();
+  const accounts = s?.accounts || [];
+  const add = async () => {
+    setBusy(true);
+    const res = await api().gitAddAccount(form).catch((e) => ({ ok: false, message: String(e?.message || e) }));
+    setBusy(false);
+    if (!res?.ok) { setError(res?.message || 'Nicht verbunden.'); return; }
+    setForm(null); setError(''); load();
   };
+  const help = form ? tokenHelp(form.art, form.server) : null;
   return (
-    <Dialog id="dlg-github" title="GitHub" onClose={onClose} actions={(
+    <Dialog id="dlg-github" title="Git-Konten" onClose={onClose} actions={(
       <>
-        {connected ? <button id="github-disconnect" type="button" className="btn" onClick={async () => { await api().githubDisconnect(); load(); }}>Trennen</button> : null}
-        {!connected ? <button id="github-ok" type="button" className="btn primary" onClick={connect}>Verbinden</button> : null}
+        {form ? <button id="github-ok" type="button" className="btn primary" disabled={busy || !form.token.trim()} onClick={add}>{busy ? 'Prüft …' : 'Verbinden'}</button> : null}
         <button id="github-close" type="button" className="btn" onClick={onClose}>Schliessen</button>
       </>
     )}>
       <div id="github-body">
-        {!s ? <p className="muted">Lädt …</p> : connected ? (
+        {!s ? <p className="muted">Lädt …</p> : (
           <>
-            <p>Verbunden als <strong>{s.login}</strong>.</p>
+            {accounts.length ? (
+              <ul className="git-accounts">
+                {accounts.map((a) => (
+                  <li key={a.id} className="git-account">
+                    <Icon name={a.art === 'gitlab' ? 'gitlab' : a.art === 'github' ? 'github' : 'git'} size={16} />
+                    <span className="ell"><b>{a.name}</b> <span className="muted small">{a.benutzer ? `· ${a.benutzer}` : ''} · {a.host}</span></span>
+                    <span className="spacer" />
+                    <button type="button" className="link" onClick={async () => { await (a.id === 'github' ? api().githubDisconnect() : api().gitRemoveAccount(a.id)); load(); }}>Trennen</button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p>Noch kein Git-Konto verbunden. ASK holt damit Projekte und lädt Änderungen hoch: von GitHub, GitLab (auch dem GitLab der Schule) oder einem anderen Git-Server.</p>}
             {s.linked ? (
-              <p>Dieses Projekt gehört zu <a href={s.url} onClick={(e) => { e.preventDefault(); api().openLink(s.url); }}>{s.repo}</a>.
-                {' '}Hier geändert: {s.changed.length + s.added.length + s.deleted.length} Dateien{s.remoteNewer ? '; auf GitHub gibt es Neueres' : ''}.</p>
-            ) : free ? <p>Ein Chat ohne Projekt hat kein Repository. Öffne ein Projekt, um es mit GitHub zu verbinden.</p>
-              : <p>Dieses Projekt ist mit keinem Repository verbunden. Verbinde es rechts im Bereich «GitHub» oder sag ASK zum Beispiel «Hol das Repository besitzer/name» oder «Leg das Projekt auf GitHub an».</p>}
-            <p className="muted small">Holen, Hochladen, Branches und Pull Requests: rechts im Bereich «GitHub» oder im Chat, z. B. «lade die Änderungen auf GitHub hoch».</p>
+              <p>Dieses Projekt gehört zu <a href={s.url} onClick={(e) => { e.preventDefault(); api().openLink(s.url); }}>{s.repo}</a> auf {s.kontoName || 'GitHub'}.
+                {' '}Hier geändert: {s.changed.length + s.added.length + s.deleted.length} Dateien{s.remoteNewer ? '; auf dem Server gibt es Neueres' : ''}.</p>
+            ) : accounts.length ? (free ? <p className="muted small">Ein Chat ohne Projekt hat kein Repository. Öffne ein Projekt, um es zu verbinden.</p>
+              : <p className="muted small">Dieses Projekt ist mit keinem Repository verbunden. Verbinde es rechts im Reiter «Git» oder sag ASK zum Beispiel «Hol das Repository gruppe/projekt» oder «Leg das Projekt auf GitLab an».</p>) : null}
+            {s.ok === false && s.message ? <p className="error">{s.message}</p> : null}
             {s.trusted?.length ? (
               <>
                 <p>Hochladen ohne Rückfrage:</p>
                 <ul className="trusted">{s.trusted.map((repo) => <li key={repo}>{repo} <button type="button" className="link" onClick={async () => { await api().githubUntrust(repo); load(); }}>wieder fragen</button></li>)}</ul>
               </>
             ) : null}
+            {!form ? <button id="git-add" type="button" className="btn" onClick={() => { setError(''); setForm({ art: accounts.some((a) => a.id === 'github') ? 'gitlab' : 'github', server: '', benutzer: '', token: '', probe: '' }); }}><Icon name="plus" size={14} /> Konto hinzufügen</button> : null}
           </>
-        ) : s.message ? <p>GitHub meldet: {s.message}</p> : null}
+        )}
       </div>
-      {s && !connected ? (
-        <div id="github-connect">
-          <p>Damit ASK Projekte von GitHub holen und hochladen kann, braucht die App einmal ein persönliches Token mit dem Recht «repo».{' '}
-            <button id="github-token-link" type="button" className="link" onClick={() => api().openLink('https://github.com/settings/tokens/new?scopes=repo&description=ASK%20Desktop')}>Token auf github.com erstellen</button></p>
-          <input id="github-token" type="password" placeholder="ghp_… oder github_pat_…" spellCheck={false} autoComplete="off" value={token}
-            onChange={(e) => setToken(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') connect(); }} />
-          <p className="muted small">Das Token wird mit deinem Windows-Konto verschlüsselt gespeichert. Das Modell und das Terminal sehen es nie. Anlegen und Hochladen bestätigst du jedes Mal.</p>
+      {form ? (
+        <div id="github-connect" className="git-form">
+          <Segmented name="Art des Kontos" value={form.art} onChange={(art) => setForm({ ...form, art })} options={GIT_ARTEN} />
+          {form.art !== 'github' ? (
+            <label className="git-field">Adresse des Servers
+              <input id="git-server" className="input" placeholder={form.art === 'gitlab' ? 'https://gitlab.example.org' : 'https://git.example.org'} spellCheck={false} value={form.server} onChange={(e) => setForm({ ...form, server: e.target.value })} />
+            </label>
+          ) : null}
+          {form.art === 'git' ? (
+            <>
+              <label className="git-field">Benutzername
+                <input id="git-user" className="input" spellCheck={false} autoComplete="off" value={form.benutzer} onChange={(e) => setForm({ ...form, benutzer: e.target.value })} />
+              </label>
+              <label className="git-field">Repository zum Prüfen (optional)
+                <input id="git-probe" className="input" placeholder="https://git.example.org/gruppe/projekt.git" spellCheck={false} value={form.probe} onChange={(e) => setForm({ ...form, probe: e.target.value })} />
+              </label>
+            </>
+          ) : null}
+          <p>{help.hint}{help.url ? <>{' '}<button id="github-token-link" type="button" className="link" onClick={() => api().openLink(help.url)}>{help.text}</button></> : null}</p>
+          <input id="github-token" type="password" placeholder={help.placeholder} spellCheck={false} autoComplete="off" value={form.token}
+            onChange={(e) => setForm({ ...form, token: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && form.token.trim()) add(); }} />
+          <p className="muted small">Das Token wird mit deinem Windows-Konto verschlüsselt gespeichert und geht nur an diesen Server. Das Modell und das Terminal sehen es nie. Anlegen und Hochladen bestätigst du jedes Mal.</p>
           {error ? <p id="github-error" className="error">{error}</p> : null}
+          <button type="button" className="link" onClick={() => { setForm(null); setError(''); }}>Abbrechen</button>
         </div>
       ) : null}
     </Dialog>

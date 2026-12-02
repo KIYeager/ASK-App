@@ -45,6 +45,9 @@ const PATHS = {
   history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></>,
   image: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="m21 16-5-5-9 9" /></>,
   github: <path d="M9 19c-4 1.5-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" />,
+  // GitLab (Fuchs, vereinfacht) und allgemeiner Git-Server (Zweige) für die Git-Konten (E122)
+  gitlab: <path d="m12 21-9-6.6L4.8 3.5a.4.4 0 0 1 .8 0L7.7 10h8.6l2.1-6.5a.4.4 0 0 1 .8 0L21 14.4z" />,
+  git: <><circle cx="6" cy="6" r="2" /><circle cx="6" cy="18" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 8v8M8 6h4a4 4 0 0 1 4 4v0" /></>,
   pin: <><path d="M9 4h6l-1 6 3 3H7l3-3z" /><path d="M12 13v7" /></>,
   shield: <path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" />,
   bolt: <path d="M13 3 5 14h6l-1 7 8-11h-6z" />,
@@ -83,7 +86,8 @@ export const TOOL_ICONS = {
   run_command: 'term', command_status: 'term', read_file: 'read', write_file: 'pen', edit_file: 'pen', list_files: 'folder',
   find_files: 'search', search_text: 'search', update_tasks: 'list', web_search: 'globe', web_fetch: 'globe', browser: 'browser',
   view_file: 'eye', bild_erstellen: 'image', chat_search: 'history', chat_read: 'history', goal_done: 'target',
-  github_status: 'github', github_clone: 'github', github_pull: 'github', github_push: 'github', github_create: 'github', github_branch: 'branch', github_pr: 'pr',
+  github_status: 'github', github_clone: 'github', github_pull: 'github', github_push: 'github', github_create: 'github', github_branch: 'branch', github_pr: 'pr', github_pruefungen: 'check',
+  git_status: 'git', git_konten: 'git', git_klonen: 'git', git_holen: 'down', git_hochladen: 'git', git_neu: 'plus', git_branch: 'branch', git_pr: 'pr', git_pruefungen: 'check', // Git (E122)
   frage_stellen: 'help', plan_vorlegen: 'map', server_starten: 'server', server_stoppen: 'server', server_liste: 'server',
   hilfsagent: 'spark', teilaufgabe: 'spark', merken: 'pin', vergessen: 'trash', skill_lesen: 'read', skill_erstellen: 'plus', einstellung_aendern: 'settings', katalog_suchen: 'search', katalog_hinzufuegen: 'down', // Gedächtnis und Skills (memorytools.js)
   quellen_suchen: 'book', quelle_lesen: 'book', // Quellen (E84)

@@ -324,6 +324,8 @@ Nicht gewählt (bewusst ohne echtes Git): ein lokales git, das im Ordner ein `.g
 
 Tests: `tests/github.test.js` (Branch-Namen, Branches auflisten, anlegen und wechseln, Pull Requests, Werkzeuge `github_branch` und `github_pr`, Sperre während des Abgleichs), Nachbau der API in `tests/e2e/mock-github.js` um Branches, Refs und Pull Requests erweitert. Die Oberfläche hat in der Attrappe (`npm run dev:ui`) Beispieldaten; `?github=aus` zeigt «nicht verbunden», `?github=leer` «kein Repository». Mit dem echten GitHub ist auch das noch nicht getestet.
 
+**Nachtrag (E122):** Der Bereich heisst jetzt «Git» und gilt auch für GitLab und andere Git-Server. Bei GitLab heissen Pull Requests Merge Requests.
+
 ## E48 Entwicklungsserver
 
 Für eine Webseite mit Vite, React oder Express startete das Modell `npm run dev` mit `run_command`. Der Befehl endet nie: Der Auftrag wartete bis zum Zeitlimit, danach lief der Server unbemerkt weiter, und öffnen konnte ihn das Modell nicht, weil `browser` keine lokalen Adressen öffnet (E29).
@@ -1713,6 +1715,8 @@ Alle vier Planungswerkzeuge gibt es auch in Chats ohne Projekt, nicht im Plan- u
 
 Tests: `schedule.rs` (Nachsehen: Grenzen, fällig, verspätet, nicht in der Liste, weg nach dem Lauf), `plantools.rs` (ohne Dialog mit Grenzen, Aufgaben nur nach Ja, Ordner des Chats, Updates nur nach Ja), `agent.rs` (Zähler, Nachricht «Nachsehen», `wiederholen` mit Dialog und 5 Minuten, Angebot der Werkzeuge), `github.rs` (PR → Commit → Prüfungen, Log gekürzt), `updater.rs` (`check_quiet`), `tests/ui/fork.test.mjs` (Karte und ×). Unter Windows: Prüfliste Tauri, Punkt 18.
 
+**Nachtrag (E122):** `github_pruefungen` heisst jetzt `git_pruefungen` und liest bei GitLab die Jobs der neuesten Pipeline (umgeformt wie Check-Runs, Log aus `/jobs/:id/trace`).
+
 ## E121 Mods entfernt
 
 Wunsch: ASK wird produktiv an Lernende und Mitarbeitende der TF Bern verteilt. Mods (E72, E75) erlaubten zu viel: eigenes JavaScript in der Oberfläche, eigene Bereiche, Befehle und Knöpfe, Regeln vor Werkzeugen, eigene Anfragen ans Modell (`ASK.modell.fragen`) und Mods aus beliebigen öffentlichen GitHub-Repositories. Das ist ein Sicherheitsrisiko, macht den Support schwer (sieht ASK anders aus, weiss niemand, ob ein Mod schuld ist) und bringt für die Arbeit wenig. Entscheid der Person: ganz entfernen, nicht nur verstecken oder für Admins einschaltbar lassen. Code, der nicht mehr da ist, kann auch niemand wieder einschalten.
@@ -1726,3 +1730,63 @@ Wunsch: ASK wird produktiv an Lernende und Mitarbeitende der TF Bern verteilt. M
 - **Bestehende Mods:** Der Ordner `%APPDATA%\ASK\mods` bleibt auf dem Laptop; ASK lädt und zeigt ihn nicht mehr und löscht nichts. Dass es Mods nicht mehr gibt, steht im Release-Text («Neu in ASK») und im Hilfe-Skill.
 
 Tests: `catalog.rs` (Baum mit Skill und Mod ergibt nur den Skill, `has_mod`), `memorytools.rs` (keine Werkzeuge `mod_*`), `tests/ui` (Einstellungen und Profilmenü ohne «Mods», kein `/mods`). Unter Windows: Prüfliste Tauri, Punkt 19.
+
+## E122 Git für alle Server: GitHub, GitLab und jeder Git-Server
+
+Wunsch: ASK konnte nur GitHub. Die TF Bern hat einen internen GitLab-Server, und die Anbindung soll allgemein flexibel sein. Entschieden hat die Person:
+- Anmeldung mit persönlichem Token.
+- Adresse und Token trägt jede Person selbst ein; nichts Internes ins öffentliche Repository.
+- Zusätze (Pull bzw. Merge Requests, CI-Status, Repository anlegen) nur für GitHub und GitLab.
+- Git-Daten unsichtbar ausserhalb des Projekts, wie bisher.
+- Werkzeuge heissen `git_*`; mehrere Konten gleichzeitig.
+
+**Zwei Wege für den Abgleich.** Der Abgleich (`github.rs`: `pull`, `push`, Konflikte, `.gitignore`) braucht vom Server nur den Stand eines Branches (Commit, Pfad → Blob-Prüfsumme, Modus), einzelne Dateien und einen Commit, der nur gilt, wenn der Branch noch auf dem erwarteten Stand ist. Dazu gibt es zwei Wege:
+- **GitHub** bleibt bei der REST-API, unverändert und mit denselben Tests.
+- **GitLab und jeder andere Git-Server** gehen über Git (`gittransport.rs`, libgit2 über `git2`; unter Windows mit WinHTTP und damit dem Zertifikatsspeicher von Windows):
+  - Die Daten liegen in einem **Schattenrepository** (bare) im Projektdatenordner neben der Verbindung, nie im Projekt. Das Terminal schreibt im Projekt mit Low Integrity überall hin; ein `.git` dort könnte das Modell verändern (z. B. die Adresse in `.git/config` auf einen fremden Server legen).
+  - Die Adresse kommt nur aus der Verbindung von ASK (anonymes Remote). Das Token geht im Callback `credentials` nur an Schema, Host und Port des Kontos (`same_host`), höchstens zwei Versuche.
+  - Hochladen ist ein Push ohne Erzwingen: Ist der Branch weitergezogen, kommt «Zuerst git_holen».
+  - Branches holt ASK mit `fetch` (mit Prune); `list()` von libgit2 stürzt bei leeren Repositories ab.
+  - Die Prüfsummen sind dieselben Git-Blob-SHA wie bei GitHub; die Verbindung (`Link`) bekommt nur `konto` und `remote` dazu. Alte Verbindungen ohne Konto gehören zu GitHub.
+  - Zeitlimits: Verbinden 15 s, Antwort 60 s.
+
+**Konten** (`gitaccounts.rs`):
+- `{ id, art: github|gitlab|git, name, server, benutzer, email }` unter `gitKonten`; die Tokens verschlüsselt (DPAPI, `secrets::protect`) unter `gitToken.<id>`. GitHub bleibt das bisherige `githubToken` (Konto `github`), ohne Übernahme.
+- **Beim Hinzufügen geprüft:**
+  - GitHub mit `GET /user`
+  - GitLab mit `GET {server}/api/v4/user` (Benutzer und E-Mail für Commits)
+  - anderer Git-Server mit einem optionalen Test-Repository
+- **Adressen:** nur http(s), ohne Benutzer, Passwort und Zusätze.
+- **Meldungen:** «nicht erreichbar» (Netz, VPN), «lehnt die Anmeldung ab» (Token) und «Zertifikat» (CA der Schule) sind verständlich formuliert.
+
+**Zusätze für GitLab** (`gitlab.rs`, API v4, Kopfzeile `PRIVATE-TOKEN`):
+- Projekt lesen und anlegen (`visibility` private bzw. internal)
+- Merge Requests auflisten und anlegen
+- Prüfungen: Jobs der neuesten Pipeline eines Branches, Commits oder MR (`!12`), umgeformt wie Check-Runs, damit `checks_report` gleich zeigt. Erlaubtes Scheitern ist nicht rot.
+
+Andere Git-Server: klare Meldung «nur bei GitHub und GitLab».
+
+**Werkzeuge für das Modell:**
+- `git_status`, `git_konten`, `git_klonen`, `git_holen`, `git_hochladen`, `git_neu`, `git_branch`, `git_pr`, `git_pruefungen`
+- `git_klonen` und `git_neu` nehmen optional `konto`; ohne Angabe entscheidet die Adresse, sonst GitHub, sonst das einzige Konto.
+- **Alte Namen:** `github_*` gehen über `canonical_tool` weiter, in `run_tool`, `describe` und bei Hooks (`hooks::matches`). Das Modell sieht nur die neuen.
+- «Nicht mehr fragen» merkt sich bei GitHub wie bisher das Repository, sonst `konto:repo`.
+
+**Oberfläche:**
+- Dialog «Git-Konten» (`/git`, `/github`, Profil, Einstellungen): Liste, Trennen, «Konto hinzufügen» mit Art, Adresse, Benutzer und Token samt Link zur Token-Seite.
+- Reiter «Git»: Konto wählen beim Verbinden und Anlegen, Symbol je Anbieter, «Merge Requests» bei GitLab; ohne Zusätze ein Hinweis.
+- Die Kanäle bleiben `github:*`, dazu `git:accounts`, `git:add-account` und `git:remove-account`.
+- Das Gedächtnis erkennt GitLab-Tokens (`glpat-…`) als Geheimnis, `/git` ist ein reservierter Befehl.
+
+**Grenzen:** nur HTTPS mit Token (kein SSH), ein GitHub-Konto (github.com), kein GitHub Enterprise. Mit dem echten GitLab der TF ist es noch nicht getestet; geprüft ist es mit `file://`-Repositories und einem Nachbau der GitLab-API.
+
+Tests:
+- `gittransport.rs`: leeres Repository, zweiter Laptop, Branch, weitergezogener Branch, ausführbare Dateien, Token nur zum eigenen Host, Meldungen
+- `gitaccounts.rs`, `gitlab.rs` (MR, Pipeline, Log, Projekt, falsches Token)
+- `github.rs`:
+  - Abgleich über Git mit Konflikt, Branches und «nur bei GitHub und GitLab»
+  - Konten wählen, alte Verbindungen, keine Zugangsdaten in der Adresse
+- `tools.rs` (alte Namen, Hooks, `git_konten`, `git_neu` auf anderem Server)
+- `tests/ui/git.test.mjs`
+
+Unter Windows: Prüfliste Tauri, Punkt 20.

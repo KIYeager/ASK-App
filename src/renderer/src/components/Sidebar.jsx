@@ -59,7 +59,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
       { icon: 'bolt', label: 'Skills', run: () => onOpen({ name: 'settings', pane: 'skills' }) },
       { icon: 'pin', label: 'Gedächtnis', run: () => onOpen({ name: 'memory' }) },
       { icon: 'trash', label: 'Papierkorb', run: () => onOpen({ name: 'trash' }) },
-      { icon: 'github', label: 'GitHub', run: () => onOpen({ name: 'github' }) },
+      { icon: 'git', label: 'Git-Konten', run: () => onOpen({ name: 'github' }) },
       { separator: true },
       { icon: 'help', label: 'Hilfe', hint: 'F1', run: () => onOpen({ name: 'help' }) },
       { icon: 'keyboard', label: 'Tastenkombinationen', run: () => onOpen({ name: 'shortcuts' }) },

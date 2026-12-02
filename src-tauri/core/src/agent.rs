@@ -178,7 +178,7 @@ pub fn plan_tool() -> Value {
 pub const WAIT_TOOL: &str = "teilaufgaben_abwarten";
 
 const PLAN_ALLOWED: &[&str] = &[WAIT_TOOL, "read_file", "list_files", "find_files", "search_text", "quellen_suchen", "quelle_lesen", "view_file", "web_search", "web_fetch", HELPER, SUBTASK,
-    "chat_search", "chat_read", "github_status", "github_pruefungen", "server_liste", "skill_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
+    "chat_search", "chat_read", "git_status", "git_pruefungen", "git_konten", "server_liste", "skill_lesen", "katalog_suchen", "update_tasks", "frage_stellen", "plan_vorlegen", EFFORT_TOOL,
     "doc_liste", "doc_lesen"];
 /// Chat ohne Projekt (ENTSCHEIDE E78): Gespräch, Web, Bilder, Anhänge lesen und Gedächtnis. Nichts, was Dateien
 /// ändert, Befehle ausführt oder nach aussen wirkt; andere Aufrufe lehnt `step` auch dann ab, wenn das Modell sie
@@ -5120,7 +5120,7 @@ mod tests {
         for n in ["spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen", LOOP_TOOL] {
             assert!(!names.iter().any(|x| x == n), "{n} ohne App");
         }
-        assert!(names.iter().any(|x| x == "github_pruefungen"));
+        assert!(names.iter().any(|x| x == "git_pruefungen"));
         let planning = Arc::new(crate::plantools::Planning { file: Arc::new(|| PathBuf::from("x.json")), changed: Arc::new(|| {}), updates: None, version: "0".into() });
         let t = make(Fake::new(vec![text("Gut.")]), move |o| o.knowledge = Some(KnowledgeCtx { planning: Some(planning), ..Default::default() }));
         t.send("schau später nach").await;
@@ -5130,7 +5130,7 @@ mod tests {
             assert!(FREE_ALLOWED.contains(&n), "{n} auch ohne Projekt");
             assert!(!PLAN_ALLOWED.contains(&n) && !crate::modes::READ_ONLY.contains(&n) && !crate::helpers::HELPER_TOOLS.contains(&n), "{n}");
         }
-        assert!(PLAN_ALLOWED.contains(&"github_pruefungen"), "nur lesend");
+        assert!(PLAN_ALLOWED.contains(&"git_pruefungen") && PLAN_ALLOWED.contains(&"git_konten"), "nur lesend");
     }
 
     #[tokio::test]
@@ -5226,7 +5226,7 @@ mod tests {
         for allowed in ["read_file", "web_search", "web_fetch", "frage_stellen"] {
             assert!(names.contains(&allowed.to_string()), "{allowed} fehlt");
         }
-        for denied in ["write_file", "edit_file", "run_command", "server_starten", "github_push", "browser", "hilfsagent", "plan_vorlegen", "skill_erstellen"] {
+        for denied in ["write_file", "edit_file", "run_command", "server_starten", "git_hochladen", "browser", "hilfsagent", "plan_vorlegen", "skill_erstellen"] {
             assert!(!names.contains(&denied.to_string()), "{denied} darf ohne Projekt nicht angeboten werden");
         }
         assert!(names.iter().all(|n| FREE_ALLOWED.contains(&n.as_str())), "nur Werkzeuge aus FREE_ALLOWED: {names:?}");

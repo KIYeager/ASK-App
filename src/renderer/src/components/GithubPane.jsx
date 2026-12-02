@@ -1,5 +1,6 @@
-// Bereich «GitHub» rechts: Repository des sichtbaren Projekts, Branch, Änderungen hier, Holen und
-// Hochladen, Pull Requests. Alles läuft im Hauptprozess (github.js); Hochladen und Anlegen fragen wie beim Modell.
+// Reiter «Git» rechts (ENTSCHEIDE E122): Repository des sichtbaren Projekts auf GitHub, GitLab oder einem anderen
+// Git-Server, Branch, Änderungen hier, Holen und Hochladen, Pull bzw. Merge Requests. Alles läuft im Hauptprozess
+// (github.rs); Hochladen und Anlegen fragen wie beim Modell.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { api } from '../api.js';
@@ -15,9 +16,13 @@ function repoName(root) {
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-// Meldungen sind für das Modell geschrieben («Zuerst github_pull»): hier die Knöpfe nennen
-const BUTTONS = { github_pull: '«Holen»', github_push: '«Hochladen»', github_clone: '«Repository verbinden»', github_create: '«Neues Repository»', github_branch: '«+ Branch»' };
-const forPerson = (text) => String(text || '').replace(/github_(pull|push|clone|create|branch)\b/g, (m) => BUTTONS[m]);
+// Meldungen sind für das Modell geschrieben («Zuerst git_holen»): hier die Knöpfe nennen
+const BUTTONS = { git_holen: '«Holen»', git_hochladen: '«Hochladen»', git_klonen: '«Repository verbinden»', git_neu: '«Neues Repository»', git_branch: '«+ Branch»',
+  github_pull: '«Holen»', github_push: '«Hochladen»', github_clone: '«Repository verbinden»', github_create: '«Neues Repository»', github_branch: '«+ Branch»' };
+const forPerson = (text) => String(text || '').replace(/\b(git_(holen|hochladen|klonen|neu|branch)|github_(pull|push|clone|create|branch))\b/g, (m) => BUTTONS[m]);
+const artIcon = (art) => (art === 'gitlab' ? 'gitlab' : art === 'git' ? 'git' : 'github');
+// Platzhalter für «Repository verbinden» je nach Art des Kontos
+const clonePlaceholder = (a) => (a?.art === 'git' ? `https://${a.host || 'git.example.org'}/gruppe/projekt.git` : a?.art === 'gitlab' ? 'gruppe/projekt' : 'besitzer/name');
 
 function pullText(r) {
   const parts = [];
@@ -49,6 +54,7 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
   const [cloneRepo, setCloneRepo] = useState('');
   const [newName, setNewName] = useState(() => repoName(root));
   const [privat, setPrivat] = useState(true);
+  const [konto, setKonto] = useState('');
   const [branchForm, setBranchForm] = useState(null);
   const [prForm, setPrForm] = useState(null);
   const seq = useRef(0);
@@ -87,7 +93,7 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
     try { res = await fn(); } catch (err) { res = { ok: false, message: err.message }; }
     setBusy('');
     if (res?.summary === 'abgelehnt') setMsg(null);
-    else if (/Konflikt/.test(res?.summary || '')) setMsg({ error: true, text: 'Nicht hochgeladen: Dateien hier und auf GitHub verschieden geändert. «Fassung von hier hochladen» ersetzt die auf GitHub.' });
+    else if (/Konflikt/.test(res?.summary || '')) setMsg({ error: true, text: 'Nicht hochgeladen: Dateien hier und auf dem Server verschieden geändert. «Fassung von hier hochladen» ersetzt die auf dem Server.' });
     else if (!res?.ok) setMsg({ error: true, text: forPerson(res?.message || res?.output || 'Das ging nicht.') });
     else { const text = done(res); setMsg(text ? { text, link: res.link } : null); }
     await load();
@@ -112,9 +118,9 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
     return (
       <div className="gh-pane">
         <div className="gh-empty">
-          <Icon name="github" size={28} className="gh-empty-icon" />
-          <p><b>Nicht mit GitHub verbunden</b></p>
-          <p className="muted small">Mit einem persönlichen Token holt ASK Projekte von GitHub und lädt Änderungen hoch.</p>
+          <Icon name="git" size={28} className="gh-empty-icon" />
+          <p><b>Kein Git-Konto verbunden</b></p>
+          <p className="muted small">Mit einem persönlichen Token holt ASK Projekte von GitHub, GitLab oder einem anderen Git-Server und lädt Änderungen hoch.</p>
           <button id="gh-connect" type="button" className="btn primary" onClick={onConnect}>Verbinden …</button>
         </div>
       </div>
@@ -124,7 +130,7 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
     return (
       <div className="gh-pane">
         <div className="gh-empty">
-          <p>GitHub meldet: {s.message || 'unbekannter Fehler'}</p>
+          <p>{forPerson(s.message) || 'Unbekannter Fehler.'}</p>
           <button type="button" className="btn" onClick={load}>Erneut versuchen</button>
         </div>
       </div>
@@ -132,10 +138,20 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
   }
 
   const work = running ? <p className="muted small gh-running">ASK arbeitet gerade in diesem Projekt. Abgleichen geht danach wieder.</p> : null;
+  const accounts = s.accounts || [];
+  const chosen = accounts.find((a) => a.id === konto) || accounts[0];
   const account = (
     <div className="gh-account muted small">
-      <span className="ell">Verbunden als <b>{s.login}</b></span>
-      <button type="button" className="link" onClick={onConnect}>Konto …</button>
+      {s.linked ? <span className="ell">{s.kontoName || 'GitHub'} · <b>{s.login}</b></span>
+        : accounts.length > 1 ? (
+          <label className="gh-select" title="Konto für Verbinden und Neu">
+            <select id="gh-konto" value={chosen?.id || ''} aria-label="Konto" onChange={(e) => setKonto(e.target.value)}>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}{a.benutzer ? ` (${a.benutzer})` : ''}</option>)}
+            </select>
+            <Icon name="chevDown" size={12} />
+          </label>
+        ) : <span className="ell">{chosen?.name || 'GitHub'} · <b>{chosen?.benutzer || s.login}</b></span>}
+      <button type="button" className="link" onClick={onConnect}>Konten …</button>
     </div>
   );
 
@@ -148,21 +164,23 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
         {note}
         <section className="gh-sec">
           <h3>Repository verbinden</h3>
-          <p className="muted small">Holt ein Repository von GitHub in dieses Projekt.</p>
-          <form className="gh-row" onSubmit={(e) => { e.preventDefault(); if (cloneRepo.trim()) act('clone', () => api().githubClone(cloneRepo.trim()), (r) => `${r.repo} verbunden. ${pullText(r)}`); }}>
-            <input id="gh-clone" className="gh-input" placeholder="besitzer/name" spellCheck={false} value={cloneRepo} onChange={(e) => setCloneRepo(e.target.value)} aria-label="Repository" />
+          <p className="muted small">Holt ein Repository von {chosen?.name || 'GitHub'} in dieses Projekt.</p>
+          <form className="gh-row" onSubmit={(e) => { e.preventDefault(); if (cloneRepo.trim()) act('clone', () => api().githubClone(cloneRepo.trim(), chosen?.id || ''), (r) => `${r.repo} verbunden. ${pullText(r)}`); }}>
+            <input id="gh-clone" className="gh-input" placeholder={clonePlaceholder(chosen)} spellCheck={false} value={cloneRepo} onChange={(e) => setCloneRepo(e.target.value)} aria-label="Repository" />
             <button type="submit" className="btn small" disabled={locked || !cloneRepo.trim()}>{busy === 'clone' ? <span className="spin small" /> : null}Holen</button>
           </form>
         </section>
-        <section className="gh-sec">
-          <h3>Neues Repository</h3>
-          <p className="muted small">Legt ein Repository an und lädt das Projekt hoch (ohne .ask).</p>
-          <form className="gh-row" onSubmit={(e) => { e.preventDefault(); if (newName.trim()) act('create', () => api().githubCreate(newName.trim(), privat), (r) => `Angelegt: ${r.summary || ''}`); }}>
-            <input id="gh-new" className="gh-input" placeholder="Name" spellCheck={false} value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="Name des Repositorys" />
-            <button type="submit" className="btn small" disabled={locked || !newName.trim()}>{busy === 'create' ? <span className="spin small" /> : null}Anlegen</button>
-          </form>
-          <label className="gh-check"><input type="checkbox" checked={privat} onChange={(e) => setPrivat(e.target.checked)} /> Privat</label>
-        </section>
+        {chosen?.art !== 'git' ? (
+          <section className="gh-sec">
+            <h3>Neues Repository</h3>
+            <p className="muted small">Legt ein Repository auf {chosen?.name || 'GitHub'} an und lädt das Projekt hoch (ohne .ask).</p>
+            <form className="gh-row" onSubmit={(e) => { e.preventDefault(); if (newName.trim()) act('create', () => api().githubCreate(newName.trim(), privat, chosen?.id || ''), (r) => `Angelegt: ${r.summary || ''}`); }}>
+              <input id="gh-new" className="gh-input" placeholder="Name" spellCheck={false} value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="Name des Repositorys" />
+              <button type="submit" className="btn small" disabled={locked || !newName.trim()}>{busy === 'create' ? <span className="spin small" /> : null}Anlegen</button>
+            </form>
+            <label className="gh-check"><input type="checkbox" checked={privat} onChange={(e) => setPrivat(e.target.checked)} /> Privat</label>
+          </section>
+        ) : <p className="muted small">Neue Repositories legt ASK nur auf GitHub und GitLab an. Leg es auf dem Server an und verbinde es oben mit seiner Adresse.</p>}
       </div>
     );
   }
@@ -173,6 +191,9 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
   const pending = changes.length;
   const branches = info?.branches || [s.branch];
   const onDefault = !info || info.current === info.default;
+  const prWord = s.prWord || 'Pull Request';
+  const hash = prWord === 'Merge Request' ? '!' : '#';
+  const where = s.kontoName || 'GitHub';
 
   const pull = () => act('pull', () => api().githubPull(), pullText);
   const push = (overwrite = false) => act('push', () => api().githubPush(message.trim(), overwrite), (r) => {
@@ -188,13 +209,13 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
   const createPr = () => act('pr', async () => {
     const r = await api().githubPrCreate(prForm.title.trim(), prForm.body.trim());
     return r?.ok ? { ...r, link: r.url } : r;
-  }, (r) => { setPrForm(null); return `Pull Request #${r.number} erstellt.`; });
+  }, (r) => { setPrForm(null); return `${prWord} ${hash}${r.number} erstellt.`; });
 
   return (
     <div className="gh-pane">
       <div className="gh-card">
         <div className="gh-repo">
-          <Icon name="github" size={16} />
+          <Icon name={artIcon(s.art)} size={16} />
           <button type="button" className="gh-repo-name ell" title={s.url} onClick={() => api().openLink(s.url)}>{s.repo}</button>
           <span className="spacer" />
           <button type="button" className="icon-btn" title="Neu laden" aria-label="Neu laden" disabled={!!busy} onClick={() => { setMsg(null); load(); }}><Icon name="reload" size={14} /></button>
@@ -226,14 +247,14 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
       {s.remoteNewer ? (
         <div className="gh-hint">
           <Icon name="down" size={14} />
-          <span>Auf GitHub gibt es Neueres.</span>
+          <span>Auf {where} gibt es Neueres.</span>
           <button type="button" className="link" disabled={locked} onClick={pull}>Holen</button>
         </div>
       ) : null}
       {s.conflicts?.length ? (
         <div className="gh-hint warn">
           <Icon name="alert" size={14} />
-          <span>{plural(s.conflicts.length, 'Datei', 'Dateien')} hier und auf GitHub verschieden geändert: {s.conflicts.slice(0, 3).join(', ')}{s.conflicts.length > 3 ? ' …' : ''}.</span>
+          <span>{plural(s.conflicts.length, 'Datei', 'Dateien')} hier und auf {where} verschieden geändert: {s.conflicts.slice(0, 3).join(', ')}{s.conflicts.length > 3 ? ' …' : ''}.</span>
           <button type="button" className="link" disabled={locked} onClick={() => push(true)}>Fassung von hier hochladen</button>
         </div>
       ) : null}
@@ -256,13 +277,14 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
         </form>
       </section>
 
+      {s.forge === false ? <p className="muted small">Dieser Server kann keine {prWord}s und Prüfungen: Holen, Hochladen und Branches gehen.</p> : (
       <section className="gh-sec">
-        <h3>Pull Requests
+        <h3>{prWord}s
           {!onDefault && prForm === null ? <button type="button" className="ghost-btn" disabled={locked} onClick={() => setPrForm({ title: '', body: '' })}><Icon name="plus" size={13} /> Erstellen</button> : null}
         </h3>
         {prForm ? (
           <form className="gh-pr-form" onSubmit={(e) => { e.preventDefault(); if (prForm.title.trim() && !pending) createPr(); }}>
-            <p className="muted small">Von <b>{s.branch}</b> nach <b>{info?.default}</b>.{pending ? ' Zuerst hochladen: Der Pull Request enthält nur, was auf GitHub liegt.' : ''}</p>
+            <p className="muted small">Von <b>{s.branch}</b> nach <b>{info?.default}</b>.{pending ? ` Zuerst hochladen: Der ${prWord} enthält nur, was auf dem Server liegt.` : ''}</p>
             <input className="gh-input" autoFocus placeholder="Titel" value={prForm.title} onChange={(e) => setPrForm({ ...prForm, title: e.target.value })} aria-label="Titel" maxLength={250} />
             <textarea className="gh-input" rows={3} placeholder="Beschreibung (optional)" value={prForm.body} onChange={(e) => setPrForm({ ...prForm, body: e.target.value })} aria-label="Beschreibung" />
             <div className="gh-acts">
@@ -277,13 +299,14 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
               <li key={p.number}>
                 <button type="button" className="gh-pr" title={p.url} onClick={() => api().openLink(p.url)}>
                   <Icon name="pr" size={14} />
-                  <span className="gh-pr-text"><span className="ell">{p.title}</span><span className="muted small ell">#{p.number} · {p.head} → {p.base}{p.draft ? ' · Entwurf' : ''}</span></span>
+                  <span className="gh-pr-text"><span className="ell">{p.title}</span><span className="muted small ell">{hash}{p.number} · {p.head} → {p.base}{p.draft ? ' · Entwurf' : ''}</span></span>
                 </button>
               </li>
             ))}
           </ul>
-        ) : <p className="muted small">{onDefault ? 'Keine offenen. Für einen Pull Request zuerst einen eigenen Branch anlegen.' : 'Keine offenen.'}</p>}
+        ) : <p className="muted small">{onDefault ? `Keine offenen. Für einen ${prWord} zuerst einen eigenen Branch anlegen.` : 'Keine offenen.'}</p>}
       </section>
+      )}
     </div>
   );
 }

@@ -124,7 +124,7 @@ test('Knöpfe in ASK Code: Änderungen prüfen, Commit, Behebe das, Hooks einric
   assert.equal((await page.calls('chatReview')).length, 1, '«Änderungen prüfen» startet /review');
   await page.click('#changes-commit');
   const sent = await page.calls('chatSend');
-  assert.match(sent.at(-1)[0], /Commit-Nachricht .* github_push/);
+  assert.match(sent.at(-1)[0], /Commit-Nachricht .* git_hochladen/);
   await page.waitForSelector('#changes-review:not([disabled])', { timeout: 15000 });
   // Terminal: fehlgeschlagener Befehl mit «Behebe das»
   await page.click('#tab-terminal');

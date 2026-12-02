@@ -20,7 +20,7 @@ export const PANES = [
   ],
   [
     { id: 'skills', label: 'Skills', icon: 'bolt' },
-    { id: 'github', label: 'GitHub', icon: 'github' },
+    { id: 'github', label: 'Git-Konten', icon: 'git' },
   ],
   [
     { id: 'ueber', label: 'Über ASK', icon: 'info' },
@@ -172,8 +172,8 @@ function rowsOf(state, go, onVerbose, close) {
     { pane: 'benachrichtigungen', title: 'Geplante Aufgaben', text: 'Aufträge zu festen Zeiten oder in einem Takt, jeder Lauf in einem neuen Chat (/geplant).',
       keywords: 'geplant zeitplan cron wiederholen täglich wöchentlich',
       control: <button type="button" id="settings-schedule" className="btn" onClick={() => go('schedule')}>Öffnen …</button> },
-    { pane: 'github', title: 'GitHub', text: 'Projekte von GitHub holen und hochladen, Branches und Pull Requests.',
-      control: <button type="button" className="btn" onClick={() => go('github')}><Icon name="github" size={15} /> GitHub …</button> },
+    { pane: 'github', title: 'Git-Konten', text: 'GitHub, GitLab (auch das der Schule) und andere Git-Server: Projekte holen und hochladen, Branches, Pull und Merge Requests.', keywords: 'github gitlab git token repository',
+      control: <button type="button" className="btn" onClick={() => go('github')}><Icon name="git" size={15} /> Git-Konten …</button> },
     { pane: 'ueber', title: `Version ${state.version}`, text: UPDATE_TEXT[u.state] || (u.enabled ? 'ASK sucht regelmässig nach neuen Versionen.' : 'Updates gibt es nur in der installierten App.'), keywords: 'update',
       control: u.enabled ? <button type="button" id="settings-update" className="btn" onClick={() => api().updateAction()}>Nach Updates suchen</button> : null },
     { pane: 'ueber', title: 'Automatisch nach Updates suchen', text: 'Kurz nach dem Start und danach alle 6 Stunden. Aus: nur mit «Nach Updates suchen».', keywords: 'update automatisch prüfen',
