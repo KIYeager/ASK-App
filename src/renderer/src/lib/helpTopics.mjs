@@ -33,7 +33,7 @@ export const HELP_TOPICS = [
         a: 'Schreib ins Eingabefeld, was ASK tun soll, und drück Enter. Shift+Enter macht eine neue Zeile. Mit @ nennst du eine Datei, mit / öffnest du die Befehle.',
         keys: 'eingabe senden schreiben befehl' },
       { q: 'Diagramme, Quiz und Rechner im Chat',
-        a: 'ASK kann Antworten interaktiv machen: Diagramme, Quiz, Karteikarten, Rechner mit Reglern, Knöpfe zum Auswählen oder kleine Programme ohne Internet. Bitte einfach darum («mach ein Quiz dazu»). Ausschalten: Einstellungen → Chat → Interaktive Antworten.',
+        a: 'ASK kann Antworten interaktiv machen: Diagramme, Quiz, Karteikarten, Rechner mit Reglern, Knöpfe zum Auswählen oder kleine Programme ohne Internet. Bitte einfach darum («mach ein Quiz dazu»). Ausschalten: Einstellungen → Chat → Interaktive Antworten. Abläufe zeichnet ASK als Mermaid-Diagramm wie in ASK im Browser; «Code» oben am Diagramm zeigt den Text dazu.',
         open: 'settings:chat', keys: 'interaktiv intelligent ui diagramm quiz rechner karteikarten widget' },
       { q: 'Wo sehe ich, was ASK gerade macht?',
         a: 'Unter deiner Eingabe zeigt ASK jeden Arbeitsschritt. Ein Klick auf einen Schritt zeigt Befehl, Ausgabe oder Änderung. Die Gedanken des Modells stehen als Zeile «Gedanken»; solange es denkt, laufen sie live mit. Ctrl+O zeigt alle Details.',

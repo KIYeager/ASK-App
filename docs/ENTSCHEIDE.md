@@ -1631,3 +1631,18 @@ Wunsch: Beim vollen Zugriff in ASK Code soll eine Warnung kommen, als Schutz.
 - Die Attrappe zeigt denselben Dialog der App (`ui:ask`).
 
 Test: `tests/ui/code.test.mjs` (Ausrufezeichen, «Nein» lässt den Modus, «Ja» schaltet um).
+
+## E117 Mermaid-Diagramme wie in Open WebUI
+
+Wunsch: Mermaid-Diagramme in Antworten sollen gezeichnet werden wie im Original von Open WebUI.
+
+- Ein Codeblock ```mermaid wird als Diagramm gezeichnet, im Chat, in Plänen, in Gruppen und in interaktiven Antworten (alles über `Markdown.jsx`).
+- Kopf des Blocks: «Code» schaltet zwischen Diagramm und Text um, «Kopieren» kopiert den Mermaid-Code.
+- Gezeichnet wird erst, wenn der Block geschlossen ist. Beim Streamen steht bis dahin der Code da, wie in Open WebUI. Fertige Diagramme kommen aus einem Speicher (Hell/Dunkel + Code), damit sie beim weiteren Streamen nicht flackern.
+- Lässt sich ein Diagramm nicht zeichnen, bleibt der Code sichtbar, darüber eine kurze Meldung von Mermaid.
+- Hell und Dunkel folgen der App (Mermaid-Themen `default` und `dark`), Schrift wie die App.
+- Sicherheit: `securityLevel: "strict"` (keine Klick-Aktionen, kein HTML in Beschriftungen; Mermaid bereinigt das SVG mit DOMPurify). Die CSP der App bleibt gleich: Mermaid braucht kein `unsafe-eval`, geprüft mit dem gebauten Stand und der CSP aus `tauri.conf.json`.
+- Mermaid (feste Version, wie alle Pakete) ist gross und wird erst geladen, wenn ein Diagramm vorkommt; das Hauptpaket der Oberfläche wächst um etwa 4 KB.
+- Der Systemprompt sagt dem Modell, dass es Abläufe und Strukturen als ```mermaid zeigen kann. Diagramme aus Daten bleiben bei Python.
+
+Test: `tests/ui/mermaid.test.mjs` (Diagramm, Umschalten, Kopieren, Fehlerfall). In der Attrappe: `?frei=1`, dann «Zeichne ein Diagramm» oder «kaputtes Diagramm».

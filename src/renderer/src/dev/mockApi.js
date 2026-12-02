@@ -518,7 +518,10 @@ let instructions = { global: 'Antworte kurz.', project: '' };
 
 // Chat ohne Projekt: nur eine Antwort, keine Werkzeuge
 async function demoFree(c, ev, pause, finish, text) {
-  const reply = /bild/i.test(text) ? 'Hier ist dein Bild. Soll ich etwas daran ändern?'
+  // Mermaid (E117): «diagramm» zeichnet ein Flussdiagramm, «kaputtes diagramm» zeigt den Fehlerfall
+  const reply = /kaputt/i.test(text) ? 'Hier:\n\n```mermaid\nflowchart TD\n  A[Start --> \n```\n'
+    : /diagramm|mermaid/i.test(text) ? 'So läuft eine Anmeldung ab:\n\n```mermaid\nflowchart TD\n  A[Login-Seite] --> B{Passwort richtig?}\n  B -- Ja --> C[Startseite]\n  B -- Nein --> D[Fehlermeldung]\n  D --> A\n```\n\nSag, wenn ich etwas ergänzen soll.'
+    : /bild/i.test(text) ? 'Hier ist dein Bild. Soll ich etwas daran ändern?'
     : 'Gern. Kurz erklärt: Das ist ein Chat ohne Projekt. Ich kann hier antworten, im Web suchen und Bilder erstellen. Für Dateien und Befehle legst du links ein Projekt an.';
   ev({ type: 'assistant-start' });
   for (const w of reply.split(' ')) {

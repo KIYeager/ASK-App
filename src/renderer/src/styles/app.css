@@ -1704,3 +1704,11 @@ button.ctx:hover { background: var(--hover); }
 .team-model { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .team-model select { max-width: 170px; padding: 3px 6px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; }
 .teams .chat-item:not(.team-item) { padding-left: 30px; }
+
+/* Mermaid-Diagramme in Antworten (E117) */
+.md .mermaid-block .codehead > span:last-child { display: flex; gap: 2px; }
+.md .mermaid-toggle { border: 0; background: none; color: var(--muted); padding: 2px 8px; border-radius: 5px; font-size: 12px; }
+.md .mermaid-toggle:hover { background: var(--hover); color: var(--text); }
+.md .mermaid-view { padding: 12px; overflow-x: auto; text-align: center; background: var(--bg); }
+.md .mermaid-view svg { max-width: 100%; height: auto; }
+.md .mermaid-view.mermaid-error { text-align: left; color: var(--muted); font-size: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
