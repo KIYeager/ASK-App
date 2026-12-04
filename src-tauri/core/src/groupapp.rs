@@ -1,4 +1,4 @@
-//! Aufrufe der Oberfläche für Kanäle (ENTSCHEIDE E109, E128; im Code weiter «groups»): `groups:*`. Die Kanäle selbst
+//! Aufrufe der Oberfläche für Kanäle (ENTSCHEIDE E109, E129; im Code weiter «groups»): `groups:*`. Die Kanäle selbst
 //! liegen in ASK (groups.rs);
 //! hier entstehen der Ordner der Gruppe, das gemeinsame Dokument und die Antworten von ASK auf `@ASK`.
 
@@ -252,7 +252,7 @@ impl App {
                     Err(e) => fail(e.to_string()),
                 }
             }
-            // Kanal löschen (E128): erst fragen, dann in ASK löschen; der Ordner auf dem Laptop bleibt, er fällt nur
+            // Kanal löschen (E129): erst fragen, dann in ASK löschen; der Ordner auf dem Laptop bleibt, er fällt nur
             // aus der Liste der App (wie «Aus der Liste entfernen» bei Projekten)
             "groups:delete" => {
                 let id = s(a, 0);

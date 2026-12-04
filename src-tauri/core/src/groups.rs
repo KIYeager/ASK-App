@@ -1,4 +1,4 @@
-//! Kanäle (ENTSCHEIDE E109, so heissen sie seit E128 auch in der App wie in Open WebUI): Gruppenchats sind die
+//! Kanäle (ENTSCHEIDE E109, so heissen sie seit E129 auch in der App wie in Open WebUI): Gruppenchats sind die
 //! Gruppenkanäle von Open WebUI (`type: "group"`), damit sie in
 //! der App, im Browser bei ASK und auf dem Handy dieselben sind. Mitglieder lädt man per Name ein. Neue Nachrichten holt
 //! die App alle paar Sekunden ab (`/api/v1/channels/{id}/messages`), ohne eigene Verbindung für Ereignisse.
@@ -161,7 +161,7 @@ impl Groups {
         Ok(list.iter().map(|u| json!({ "id": str_of(u, "id"), "name": str_of(u, "name"), "aktiv": truthy(&u["is_active"]) })).collect())
     }
 
-    /// Kanal löschen (ENTSCHEIDE E128), mit allen Nachrichten, für alle Mitglieder. Open WebUI erlaubt das nur der
+    /// Kanal löschen (ENTSCHEIDE E129), mit allen Nachrichten, für alle Mitglieder. Open WebUI erlaubt das nur der
     /// Person, die ihn erstellt hat, und Admins. Gibt es ihn schon nicht mehr (404), ist das Ziel erreicht.
     pub async fn delete(&self, id: &str) -> Result<()> {
         let opts = RequestOptions::default().with_method(reqwest::Method::DELETE);
@@ -489,7 +489,7 @@ mod tests {
         assert!(!merge_logs(&mut mine, longer.as_object().unwrap()), "nichts Neues");
     }
 
-    /// Kanal löschen (E128): nur wer ihn erstellt hat; schon weg gilt als gelöscht
+    /// Kanal löschen (E129): nur wer ihn erstellt hat; schon weg gilt als gelöscht
     #[tokio::test]
     async fn kanal_loeschen() {
         use crate::askapi::test_http::{serve, Resp};

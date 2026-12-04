@@ -104,7 +104,7 @@ export function install() {
   sharedMenu: (id) => call('shared:menu', id),
   onSharedColor: on('shared:color'),
   groupsCreate: (name, userIds) => call('groups:create', name, userIds),
-  // Kanal löschen (E128), mit Rückfrage im Kern
+  // Kanal löschen (E129), mit Rückfrage im Kern
   groupsDelete: (id) => call('groups:delete', id),
   groupsOpen: (id) => call('groups:open', id),
   groupsMessages: (id) => call('groups:messages', id),
@@ -263,6 +263,8 @@ export function install() {
   winClose: () => call('win:close'),
   winDrag: () => fire('win:drag'),
   winState: () => call('win:state'),
+  // Tastaturfokus in die Oberfläche (E128), z. B. nach dem Start
+  winFocusUi: () => fire('win:focus-ui'),
   onWinState: on('win:state'),
 };
 }

@@ -208,7 +208,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 
 ## 8b. Kanäle (früher «Gruppen»)
 
-- Links «Kanäle»: Gruppenchats = Kanäle von ASK (Open WebUI), auch im Browser und am Handy, dort ebenfalls unter «Kanäle». Bis Version 0.5.1-beta.15 hiessen sie in der App «Gruppen»; fragt jemand nach «Gruppen», sind die Kanäle gemeint. «+» erstellt einen (Name, Mitglieder per Namen suchen); «Mitglieder» lädt weitere ein (nur wer ihn erstellt hat). Neue Nachrichten alle 3 s; Zahl = ungelesen.
+- Links «Kanäle»: Gruppenchats = Kanäle von ASK (Open WebUI), auch im Browser und am Handy, dort ebenfalls unter «Kanäle». Bis Version 0.5.1-beta.16 hiessen sie in der App «Gruppen»; fragt jemand nach «Gruppen», sind die Kanäle gemeint. «+» erstellt einen (Name, Mitglieder per Namen suchen); «Mitglieder» lädt weitere ein (nur wer ihn erstellt hat). Neue Nachrichten alle 3 s; Zahl = ungelesen.
 - Löschen: Papierkorb oben im Kanal oder Rechtsklick auf den Kanal links → «Kanal löschen …» → «Ja». Nur wer den Kanal erstellt hat (Admins im Browser). Weg für alle, mit allen Nachrichten, nicht rückgängig; das gemeinsame Dokument bleibt als Notiz in ASK, der Ordner auf dem Laptop bleibt. Bei anderen steht im Menü «Löschen darf nur, wer ihn erstellt hat».
 - Gemeinsames Dokument: eine Note in ASK, für alle Mitglieder freigegeben; in der App rechts im Reiter «Docs», alle schreiben gleichzeitig (absatzweise zusammengeführt, ca. 2 s). Im Browser lesen, ändern in der App. Bilder im Dokument eines Kanals gehen noch nicht.
 - Modell für ASK im Kanal: oben im Kanal «ASK: …» (Standard «Wie in der App»).

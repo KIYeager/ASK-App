@@ -685,7 +685,7 @@ const extensionsApi = {
   ] }; },
   catalogInstall: async () => { await wait(400); return { ok: true, kind: 'skill' }; },
   catalogLink: async (url) => (/github\.com|\//.test(url) ? { ok: true, kind: 'skill', skill: { slug: 'neu' } } : { ok: false, reason: 'Das ist kein GitHub-Repository. Beispiel: anthropics/skills' }),
-  winMinimize: async () => {}, winMaximize: async () => {}, winClose: async () => {}, winDrag: () => {}, winState: async () => ({ maximized: false }), onWinState: on('win:state'),
+  winMinimize: async () => {}, winMaximize: async () => {}, winClose: async () => {}, winDrag: () => {}, winState: async () => ({ maximized: false }), winFocusUi: () => record('winFocusUi'), onWinState: on('win:state'),
 };
 
 
@@ -806,7 +806,7 @@ let groups = params.get('erst') ? [] : [
   { id: 'g2', name: 'Lerngruppe Mathe', unread: 0, last: Date.now() - 2 * 86400000, owner: 'u-noah', members: [ME, 'u-noah'],
     messages: [{ id: 'gn1', user: 'u-noah', name: 'Noah Frei', text: 'Morgen 14 Uhr in der Bibliothek?', time: Date.now() - 2 * 86400000 }] },
 ];
-// Für Klicktests (E128): jemand anderes löscht einen Kanal; die Liste kommt neu wie nach 30 Sekunden
+// Für Klicktests (E129): jemand anderes löscht einen Kanal; die Liste kommt neu wie nach 30 Sekunden
 window.__mockKanalWeg = (id) => { groups = groups.filter((g) => g.id !== id); emit('groups:changed', { id }); };
 const groupOut = (g) => ({ id: g.id, name: g.name, unread: g.unread, last: g.last, owner: g.owner, mine: g.owner === ME, folder: `C:\\Users\\lernende\\ASK-Projekte\\Gruppen\\${g.name}` });
 // Geteilte Ordner von ASK (E118): wie die Seitenleiste von Open WebUI, nur lesen
@@ -902,7 +902,7 @@ const groupsApi = {
     emit('groups:changed', { id: g.id });
     return { ok: true, group: groupOut(g), folder: FOLDER, doc: groupDoc };
   },
-  // Kanal löschen (E128) wie im Kern: Rückfrage mit «Nein» vorgewählt, nur wer ihn erstellt hat
+  // Kanal löschen (E129) wie im Kern: Rückfrage mit «Nein» vorgewählt, nur wer ihn erstellt hat
   groupsDelete: async (id) => {
     record('groupsDelete', id);
     const g = groups.find((x) => x.id === id);

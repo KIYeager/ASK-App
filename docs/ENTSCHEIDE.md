@@ -1631,6 +1631,8 @@ Tests: `memorytools.rs` (bestätigt, abgelehnt, ohne Rückfrage, heikle Einstell
 
 Tests: `winplace.rs` (erster Start gross, 125 % und klein; gespeichert auf dem zweiten Bildschirm; Bildschirm fehlt; ausserhalb; maximiert), `tests/typetofocus.test.js`. Unter Windows offen: Prüfliste Tauri, Punkt 16.
 
+Nachtrag (E128): Sofort tippen ging nach dem Start weiterhin nicht; zwei weitere Ursachen sind behoben.
+
 **Nachtrag (E120): Bildschirm beim Maximieren.** Ein maximiertes Fenster auf dem zweiten Bildschirm kam auf dem Laptop wieder. Gespeichert wurde nur die normale Lage, und die blieb auf dem alten Bildschirm, wenn man das Fenster maximiert verschob (Win+Shift+Pfeil, Ziehen an der Titelzeile). Jetzt speichert `save_place` immer auch den Bildschirm (`monitor`: obere linke Ecke seines Platzes über der Taskleiste), auch maximiert. `place` setzt ein maximiertes Fenster auf diesen Bildschirm, solange es ihn gibt; liegt die normale Lage nicht darauf, steht sie für «Wiederherstellen» mittig auf ihm. Beim Start setzt die Hülle zuerst die Position, dann die Grösse, damit Windows bei unterschiedlicher Skalierung richtig rechnet. Alte Einstellungen ohne `monitor` gelten weiter. Test: `winplace.rs`; unter Windows Prüfliste Tauri, Punkt 17.
 
 
@@ -1866,7 +1868,18 @@ Tests: `settings.rs` (`farbe_geteilter_ordner`: fest aus der Id, nie Grau, gewä
 
 Tests: `memorytools.rs` (`weitere_einstellungen_mit_standardwerten_und_warnungen`, `jede_einstellung_der_liste_ist_umgesetzt_und_beschrieben`), `github.rs` (`konto_entfernt_konten_trotzdem_sichtbar_und_verbindung_trennen`), `tests/ui/git.test.mjs` (Dialog und Reiter mit fehlendem Konto, «Nein» und «Ja», danach mit GitHub verbinden; Attrappe `?github=fehlt`).
 
-## E128 «Kanäle» statt «Gruppen», Kanäle löschen
+## E128 Sofort tippen nach dem Start, zweiter Anlauf
+
+Wunsch: Nach dem Start von ASK direkt ins Eingabefeld tippen können, ohne hineinzuklicken. Bei neuen Chats ging es, beim Start nicht, trotz E115.
+
+Zwei Ursachen:
+- **Fokus in einer versteckten Webansicht.** wry, die Bibliothek unter Tauri, gibt jeder neu angelegten Webansicht den Tastaturfokus (`focused` ist standardmässig an, `MoveFocus` beim Anlegen). ASK legt gleich nach der Oberfläche die versteckte Ansicht für die ASK-Seite an, später bei Bedarf den Browser der App. Beide nahmen der Oberfläche so den Fokus weg. Sie werden jetzt mit `.focused(false)` angelegt, wie schon die Fenster in `pages.rs`.
+- **Eingabefeld noch nicht gezeichnet.** Am Ende des Ladens rief die Oberfläche `composer.focus()` auf. Kamen die Antworten schnell, hatte React das Eingabefeld da noch nicht gezeichnet, und der Aufruf tat still nichts. Jetzt setzt ein Effekt den Fokus, sobald der Zustand das erste Mal da ist; Effekte laufen erst nach dem Zeichnen. Danach bittet die Oberfläche die Hülle mit `win:focus-ui` um den Tastaturfokus von Windows. Die Hülle gibt ihn nur, wenn das Fenster sichtbar und vorne ist; sonst holte ein langsamer Start ASK vor ein anderes Programm.
+- Kommt das Fenster später nach vorne (Start im Hintergrund, E96) und ist nichts gewählt, geht der Fokus ebenfalls ins Eingabefeld. Ein Dialog, die Einführung oder ein anderes gewähltes Feld behalten ihn.
+
+Tests: `tests/ui/focus.test.mjs` (nach dem Start ist das Eingabefeld gewählt, die Hülle wird gefragt, Tippen landet im Feld; Fokus zurück beim Nach-vorne-Kommen, ein anderes Feld behält ihn). Den Fokus von Windows prüft nur die Prüfliste Tauri, Punkt 16.
+
+## E129 «Kanäle» statt «Gruppen», Kanäle löschen
 
 Wunsch: Kanäle sollen sich löschen lassen, und sie sollen in der App heissen wie in Open WebUI.
 

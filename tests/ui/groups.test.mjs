@@ -1,4 +1,4 @@
-// Klicktests für Kanäle (ENTSCHEIDE E109, E128; früher «Gruppen») in der Attrappe. Aufruf: npm run test:ui
+// Klicktests für Kanäle (ENTSCHEIDE E109, E129; früher «Gruppen») in der Attrappe. Aufruf: npm run test:ui
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from './harness.mjs';
@@ -95,7 +95,7 @@ test('Jede Gruppe hat ihren eigenen Entwurf; ein anderes Projekt schliesst die G
   assert.deepEqual(page.errors, []);
 });
 
-test('Kanäle (E128): heissen wie in Open WebUI; löschen nur, wer den Kanal erstellt hat, mit Rückfrage', async () => {
+test('Kanäle (E129): heissen wie in Open WebUI; löschen nur, wer den Kanal erstellt hat, mit Rückfrage', async () => {
   const page = await h.page();
   await page.waitForSelector('.team-item');
   assert.equal((await page.textContent('.chat-group.teams .side-label span')).trim(), 'Kanäle');
@@ -130,7 +130,7 @@ test('Kanäle (E128): heissen wie in Open WebUI; löschen nur, wer den Kanal ers
   assert.deepEqual(page.errors, []);
 });
 
-test('Kanal von jemand anderem gelöscht (E128): offene Ansicht schliesst sich mit Meldung', async () => {
+test('Kanal von jemand anderem gelöscht (E129): offene Ansicht schliesst sich mit Meldung', async () => {
   const page = await h.page();
   await page.click('.team-item:has-text("Lerngruppe Mathe")');
   await page.waitForSelector('.group-view[data-group="g2"]');

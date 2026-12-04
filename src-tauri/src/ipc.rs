@@ -26,6 +26,7 @@ pub async fn ipc(channel: String, args: Vec<Value>) -> Result<Value, String> {
         "win:close" => { if let Some(w) = v.window() { let _ = w.close(); } }
         "win:drag" => { if let Some(w) = v.window() { let _ = w.start_dragging(); } }
         "win:state" => return Ok(views::window_state(v)),
+        "win:focus-ui" => { if let Some(w) = v.window() { views::focus_ui(&w); } }
         "ask:reload" => {
             let url = ask_core::settings::get("askUrl").as_str().unwrap_or("").to_string();
             if let Some(wv) = v.webview(views::ASK) {
