@@ -198,6 +198,28 @@ test('Einstellungen: Akzentfarbe, Schrift und Breite wirken sofort', async () =>
   assert.equal(await until(() => page.evaluate(() => document.documentElement.dataset.font === 'gross' && 'gross')), 'gross');
 });
 
+test('Skills: Grenze für Skills von ASK abschaltbar, Standard an (E123)', async () => {
+  const page = await h.page();
+  await page.keyboard.press('Control+,');
+  await page.waitForSelector('#dlg-settings');
+  await page.click('.settings-nav >> text=Skills');
+  const toggle = page.locator('#pref-skill-limit');
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'Standard an');
+  // unter «Eigene Skills», vor «Mitgeliefert» (nicht hinter den Katalogen)
+  const order = await page.evaluate(() => [...document.querySelectorAll('.settings-pane h3, .settings-pane #pref-skill-limit')]
+    .map((e) => (e.id ? 'schalter' : e.textContent)).slice(0, 3));
+  assert.deepEqual(order, ['Eigene Skills', 'schalter', 'Mitgeliefert']);
+  assert.equal(await page.locator('.settings-pane #pref-skill-limit').count(), 1, 'nur einmal');
+  await toggle.click();
+  assert.deepEqual(await until(() => page.calls('setSettings').then((c) => c.find((a) => 'skillLimit' in a[0])?.[0])), { skillLimit: false });
+  assert.equal(await until(() => toggle.getAttribute('aria-checked').then((v) => v === 'false' && v)), 'false');
+  // Die Suche findet den Schalter
+  await page.fill('.settings-search input', '3000');
+  await page.waitForSelector('.settings-pane .s-title:text("Skills von ASK kurz halten")');
+  assert.deepEqual(page.errors, []);
+});
+
 test('Keine Mods mehr: Profilmenü, Einstellungen und Befehle (E121)', async () => {
   const page = await h.page();
   await page.click('#account-btn');

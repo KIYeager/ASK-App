@@ -15,7 +15,7 @@
 
 use crate::host::{ConfirmFn, ConfirmOptions};
 use crate::memory::{is_sensitive, Memory, NewItem};
-use crate::skills::{check_name, slugify, SaveOptions, SkillInput, Skills};
+use crate::skills::{check_name, slugify, SaveOptions, SkillInput, Skills, MAX_FILE};
 use crate::util::{char_len, js_string, str_of, take_chars, truthy};
 use anyhow::{bail, Result};
 use futures::future::BoxFuture;
@@ -24,7 +24,8 @@ use std::sync::Arc;
 
 pub const MEMORY_TOOLS: [&str; 2] = ["merken", "vergessen"];
 
-/// So lang darf eine Anleitung sein, die das Modell anlegt (ganz in der Rückfrage)
+/// So lang darf eine Anleitung sein, die das Modell anlegt (ganz in der Rückfrage).
+/// Die Person kann die Grenze in den Einstellungen ausschalten (`skillLimit`); dann gilt nur `skills::MAX_FILE`.
 pub const SKILL_SHOWN: usize = 3000;
 
 /// `ctx.knowledge = { memory, skills, memoryOn(), changed() }`
@@ -38,6 +39,8 @@ pub struct KnowledgeCtx {
     pub catalog_sources: Option<Arc<dyn Fn() -> Vec<String> + Send + Sync>>,
     /// Ist das Gedächtnis in den Einstellungen eingeschaltet? Fehlt die Funktion, gilt es als eingeschaltet.
     pub memory_on: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Gilt die Grenze von `SKILL_SHOWN` für skill_erstellen (Einstellung `skillLimit`)? Fehlt die Funktion, gilt sie.
+    pub skill_limit_on: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Wird nach jeder Änderung aufgerufen (die Oberfläche lädt dann neu)
     pub changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Einstellungen der App für einstellung_aendern (ENTSCHEIDE E114); fehlt es, gibt es das Werkzeug nicht
@@ -583,18 +586,25 @@ async fn skill_erstellen(a: &Value, ctx: &MemoryToolCtx) -> Result<ToolOutput> {
     }
     let exists = skills.own(&slug).is_some();
     // Die Person sieht vor dem Speichern die ganze Anleitung: Was danach in jedem passenden Auftrag gilt,
-    // darf nicht hinter einem «…» stehen. Längere Skills legt die Person selbst in den Einstellungen an.
+    // darf nicht hinter einem «…» stehen. Darum legt das Modell höchstens SKILL_SHOWN Zeichen an, ausser die
+    // Person hat die Grenze ausgeschaltet; die Rückfrage zeigt dann auch eine lange Anleitung ganz.
     let anleitung = field(a, "anleitung");
-    if char_len(&anleitung) > SKILL_SHOWN {
+    let limit_on = ctx.knowledge.as_ref().and_then(|k| k.skill_limit_on.as_ref()).is_none_or(|f| f());
+    if limit_on && char_len(&anleitung) > SKILL_SHOWN {
         return Ok(ToolOutput::new(
             false,
             format!(
                 "Die Anleitung hat {} Zeichen; höchstens {SKILL_SHOWN} gehen, damit die Person sie vor dem Speichern ganz lesen kann. \
-Fasse sie kürzer, oder die Person legt den Skill in den Einstellungen unter «Skills» selbst an.",
+Fasse sie kürzer. Sonst schaltet die Person in den Einstellungen unter «Skills» den Schalter «Skills von ASK kurz halten» aus \
+oder legt den Skill dort selbst an.",
                 char_len(&anleitung)
             ),
             "zu lang",
         ));
+    }
+    // Ohne Grenze gilt die Grösse einer Skill-Datei; schon vor der Rückfrage prüfen, damit ein Ja nicht ins Leere geht
+    if anleitung.len() > MAX_FILE {
+        return Ok(ToolOutput::new(false, "Die Anleitung ist grösser als 100 KB. Fasse sie kürzer.".into(), "zu gross"));
     }
     let ok = match &ctx.confirm {
         Some(confirm) => {
@@ -658,6 +668,7 @@ mod tests {
                 app_settings: None,
                 planning: None,
                 memory_on: Some(Arc::new(move || on2.load(Ordering::SeqCst))),
+                skill_limit_on: None,
                 changed: Some(Arc::new(move || { ch2.fetch_add(1, Ordering::SeqCst); })),
             }),
             confirm: None,
@@ -727,7 +738,46 @@ mod tests {
         let count = asked.lock().len();
         r = run_tool("skill_erstellen", json!({ "name": "zulang", "beschreibung": "x", "anleitung": "y".repeat(3001) }), &ctx).await;
         assert!(!r.ok);
+        assert!(r.output.contains("Skills von ASK kurz halten"), "nennt den Schalter: {}", r.output);
         assert_eq!(asked.lock().len(), count, "gar nicht erst gefragt");
+    }
+
+    #[tokio::test]
+    async fn skill_erstellen_ohne_grenze_wenn_die_person_sie_ausschaltet() {
+        let dir = tempfile::tempdir().unwrap();
+        let skills = Arc::new(Skills::new(dir.path()));
+        let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let asked2 = asked.clone();
+        let confirm: ConfirmFn = Arc::new(move |_m, d, _o| {
+            asked2.lock().push(d);
+            Box::pin(async { Confirmed { ok: true, checked: false } })
+        });
+        let limit = Arc::new(AtomicBool::new(true));
+        let limit2 = limit.clone();
+        let ctx = MemoryToolCtx {
+            knowledge: Some(KnowledgeCtx {
+                skills: Some(skills.clone()),
+                skill_limit_on: Some(Arc::new(move || limit2.load(Ordering::SeqCst))),
+                ..Default::default()
+            }),
+            confirm: Some(confirm),
+            ..Default::default()
+        };
+        let long = format!("Anfang\n{}\nENDE", "x".repeat(SKILL_SHOWN * 3));
+        let args = json!({ "name": "lang", "beschreibung": "Langer Skill", "anleitung": long });
+        let mut r = run_tool("skill_erstellen", args.clone(), &ctx).await;
+        assert!(!r.ok, "Grenze an: abgelehnt");
+        assert!(asked.lock().is_empty());
+        limit.store(false, Ordering::SeqCst);
+        r = run_tool("skill_erstellen", args, &ctx).await;
+        assert!(r.ok, "{}", r.output);
+        assert!(asked.lock()[0].contains("ENDE"), "ganze Anleitung in der Rückfrage");
+        assert!(skills.get("lang").unwrap().body.ends_with("ENDE"), "ganz gespeichert");
+        // Auch ohne Grenze nicht grösser als eine Skill-Datei, und das vor der Rückfrage
+        r = run_tool("skill_erstellen", json!({ "name": "riesig", "beschreibung": "x", "anleitung": "y".repeat(MAX_FILE + 1) }), &ctx).await;
+        assert!(!r.ok);
+        assert!(r.output.contains("100 KB"));
+        assert_eq!(asked.lock().len(), 1, "gar nicht erst gefragt");
     }
 
     /// Einstellungen der App zum Testen: Werte in einer Tabelle, ausgeführte Befehle in einer Liste (E114)

@@ -189,6 +189,7 @@ impl Knowledge {
     /// Für agent.js (Werkzeuge merken, vergessen, skill_lesen, skill_erstellen)
     pub fn for_agent(&self) -> KnowledgeCtx {
         let cfg = self.cfg.clone();
+        let settings = self.cfg.settings.clone();
         let send = self.cfg.send.clone();
         KnowledgeCtx {
             memory: Some(self.memory.clone()),
@@ -196,6 +197,8 @@ impl Knowledge {
             catalog: self.cfg.catalog.clone(),
             catalog_sources: Some(self.cfg.catalog_sources.clone()),
             memory_on: Some(Arc::new(move || memory_on(&cfg))),
+            // Grenze für skill_erstellen (memorytools::SKILL_SHOWN), Standard an
+            skill_limit_on: Some(Arc::new(move || settings.get("skillLimit") != Value::Bool(false))),
             changed: Some(Arc::new(move || send("memory:changed", json!({})))),
             app_settings: None, // setzt die App (einstellung_aendern, E114)
             planning: None,     // setzt die App (plantools, E120)
