@@ -12,7 +12,8 @@ const toggled = (set, key) => { const n = new Set(set); if (n.has(key)) n.delete
 // Linke Leiste: oben die Chats ohne Projekt (ENTSCHEIDE E78), darunter die Projekte (ein Projekt = ein Arbeitsordner) mit ihren Chats
 export default function Sidebar({ groups, chatId, running, runningChats = [], query, setQuery, renaming, onRenameDone, onNewChat, onOpenChat, onDeleteChat,
   onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false,
-  teams = [], activeTeam = null, onOpenTeam, onNewTeam, shared = [], activeShared = null, onOpenShared, onSharedChanged, notice }) {
+  teams = [], activeTeam = null, onOpenTeam, onNewTeam, shared = [], activeShared = null, onOpenShared, onSharedChanged, notice,
+  activeSharedFolder = null, onOpenSharedFolder }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   // Neue Seitenleiste (ENTSCHEIDE E124): nur das aktuelle Projekt ist offen, andere öffnet man von Hand (openProjects);
   // Angeheftet und Projekte lassen sich als Ganzes einklappen (shut)
@@ -80,7 +81,8 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
     ];
   };
   const isBusy = (id) => runningChats.some((r) => r.id === id);
-  const moveTargets = (from) => groups.filter((g) => !g.missing && g.folder.toLowerCase() !== String(from).toLowerCase());
+  // Nicht in einen geteilten Ordner (E125): Dort legt man Chats in der Übersicht des Ordners an
+  const moveTargets = (from) => groups.filter((g) => !g.missing && !g.shared && g.folder.toLowerCase() !== String(from).toLowerCase());
   const moveChat = async (from, id, to) => {
     let res;
     try { res = await api().chatMove(from, id, to); } catch (err) { res = { ok: false, reason: err?.message || String(err) }; }
@@ -98,7 +100,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   const freeGroup = codeView ? null : groups.map(ofView).find((g) => g.free);
   // Ordner von Gruppen (E109) stehen unter «Gruppen», nicht bei den Projekten
   const teamFolders = new Set((state.projects || []).filter((p) => p.gruppe).map((p) => String(p.folder).toLowerCase()));
-  const projectGroups = groups.filter((g) => !g.free && !teamFolders.has(String(g.folder).toLowerCase())).map(ofView);
+  const projectGroups = groups.filter((g) => !g.free && !g.shared && !teamFolders.has(String(g.folder).toLowerCase())).map(ofView);
   const shownTeams = q ? teams.filter((t) => t.name.toLowerCase().includes(q)) : teams;
   const busyIn = (g) => runningChats.some((r) => r.folder && r.folder.toLowerCase() === g.folder.toLowerCase());
   // Chats einer Gruppe: der sichtbare, noch leere Chat steht als «Neuer Chat» zuoberst; die Suche filtert nach Titel
@@ -120,7 +122,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   const projectCollapsed = (g) => (q ? false : modern && !g.current ? !openProjects.has(g.folder) : collapsed.has(g.folder));
   const toggleProject = (g) => { if (modern && !g.current) setOpenProjects((s) => toggled(s, g.folder)); else toggle(g.folder); };
   const chatRow = (g, c, { swatch = false } = {}) => {
-    const active = !activeTeam && !activeShared && g.current && c.id === chatId; // offene Gruppe (E109) oder geteilter Chat (E118): kein Chat aktiv
+    const active = !activeTeam && !activeShared && !activeSharedFolder && g.current && c.id === chatId; // offene Gruppe (E109), geteilter Chat (E118) oder Ordner (E125): kein Chat aktiv
     if (renamingChat && renamingChat.folder === g.folder && renamingChat.id === c.id) {
       return (
         <li key={c.id} className="chat-item renaming">
@@ -207,7 +209,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
       <ul className="chat-items">
         {shownTeams.map((t) => {
           // Chats im Ordner der Gruppe (z. B. «Gruppe: …» mit der Arbeit von ASK) unter der offenen Gruppe (E111)
-          const g = t.folder ? groups.find((x) => !x.free && String(x.folder).toLowerCase() === String(t.folder).toLowerCase()) : null;
+          const g = t.folder ? groups.find((x) => !x.free && !x.shared && String(x.folder).toLowerCase() === String(t.folder).toLowerCase()) : null;
           const chats = g && (g.current || activeTeam === t.id) ? chatsOf(ofView(g)) : [];
           return [
             <li key={t.id} className={`chat-item team-item${activeTeam === t.id ? ' active' : ''}`} aria-current={activeTeam === t.id ? 'true' : undefined} data-team={t.id}
@@ -227,7 +229,10 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
     </section>
   ) : null;
   // Geteilte Ordner von ASK (E118), nur im normalen ASK
-  const sharedBlock = !codeView ? <SharedSection key="shared" folders={shared} activeChat={activeShared} query={query} onOpen={onOpenShared} onChanged={onSharedChanged} notice={notice} /> : null;
+  // Eigene Chats in geteilten Ordnern (E125) stehen dort, mit der neuen Seitenleiste öffnet der Name die Übersicht
+  const sharedBlock = !codeView ? <SharedSection key="shared" folders={shared} activeChat={activeShared} query={query} onOpen={onOpenShared} onChanged={onSharedChanged} notice={notice}
+    modern={modern} local={groups.filter((g) => g.shared)} me={state.ask?.user || ''} chatId={chatId} chatActive={!activeTeam && !activeShared && !activeSharedFolder}
+    activeFolder={activeSharedFolder} onOpenFolder={onOpenSharedFolder} onOpenLocal={onOpenChat} /> : null;
   const projectsShut = modern && !q && shut.has('projects');
   const projectsBlock = (
     <div key="projects" className={`projects-block${projectsShut ? ' collapsed' : ''}`}>

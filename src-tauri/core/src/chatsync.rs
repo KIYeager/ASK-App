@@ -50,12 +50,15 @@ const MAX_GONE: usize = 500;
 /// Eine Anfrage an ASK darf höchstens so lange dauern; sonst hinge der ganze Abgleich an einer stillen Verbindung
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Ein Ort mit Chats: Chats ohne Projekt (name None) oder ein Projekt
-#[derive(Clone, Debug)]
+/// Ein Ort mit Chats: Chats ohne Projekt (name None), ein Projekt oder ein geteilter Ordner (remote)
+#[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub folder: String,
     /// Name des Projekts = Name des Ordners in ASK; None: Chats ohne Projekt
     pub project: Option<String>,
+    /// Fester Ordner in ASK (Kennung), unabhängig vom Namen: ein geteilter Ordner (ENTSCHEIDE E125). Die App legt
+    /// ihn nie an; dort stehen nur die eigenen Chats der Person.
+    pub remote: Option<String>,
 }
 
 /// Arbeitet gerade ein Auftrag in diesem Chat? (Ordner, Chat)
@@ -112,6 +115,11 @@ fn read_book(folder: &str) -> Book {
     })).filter(|(_, l)| !l.remote.is_empty()).collect()).unwrap_or_default();
     let gone = v[GONE_KEY].as_array().map(|a| a.iter().map(js_string).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
     Book { links, gone, account: str_of(&v, ACCOUNT_KEY) }
+}
+
+/// Chats eines Orts mit ihrer Kennung in ASK (lokal → ASK), für die Anzeige im geteilten Ordner (E125)
+pub fn remote_ids(folder: &str) -> HashMap<String, String> {
+    read_links(folder).into_iter().map(|(k, l)| (k, l.remote)).collect()
 }
 
 fn read_links(folder: &str) -> HashMap<String, Link> {
@@ -620,6 +628,9 @@ impl ChatSync {
 
     /// Ordner in ASK für ein Projekt (anlegen, wenn nötig); None: Chats ohne Projekt oder Ordner geht nicht
     async fn folder_for(&self, scope: &Scope, create: bool) -> Option<String> {
+        if let Some(id) = &scope.remote {
+            return Some(id.clone());
+        }
         let name = scope.project.clone()?;
         if let Some(id) = self.folders.lock().get(&name).cloned() {
             return Some(id);
@@ -637,14 +648,25 @@ impl ChatSync {
     /// den Ordner des Projekts nicht (Projekt umbenannt, Ordner in ASK umbenannt oder gelöscht), ist sie es nicht: Die
     /// Chats des Projekts liegen dann woanders in ASK und sind nicht gelöscht.
     async fn remote_list(&self, scope: &Scope) -> Result<(Vec<(String, String, i64)>, bool)> {
-        let (base, size) = match &scope.project {
+        let (base, size) = match (&scope.remote, &scope.project) {
+            // Geteilter Ordner: die eigenen Chats darin. Geht die Liste nicht (Ordner gelöscht, nicht mehr geteilt),
+            // gilt sie als unvollständig: Dann kommt lokal nichts in den Papierkorb, und die anderen Orte gehen weiter.
+            (Some(id), _) => {
+                let base = format!("/api/v1/chats/folder/{}/list?page=", enc(id));
+                return Ok(self.list_pages(&base, 10).await.unwrap_or((Vec::new(), false)));
+            }
             // Angeheftete Chats lässt Open WebUI ohne diese Angabe weg
-            None => ("/api/v1/chats/list?include_pinned=true&page=".to_string(), 60),
-            Some(_) => match self.folder_for(scope, false).await {
+            (None, None) => ("/api/v1/chats/list?include_pinned=true&page=".to_string(), 60),
+            (None, Some(_)) => match self.folder_for(scope, false).await {
                 Some(f) => (format!("/api/v1/chats/folder/{}/list?page=", enc(&f)), 10),
                 None => return Ok((Vec::new(), false)),
             },
         };
+        self.list_pages(&base, size).await
+    }
+
+    /// Alle Seiten einer Liste von ASK; true im zweiten Teil: vollständig
+    async fn list_pages(&self, base: &str, size: usize) -> Result<(Vec<(String, String, i64)>, bool)> {
         let mut out = Vec::new();
         for page in 1..=MAX_PAGES {
             let list = self.json(&format!("{base}{page}"), RequestOptions::default()).await?;

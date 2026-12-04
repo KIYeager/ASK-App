@@ -27,9 +27,9 @@ export function fuzzyScore(query, text) {
 export function switcherItems(groups, query, limit = 30) {
   const items = [];
   for (const g of groups || []) {
-    if (!g.free && !g.missing) items.push({ kind: 'project', folder: g.folder, title: g.name, sub: 'Projekt', color: g.color });
+    if (!g.free && !g.shared && !g.missing) items.push({ kind: 'project', folder: g.folder, title: g.name, sub: 'Projekt', color: g.color });
     for (const c of g.chats || []) {
-      items.push({ kind: 'chat', folder: g.folder, id: c.id, title: c.title, sub: g.free ? 'Chats' : g.name, archived: !!c.archived, updated: c.updated || 0 });
+      items.push({ kind: 'chat', folder: g.folder, id: c.id, title: c.title, sub: g.shared ? `Geteilt · ${g.name}` : g.free ? 'Chats' : g.name, archived: !!c.archived, updated: c.updated || 0 });
     }
   }
   if (!String(query || '').trim()) {

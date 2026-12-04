@@ -23,7 +23,7 @@ let state = {
   terminal: { state: 'läuft', folder: FOLDER, lowIntegrity: true }, ask: { state: 'angemeldet', user: 'Lea Muster' },
   models: [{ id: 'qwen3-coder', name: 'Qwen3 Coder' }, { id: 'gpt-oss', name: 'GPT-OSS 120B' }], model: 'qwen3-coder',
   contextSize: 250000, contextReserve: 30000,
-  webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: true, subagents: 3, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
+  webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: params.get('abgleich') !== 'aus', subagents: 3, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
   version: '0.2.3', update: { state: params.get('update') || 'verfügbar', current: '0.2.3', version: '0.2.4', percent: 42, countdown: 7, beta: false, enabled: true, portable: false, postponed: false },
   prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour'), view: params.get('ansicht') === 'code' ? 'code' : 'ask', // ?tour=1 zeigt die Einführung, ?ansicht=code öffnet ASK Code
     sidebarNew: params.get('leiste') === 'neu', tabs: params.get('tabs') !== 'aus' }, // ?leiste=neu: neue Seitenleiste (E124), ?tabs=aus: ohne Tabs
@@ -174,8 +174,15 @@ const chatOf = (id, folder = state.folder) => {
   if (!store.has(id)) store.set(id, { id, folder, items: id === 'c1' && !params.get('leer') ? [...saved] : id === 'f1' ? [...savedFree] : id === 'k1' ? [...savedCode] : [], running: false, started: 0, pending: [], waits: {}, stopped: false, code: id === 'k1' });
   return store.get(id);
 };
-const listed = (folder) => (folder === FREE ? freeChats : projects.find((x) => x.folder === folder)?.chats || []);
-const entryOf = (id) => [...freeChats, ...projects.flatMap((x) => x.chats)].find((x) => x.id === id);
+// Orte geteilter Ordner mit Chats aus der App (E125); ?geteilt=lokal: im Ordner «APP ASK» schon zwei eigene Chats
+const SHARED_BASE = 'C:\\Users\\lernende\\AppData\\Roaming\\ASK\\geteilt\\';
+const sharedPlaces = params.get('geteilt') === 'lokal' ? [{ id: 'sf2', folder: `${SHARED_BASE}sf2`, name: 'APP ASK', chats: [
+  { id: 'gl1', title: 'Budget 2027 fürs Kernteam', updated: Date.now() - 5 * 60000, count: 1 },
+  { id: 'gl2', title: 'Projektantrag', updated: Date.now() - 27 * 60000, count: 2, remote: 'sc1' },
+] }] : [];
+const placeOf = (folder) => sharedPlaces.find((p) => p.folder === folder);
+const listed = (folder) => (folder === FREE ? freeChats : placeOf(folder)?.chats || projects.find((x) => x.folder === folder)?.chats || []);
+const entryOf = (id) => [...freeChats, ...projects.flatMap((x) => x.chats), ...sharedPlaces.flatMap((x) => x.chats)].find((x) => x.id === id);
 const titleOf = (id) => entryOf(id)?.title || '';
 const runningList = () => [...store.values()].filter((c) => c.running).map((c) => ({ folder: c.folder, id: c.id, title: titleOf(c.id) }));
 const chatState = (c) => ({ id: c.id, title: titleOf(c.id), running: c.running, started: c.running ? c.started : 0, goal: null, pinned: !!entryOf(c.id)?.pinned,
@@ -184,7 +191,8 @@ const chatState = (c) => ({ id: c.id, title: titleOf(c.id), running: c.running, 
 // Sichtbaren Chat wechseln (wie show_agent im Hauptprozess)
 function show(id, folder) {
   const c = chatOf(id, folder);
-  state = { ...state, folder: c.folder, free: c.folder === FREE, terminal: { ...state.terminal, folder: c.folder }, chat: chatState(c) };
+  const place = placeOf(c.folder);
+  state = { ...state, folder: c.folder, free: c.folder === FREE || !!place, shared: place ? { id: place.id, name: place.name } : null, terminal: { ...state.terminal, folder: c.folder }, chat: chatState(c) };
   push();
   emit('chat:changed', state.chat);
 }
@@ -809,6 +817,17 @@ const sharedApi = {
     f.name = name; return { ok: true };
   },
   sharedChats: async (id) => { record('sharedChats', id); await wait(150); return { ok: true, chats: sharedChats[id] || [] }; },
+  // Neuer eigener Chat im geteilten Ordner (E125): Ort anlegen, leeren Chat zeigen
+  sharedNewChat: async (id) => {
+    record('sharedNewChat', id);
+    const f = sharedFolders.find((x) => x.id === id);
+    if (!f) return { ok: false, reason: 'Diesen Ordner gibt es nicht mehr, oder er ist nicht mehr mit dir geteilt.' };
+    if (!state.chatSync) return { ok: false, reason: 'Dafür muss «Chats in ASK speichern» an sein (Einstellungen → Chat): Sonst käme der Chat nie im geteilten Ordner an.' };
+    if (!f.write) return { ok: false, reason: 'In diesem Ordner darfst du nur lesen. Schreibrechte vergibt, wem der Ordner gehört.' };
+    if (!sharedPlaces.some((p) => p.id === id)) sharedPlaces.push({ id, folder: `${SHARED_BASE}${id}`, name: f.name, chats: [] });
+    show(`neu${Date.now()}`, `${SHARED_BASE}${id}`);
+    return { ok: true };
+  },
   sharedChat: async (id) => {
     const c = Object.values(sharedChats).flat().find((x) => x.id === id);
     if (!c) return { ok: false, reason: 'Diesen Chat gibt es in ASK nicht mehr.' };
@@ -1103,8 +1122,13 @@ export function install() {
     ...ghMock,
     chatNew: async (folder) => { show(`neu${Date.now()}`, folder || state.folder); return { ok: true }; },
     chatGroups: async () => [{ folder: FREE, name: 'Chats', color: '', free: true, missing: false, current: state.folder === FREE, chats: [...freeChats] },
-      ...projects.map((p) => ({ ...p, chats: [...p.chats], current: p.folder === state.folder }))],
-    chatOpen: async (folder, id) => { show(id, entryOf(id) ? (freeChats.some((x) => x.id === id) ? FREE : projects.find((p) => p.chats.some((x) => x.id === id)).folder) : folder); return { ok: true }; },
+      ...projects.map((p) => ({ ...p, chats: [...p.chats], current: p.folder === state.folder })),
+      ...sharedPlaces.map((p) => ({ folder: p.folder, name: p.name, color: '', shared: p.id, missing: false, current: p.folder === state.folder, chats: [...p.chats] }))],
+    chatOpen: async (folder, id) => {
+      record('chatOpen', folder, id);
+      const home = freeChats.some((x) => x.id === id) ? FREE : (projects.find((p) => p.chats.some((x) => x.id === id)) || sharedPlaces.find((p) => p.chats.some((x) => x.id === id)))?.folder;
+      show(id, home || folder); return { ok: true };
+    },
     chatDelete: async (_f, _id, title) => { emit('ui:ask', { id: Date.now(), type: 'question', buttons: ['Löschen', 'Abbrechen'], defaultId: 1, cancelId: 1, dangerId: 0,
       message: 'Chat löschen?', detail: `«${title}» wird aus ${FOLDER} entfernt. Die Dateien im Ordner bleiben.` }); return false; },
     chatTranscript: async () => { const c = chatOf(state.chat.id); await wait(Number(params.get('verzug')) || 0); return { ...chatState(c), items: [...c.items], pending: [...c.pending] }; },

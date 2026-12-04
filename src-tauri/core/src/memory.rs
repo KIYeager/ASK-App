@@ -778,7 +778,7 @@ pub async fn learn(p: LearnParams<'_>) -> Result<Option<Learned>> {
     let mut added = Vec::new();
     for n in &result.neu {
         // Ohne Projekt (auch in Chats ohne Projekt, E78) gibt es nichts, was nur für ein Projekt gilt
-        if n.bereich == "projekt" && (p.folder.is_empty() || crate::paths::is_free_dir(p.folder)) {
+        if n.bereich == "projekt" && (p.folder.is_empty() || crate::paths::is_chat_only(p.folder)) {
             continue;
         }
         let item = p.memory.add(NewItem {

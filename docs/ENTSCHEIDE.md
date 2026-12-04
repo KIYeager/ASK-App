@@ -1818,3 +1818,18 @@ Wunsch: Die Leiste links soll Projekte und Bereiche deutlicher trennen, und die 
 - Nicht über `einstellung_aendern` (E114): Es geht um Aussehen, das stellt die Person selbst ein.
 
 Tests: `tests/sidebar.test.js` (Tage, Zeit, Wochenbeginn, Winterzeit), `tests/ui/sidebar.test.mjs` (Schalter, Reihenfolge, Karten, Anheften, Tabs aus mit Ctrl+Tab und Ctrl+N).
+
+## E125 Übersicht geteilter Ordner und neue Chats darin
+
+Wunsch: In geteilten Ordnern soll man wie in Open WebUI auf einen Ordner klicken, eine Übersicht sehen und darin einen Chat anlegen können. Nur mit der neuen Seitenleiste (E124); die gewohnte Leiste bleibt, wie sie war (gleiche Pixel wie vorher, auch mit aufgeklappten Ordnern).
+
+- Klick auf den Namen öffnet die Übersicht (`SharedFolderView`) und klappt den Ordner auf; der Pfeil davor klappt nur auf und zu. Die Übersicht zeigt, wem der Ordner gehört und welches Recht man hat, oben «Neuer Chat in diesem Ordner», darunter die Unterordner und die Chats aller, neueste zuerst. Die Leiste klappt den offenen Ordner und seine Eltern selbst auf.
+- Ein neuer Chat läuft in der App, wie ein Chat ohne Projekt (gleiche Werkzeuge: antworten, Web, Bilder, keine Dateien ändern, kein Terminal, keine Projektanweisungen, keine Schnappschüsse). Gespeichert wird er über «Chats in ASK speichern» (E99) direkt im geteilten Ordner (`folder_id`), so lesen ihn alle mit, mit denen der Ordner geteilt ist.
+- Dafür braucht es Schreibrecht im Ordner (E119) und «Chats in ASK speichern». Fehlt das Recht, steht in der Übersicht «Hier darfst du nur lesen …»; ist der Abgleich aus, ein Hinweis mit «Einstellungen öffnen». Die App prüft beides beim Anlegen noch einmal und meldet den Grund in der Übersicht.
+- Jeder geteilte Ordner, in dem man in der App schreibt, bekommt einen eigenen Ort `geteilt/<id>` im Datenordner der App (`.ask/ordner.json` mit Id und Name). Der Ort gilt wie die Chats ohne Projekt als «nur Chat» (`paths::is_chat_only`). Für den Abgleich ist er ein eigener Bereich (`Scope.remote`): neue Chats gehen mit `POST /api/v1/chats/new` und `folder_id` hoch, die Liste kommt aus `GET /api/v1/chats/folder/{id}/list`. Antworten aus dem Browser kommen so auch in die App, wie bei Projekten.
+- Eigene Chats aus der App stehen im Ordner der Leiste und der Übersicht nur einmal (die Fassung von ASK mit gleicher Id fällt weg) und öffnen sich zum Weiterschreiben; Chats der anderen öffnen sich wie bisher zum Lesen (E118). Der offene, noch leere Chat steht als «Neuer Chat» dabei.
+- Weist ASK die Liste ab (Recht entzogen, Ordner weg), bleiben die Chats in der App, und der Abgleich der übrigen Bereiche läuft weiter.
+- Grenze: Auf einem anderen Gerät kommen die eigenen Chats eines geteilten Ordners erst in die App, wenn man dort im Ordner einmal einen Chat angelegt hat; bis dahin stehen sie wie die der anderen zum Lesen da.
+- Wer die neue Leiste ausschaltet, sieht keine Übersicht mehr; Chats, die schon in einem geteilten Ordner liegen, bleiben in der Leiste unter «Geteilt».
+
+Tests: `paths.rs` (Ort erkennen), `chatsync/tests.rs` (`chats_in_einem_geteilten_ordner`: hochladen mit `folder_id`, kein Ordner angelegt, Antwort aus dem Browser, Liste abgewiesen), `app.rs` (Orte mit Namen), `tests/sharedFolder.test.js` (zusammenführen), `tests/ui/sharedfolder.test.mjs` (gewohnte Leiste, Übersicht, Pfeil, neuer Chat, eigene Chats, nur lesen, Abgleich aus).
