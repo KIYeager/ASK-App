@@ -12,7 +12,7 @@ const toggled = (set, key) => { const n = new Set(set); if (n.has(key)) n.delete
 // Linke Leiste: oben die Chats ohne Projekt (ENTSCHEIDE E78), darunter die Projekte (ein Projekt = ein Arbeitsordner) mit ihren Chats
 export default function Sidebar({ groups, chatId, running, runningChats = [], query, setQuery, renaming, onRenameDone, onNewChat, onOpenChat, onDeleteChat,
   onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false,
-  teams = [], activeTeam = null, onOpenTeam, onNewTeam, shared = [], activeShared = null, onOpenShared, onSharedChanged, notice,
+  teams = [], activeTeam = null, onOpenTeam, onNewTeam, onDeleteTeam, shared = [], activeShared = null, onOpenShared, onSharedChanged, notice,
   activeSharedFolder = null, onOpenSharedFolder }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   // Neue Seitenleiste (ENTSCHEIDE E124): nur das aktuelle Projekt ist offen, andere öffnet man von Hand (openProjects);
@@ -24,6 +24,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   const [archiveOpen, setArchiveOpen] = useState(() => new Set()); // Gruppen, deren «Archiv» offen ist
   const [profile, setProfile] = useState(null); // Menü am Profil: { x, y }
   const [menu, setMenu] = useState(null); // { folder, chat, x, y }
+  const [teamMenu, setTeamMenu] = useState(null); // Rechtsklick auf einen Kanal (E129): { team, x, y }
   const closeMenu = useCallback(() => setMenu(null), []);
   const [renamingChat, setRenamingChat] = useState(null); // { folder, id }
   const [hits, setHits] = useState({ query: '', list: [] });
@@ -201,19 +202,20 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
     );
   })() : null;
   const teamsBlock = !codeView ? (
-    <section key="teams" className="chat-group teams" aria-label="Gruppen">
+    <section key="teams" className="chat-group teams" aria-label="Kanäle">
       <div className="side-label">
-        <span>Gruppen</span>
-        <button type="button" id="team-new" className="icon-btn" title="Neue Gruppe: zusammen chatten und an einem Dokument arbeiten" aria-label="Neue Gruppe" onClick={onNewTeam}><Icon name="plus" size={15} /></button>
+        <span>Kanäle</span>
+        <button type="button" id="team-new" className="icon-btn" title="Kanal erstellen: zusammen chatten und an einem Dokument arbeiten" aria-label="Kanal erstellen" onClick={onNewTeam}><Icon name="plus" size={15} /></button>
       </div>
       <ul className="chat-items">
         {shownTeams.map((t) => {
-          // Chats im Ordner der Gruppe (z. B. «Gruppe: …» mit der Arbeit von ASK) unter der offenen Gruppe (E111)
+          // Chats im Ordner des Kanals (z. B. «Kanal: …» mit der Arbeit von ASK) unter dem offenen Kanal (E111)
           const g = t.folder ? groups.find((x) => !x.free && !x.shared && String(x.folder).toLowerCase() === String(t.folder).toLowerCase()) : null;
           const chats = g && (g.current || activeTeam === t.id) ? chatsOf(ofView(g)) : [];
           return [
             <li key={t.id} className={`chat-item team-item${activeTeam === t.id ? ' active' : ''}`} aria-current={activeTeam === t.id ? 'true' : undefined} data-team={t.id}
-              title={`${t.name}\nGruppenchat mit gemeinsamem Dokument`} onClick={() => onOpenTeam?.(t.id)}>
+              title={`${t.name}\nKanal mit gemeinsamem Dokument · Rechtsklick: Menü`} onClick={() => onOpenTeam?.(t.id)}
+              onContextMenu={(e) => { e.preventDefault(); setTeamMenu({ team: t, x: e.clientX, y: e.clientY }); }}>
               <Icon name="user" size={13} className="team-ic" />
               <span className="ctitle">{t.name}</span>
               {t.unread && activeTeam !== t.id ? <span className="team-unread" aria-label={`${t.unread} neu`}>{t.unread > 99 ? '99+' : t.unread}</span> : null}
@@ -223,8 +225,8 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
         })}
         {/* Neue Seitenleiste: eine Zeile zum Anlegen statt eines Absatzes */}
         {!shownTeams.length && !q ? (modern
-          ? <li className="side-add-row"><button type="button" id="team-new-row" className="side-add" onClick={onNewTeam}><Icon name="plus" size={14} /> Gruppe anlegen</button></li>
-          : <li className="chat-empty">Noch keine Gruppen. Mit + eine anlegen und Leute einladen.</li>) : null}
+          ? <li className="side-add-row"><button type="button" id="team-new-row" className="side-add" onClick={onNewTeam}><Icon name="plus" size={14} /> Kanal erstellen</button></li>
+          : <li className="chat-empty">Noch keine Kanäle. Mit + einen erstellen und Leute einladen.</li>) : null}
       </ul>
     </section>
   ) : null;
@@ -338,6 +340,13 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
         { label: 'Exportieren …', run: () => exportChat(menu.folder, menu.chat.id) },
         { separator: true },
         { label: 'Löschen', danger: true, run: () => onDeleteChat(menu.folder, menu.chat.id, menu.chat.title) },
+      ]} /> : null}
+      {teamMenu ? <PopMenu x={teamMenu.x} y={teamMenu.y} label="Kanal" onClose={() => setTeamMenu(null)} items={[
+        { label: 'Öffnen', run: () => onOpenTeam?.(teamMenu.team.id) },
+        { separator: true },
+        // Open WebUI lässt nur löschen, wer den Kanal erstellt hat (und Admins, die im Browser)
+        teamMenu.team.mine ? { label: 'Kanal löschen …', danger: true, run: () => onDeleteTeam?.(teamMenu.team) }
+          : { label: 'Löschen darf nur, wer ihn erstellt hat', enabled: false },
       ]} /> : null}
       <div className="side-foot">
         {/* Nur solange das Update noch nicht geladen wird; danach zeigt die Update-Karte den Stand */}

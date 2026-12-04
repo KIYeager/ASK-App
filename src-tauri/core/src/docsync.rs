@@ -1003,7 +1003,7 @@ pub fn join_note(project: &str, note: &str, title: &str, name: &str) -> Result<S
     if let Some(l) = links().iter().find(|l| str_of(l, "note") == note && same_path(&str_of(l, "projekt"), project)) {
         return Ok(str_of(l, "pfad"));
     }
-    let title = if title.trim().is_empty() { "Dokument der Gruppe".to_string() } else { take_chars(title, 120) };
+    let title = if title.trim().is_empty() { "Dokument des Kanals".to_string() } else { take_chars(title, 120) };
     let rel = free_rel(project, &title)?;
     let me = new_writer();
     let store = note_store(note, &me, project, &rel)?;

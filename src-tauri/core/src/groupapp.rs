@@ -1,4 +1,5 @@
-//! Aufrufe der Oberfläche für Gruppen (ENTSCHEIDE E109): `groups:*`. Die Gruppen selbst liegen in ASK (groups.rs);
+//! Aufrufe der Oberfläche für Kanäle (ENTSCHEIDE E109, E129; im Code weiter «groups»): `groups:*`. Die Kanäle selbst
+//! liegen in ASK (groups.rs);
 //! hier entstehen der Ordner der Gruppe, das gemeinsame Dokument und die Antworten von ASK auf `@ASK`.
 
 use crate::app::{safe_folder_name, App};
@@ -43,7 +44,7 @@ fn folder_of(channel: &str) -> Option<PathBuf> {
 
 fn new_folder(name: &str) -> PathBuf {
     let base = groups_dir();
-    let n = { let n = safe_folder_name(name); if n.is_empty() { "Gruppe".to_string() } else { n } };
+    let n = { let n = safe_folder_name(name); if n.is_empty() { "Kanal".to_string() } else { n } };
     let mut target = base.join(&n);
     let mut i = 2;
     while target.exists() {
@@ -77,7 +78,7 @@ impl App {
         let g = api.info(id).await.map_err(|e| e.to_string())?;
         let name = str_of(&g, "name");
         let folder = folder_of(id).unwrap_or_else(|| new_folder(&name));
-        std::fs::create_dir_all(&folder).map_err(|e| format!("Der Ordner der Gruppe lässt sich nicht anlegen: {e}"))?;
+        std::fs::create_dir_all(&folder).map_err(|e| format!("Der Ordner des Kanals lässt sich nicht anlegen: {e}"))?;
         let mut info = read_info(&folder.to_string_lossy()).unwrap_or_else(|| json!({ "channel": id }));
         info["name"] = json!(name);
         let project = folder.to_string_lossy().to_string();
@@ -91,7 +92,7 @@ impl App {
                 Ok(found) => note = found.unwrap_or_default(),
                 Err(e) => {
                     unknown = true;
-                    info["fehler"] = json!(format!("Das Dokument der Gruppe liess sich gerade nicht suchen ({e}). Öffne die Gruppe später nochmals."));
+                    info["fehler"] = json!(format!("Das Dokument des Kanals liess sich gerade nicht suchen ({e}). Öffne den Kanal später nochmals."));
                 }
             }
         }
@@ -99,7 +100,7 @@ impl App {
             // ohne Dokument weiter; beim nächsten Öffnen wieder suchen
         } else if note.is_empty() {
             let members: Vec<String> = api.members(id).await.unwrap_or_default().iter().map(|m| str_of(m, "id")).collect();
-            let content = format!("# {name}\n\nGemeinsames Dokument der Gruppe.\n");
+            let content = format!("# {name}\n\nGemeinsames Dokument des Kanals.\n");
             match api.create_note(id, &name, &members, &content).await {
                 Ok(n) => {
                     // Gleich merken: Scheitert das Teilen, legt das nächste Öffnen keine zweite Note an (E111)
@@ -112,7 +113,7 @@ impl App {
                             let (p, r, nn) = (project.clone(), rel.clone(), n.clone());
                             let shared = tokio::task::spawn_blocking(move || crate::docsync::share_note(&p, &r, &who, &nn)).await;
                             if let Some(e) = match shared { Ok(Ok(_)) => None, Ok(Err(e)) => Some(e.to_string()), Err(e) => Some(e.to_string()) } {
-                                info["fehler"] = json!(format!("Das Dokument der Gruppe liess sich noch nicht abgleichen: {e}"));
+                                info["fehler"] = json!(format!("Das Dokument des Kanals liess sich noch nicht abgleichen: {e}"));
                             }
                         }
                         Err(e) => info["fehler"] = json!(format!("Das Dokument liess sich nicht anlegen: {e}")),
@@ -126,7 +127,7 @@ impl App {
             let (p, nn) = (project.clone(), note.clone());
             let r = tokio::task::spawn_blocking(move || crate::docsync::join_note(&p, &nn, &title, &who)).await.map_err(|e| e.to_string())?;
             if let Err(e) = r {
-                info["fehler"] = json!(format!("Das Dokument der Gruppe lässt sich nicht öffnen: {e}"));
+                info["fehler"] = json!(format!("Das Dokument des Kanals lässt sich nicht öffnen: {e}"));
             }
         }
         info["note"] = json!(note);
@@ -143,11 +144,11 @@ impl App {
         let name = str_of(&info, "name");
         let history = self.group_api().messages(id).await.unwrap_or_default();
         let prompt = ask_prompt(&name, &history, who, text, &str_of(&info, "doc"));
-        let a = self.background_agent(&project, &format!("Gruppe: {name}"), Some(&str_of(&info, "chat"))).await.map_err(|e| e.to_string())?;
+        let a = self.background_agent(&project, &format!("Kanal: {name}"), Some(&str_of(&info, "chat"))).await.map_err(|e| e.to_string())?;
         // Modell der Gruppe (E111): leer heisst das in der App gewählte
         a.set_model_override(&str_of(&info, "model"));
         if a.running() {
-            return Err("ASK arbeitet in dieser Gruppe gerade schon. Schreib @ASK nochmals, wenn die Antwort da ist.".into());
+            return Err("ASK arbeitet in diesem Kanal gerade schon. Schreib @ASK nochmals, wenn die Antwort da ist.".into());
         }
         let mut info2 = info.clone();
         info2["chat"] = json!(a.chat_id());
@@ -175,7 +176,7 @@ impl App {
             // Der Auftrag hat nicht begonnen (es wird gerade etwas zurückgesetzt): Sonst ginge die Antwort auf die nächste
             // eigene Frage im Chat «Arbeit von ASK» ungefragt in die Gruppe
             armed.store(true, std::sync::atomic::Ordering::SeqCst);
-            return Err("ASK kann in dieser Gruppe gerade nicht antworten. Schreib @ASK gleich nochmals.".into());
+            return Err("ASK kann in diesem Kanal gerade nicht antworten. Schreib @ASK gleich nochmals.".into());
         }
         self.send("chat:groups-changed", Value::Null);
         self.push_state();
@@ -210,7 +211,7 @@ impl App {
                 match api.create(&name, &users).await {
                     Ok(g) => match self.prepare_group(&str_of(&g, "id")).await {
                         Ok((folder, info)) => {
-                            let open = self.open_folder(&folder.to_string_lossy(), &format!("Gruppe: {}", str_of(&g, "name"))).await;
+                            let open = self.open_folder(&folder.to_string_lossy(), &format!("Kanal: {}", str_of(&g, "name"))).await;
                             self.send("groups:changed", json!({ "id": g["id"] }));
                             json!({ "ok": true, "group": g, "folder": folder.to_string_lossy(), "doc": info["doc"], "warnung": info["fehler"], "open": open })
                         }
@@ -221,7 +222,7 @@ impl App {
             }
             "groups:open" => match self.prepare_group(&s(a, 0)).await {
                 Ok((folder, info)) => {
-                    let open = self.open_folder(&folder.to_string_lossy(), &format!("Gruppe: {}", str_of(&info, "name"))).await;
+                    let open = self.open_folder(&folder.to_string_lossy(), &format!("Kanal: {}", str_of(&info, "name"))).await;
                     json!({ "ok": true, "folder": folder.to_string_lossy(), "doc": info["doc"], "name": info["name"], "chat": info["chat"], "model": info["model"], "warnung": info["fehler"], "open": open })
                 }
                 Err(e) => fail(e),
@@ -233,7 +234,7 @@ impl App {
                     info["model"] = json!(s(a, 1));
                     match write_info(&folder, &info) { Ok(()) => json!({ "ok": true }), Err(e) => fail(e.to_string()) }
                 }
-                None => fail("Öffne die Gruppe zuerst einmal."),
+                None => fail("Öffne den Kanal zuerst einmal."),
             },
             "groups:add" => {
                 let (id, users) = (s(a, 0), ids(a.get(1)));
@@ -247,6 +248,35 @@ impl App {
                             }
                         }
                         json!({ "ok": true })
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            // Kanal löschen (E129): erst fragen, dann in ASK löschen; der Ordner auf dem Laptop bleibt, er fällt nur
+            // aus der Liste der App (wie «Aus der Liste entfernen» bei Projekten)
+            "groups:delete" => {
+                let id = s(a, 0);
+                let folder = folder_of(&id);
+                let name = match api.info(&id).await {
+                    Ok(g) => str_of(&g, "name"),
+                    Err(_) => folder.as_ref().and_then(|f| read_info(&f.to_string_lossy())).map(|i| str_of(&i, "name")).unwrap_or_default(),
+                };
+                if folder.as_ref().is_some_and(|f| self.folder_busy(&f.to_string_lossy())) {
+                    return Some(Ok(fail("ASK arbeitet gerade in diesem Kanal. Warte auf die Antwort oder halte ASK an (Esc), dann nochmals.")));
+                }
+                let title = if name.is_empty() { "Kanal löschen?".to_string() } else { format!("Kanal «{name}» löschen?") };
+                let detail = "Der Kanal verschwindet mit allen Nachrichten für alle Mitglieder, auch im Browser und am Handy. \
+Das lässt sich nicht rückgängig machen.\n\nDas gemeinsame Dokument bleibt als Notiz in ASK, der Ordner des Kanals auf diesem Laptop mit seinen Dateien auch.";
+                if !self.confirm(&title, detail, crate::host::ConfirmOptions { danger: true, ..Default::default() }).await.ok {
+                    return Some(Ok(json!({ "ok": false, "canceled": true })));
+                }
+                match api.delete(&id).await {
+                    Ok(()) => {
+                        if let Some(f) = folder {
+                            self.forget_folder(&f.to_string_lossy());
+                        }
+                        self.send("groups:changed", json!({ "id": id, "deleted": true }));
+                        json!({ "ok": true, "name": name })
                     }
                     Err(e) => fail(e.to_string()),
                 }

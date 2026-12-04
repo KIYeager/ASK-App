@@ -555,11 +555,23 @@ export default function App() {
     if (folderNow) setSharedItem(null);
   }, [folderNow]);
 
-  // Gruppen laden: beim Start, alle 30 Sekunden und wenn sich etwas ändert
+  // Kanäle laden: beim Start, alle 30 Sekunden und wenn sich etwas ändert
   const loggedIn = state?.ask?.state === 'angemeldet';
+  const deletingTeam = useRef(''); // Kanal, den man selbst gerade löscht (E129): dafür kommt eine eigene Meldung
   useEffect(() => {
     if (!loggedIn) return undefined;
-    const load = () => api().groupsList?.().then((r) => { if (r?.ok) setTeams(r.groups || []); }).catch(() => {});
+    const load = () => api().groupsList?.().then((r) => {
+      if (!r?.ok) return;
+      const list = r.groups || [];
+      setTeams(list);
+      // Der offene Kanal ist nicht mehr in der Liste (jemand hat ihn gelöscht oder einen entfernt): Ansicht schliessen
+      const open = teamRef.current;
+      if (open && !list.some((g) => g.id === open.id)) {
+        teamRef.current = null;
+        setTeam(null);
+        if (deletingTeam.current !== open.id) notice(`Den Kanal «${open.name}» gibt es nicht mehr.`);
+      }
+    }).catch(() => {});
     load();
     const t = setInterval(load, 30000);
     const off = api().onTeamsChanged?.(load);
@@ -599,14 +611,24 @@ export default function App() {
   const openTeam = async (id) => {
     setSharedItem(null);
     const r = await api().groupsOpen(id);
-    if (!r?.ok) { setDialog({ name: 'terminal', text: r?.reason || 'Die Gruppe lässt sich nicht öffnen.' }); return; }
+    if (!r?.ok) { setDialog({ name: 'terminal', text: r?.reason || 'Der Kanal lässt sich nicht öffnen.' }); return; }
     const g = teams.find((x) => x.id === id);
-    const next = { id, name: r.name || g?.name || 'Gruppe', folder: r.folder, doc: r.doc || '', chat: r.chat || '', model: r.model || '', warnung: r.warnung || '' };
+    const next = { id, name: r.name || g?.name || 'Kanal', folder: r.folder, doc: r.doc || '', chat: r.chat || '', model: r.model || '', warnung: r.warnung || '' };
     setTeam(next);
     teamRef.current = next;
     setTeams((all) => all.map((x) => (x.id === id ? { ...x, unread: 0 } : x)));
     markTeamSeen(id, g?.last || 0);
     if (next.doc) { setDocPath(next.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); }
+  };
+  // Kanal löschen (E129): Der Kern fragt nach und löscht ihn in ASK für alle; der Ordner auf dem Laptop bleibt
+  const deleteTeam = async (t) => {
+    deletingTeam.current = t.id;
+    const r = await api().groupsDelete?.(t.id).finally(() => { deletingTeam.current = ''; });
+    if (!r || r.canceled) return;
+    if (!r.ok) { notice(r.reason || 'Der Kanal liess sich nicht löschen.'); return; }
+    if (teamRef.current?.id === t.id) { teamRef.current = null; setTeam(null); }
+    setTeams((all) => all.filter((x) => x.id !== t.id));
+    notice(`Kanal «${r.name || t.name}» gelöscht.`);
   };
 
   // ---------- Aktionen ----------
@@ -1109,7 +1131,7 @@ export default function App() {
             onSettings={() => setDialog({ name: 'settings' })} onStatus={(name) => setDialog({ name })} onOpen={setDialog}
             update={state.update} onUpdate={() => api().updateAction()}
             onRefresh={loadChats}
-            teams={teams.map((t) => (t.id === team?.id || (t.last > 0 && (seenTeams[t.id] || 0) >= t.last) ? { ...t, unread: 0 } : t))} activeTeam={team?.id || null} onOpenTeam={openTeam}
+            teams={teams.map((t) => (t.id === team?.id || (t.last > 0 && (seenTeams[t.id] || 0) >= t.last) ? { ...t, unread: 0 } : t))} activeTeam={team?.id || null} onOpenTeam={openTeam} onDeleteTeam={deleteTeam}
             shared={shared} activeShared={sharedItem && sharedItem.kind !== 'folder' ? sharedItem.id : null} onOpenShared={openShared} onSharedChanged={loadShared} notice={notice}
             activeSharedFolder={sharedItem?.kind === 'folder' ? sharedItem.id : null} onOpenSharedFolder={openSharedFolder}
             onNewTeam={() => setDialog({ name: 'group-new', onDone: (r) => { api().groupsList().then((l) => { if (l?.ok) setTeams(l.groups || []); }); if (r?.group?.id) openTeam(r.group.id); } })} />
@@ -1127,11 +1149,12 @@ export default function App() {
           {team && !needsLogin ? (
             <GroupView key={team.id} group={team} notice={notice} models={state.models || []}
               onModel={async (m) => { const r = await api().groupsSetModel(team.id, m); if (r?.ok) setTeam((t) => (t ? { ...t, model: m } : t)); else notice(r?.reason || 'Das Modell liess sich nicht speichern.'); }}
-              onDoc={() => { if (team.doc) { setDocPath(team.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); } else notice('Diese Gruppe hat noch kein Dokument.'); }}
+              onDoc={() => { if (team.doc) { setDocPath(team.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); } else notice('Dieser Kanal hat noch kein Dokument.'); }}
               onMembers={() => setDialog({ name: 'group-members', id: team.id, titel: team.name })}
               onSeen={(time) => markTeamSeen(team.id, time)}
               onAsked={(chat) => { if (chat) setTeam((t) => (t && t.id === team.id ? { ...t, chat } : t)); }}
-              onAskChat={team.chat ? () => openChat(team.folder, team.chat) : null} />
+              onAskChat={team.chat ? () => openChat(team.folder, team.chat) : null}
+              onDelete={teams.find((x) => x.id === team.id)?.mine ? () => deleteTeam(teams.find((x) => x.id === team.id)) : null} />
           ) : null}
           {needsLogin ? (
             <div id="login-area" className={`login-area${showAskPage ? '' : ' loading'}`}>

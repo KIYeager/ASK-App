@@ -806,6 +806,8 @@ let groups = params.get('erst') ? [] : [
   { id: 'g2', name: 'Lerngruppe Mathe', unread: 0, last: Date.now() - 2 * 86400000, owner: 'u-noah', members: [ME, 'u-noah'],
     messages: [{ id: 'gn1', user: 'u-noah', name: 'Noah Frei', text: 'Morgen 14 Uhr in der Bibliothek?', time: Date.now() - 2 * 86400000 }] },
 ];
+// Für Klicktests (E129): jemand anderes löscht einen Kanal; die Liste kommt neu wie nach 30 Sekunden
+window.__mockKanalWeg = (id) => { groups = groups.filter((g) => g.id !== id); emit('groups:changed', { id }); };
 const groupOut = (g) => ({ id: g.id, name: g.name, unread: g.unread, last: g.last, owner: g.owner, mine: g.owner === ME, folder: `C:\\Users\\lernende\\ASK-Projekte\\Gruppen\\${g.name}` });
 // Geteilte Ordner von ASK (E118): wie die Seitenleiste von Open WebUI, nur lesen
 const sharedFolders = params.get('erst') ? [] : [
@@ -887,18 +889,35 @@ const groupsApi = {
   groupsOpen: async (id) => {
     record('groupsOpen', id);
     const g = groups.find((x) => x.id === id);
-    if (!g) return { ok: false, reason: 'Die Gruppe gibt es nicht mehr.' };
+    if (!g) return { ok: false, reason: 'Den Kanal gibt es nicht mehr.' };
     g.unread = 0;
     return { ok: true, folder: FOLDER, doc: groupDoc, name: g.name, chat: 'c1', model: g.model || '' };
   },
   groupsCreate: async (name, ids) => {
     record('groupsCreate', name, ids);
-    if (!String(name || '').trim()) return { ok: false, reason: 'Die Gruppe braucht einen Namen.' };
+    if (!String(name || '').trim()) return { ok: false, reason: 'Der Kanal braucht einen Namen.' };
     const g = { id: `g${Date.now()}`, name: name.trim(), unread: 0, last: Date.now(), owner: ME, members: [ME, ...(ids || [])],
       messages: [{ id: `gm${Date.now()}`, user: ME, name: 'Lea Muster', text: `📄 Gemeinsames Dokument: «${name.trim()}»`, time: Date.now(), doc: true }] };
     groups = [g, ...groups];
     emit('groups:changed', { id: g.id });
     return { ok: true, group: groupOut(g), folder: FOLDER, doc: groupDoc };
+  },
+  // Kanal löschen (E129) wie im Kern: Rückfrage mit «Nein» vorgewählt, nur wer ihn erstellt hat
+  groupsDelete: async (id) => {
+    record('groupsDelete', id);
+    const g = groups.find((x) => x.id === id);
+    if (!g) return { ok: true, name: '' };
+    const mid = Date.now();
+    const answer = await new Promise((resolve) => {
+      uiWaits[mid] = resolve;
+      emit('ui:ask', { id: mid, type: 'warning', buttons: ['Ja', 'Nein'], defaultId: 1, cancelId: 1, dangerId: 0, message: `Kanal «${g.name}» löschen?`,
+        detail: 'Der Kanal verschwindet mit allen Nachrichten für alle Mitglieder, auch im Browser und am Handy. Das lässt sich nicht rückgängig machen.\n\nDas gemeinsame Dokument bleibt als Notiz in ASK, der Ordner des Kanals auf diesem Laptop mit seinen Dateien auch.' });
+    });
+    if (answer?.response !== 0) return { ok: false, canceled: true };
+    if (g.owner !== ME) return { ok: false, reason: 'Löschen darf nur, wer den Kanal erstellt hat (oder ein Admin von ASK).' };
+    groups = groups.filter((x) => x.id !== id);
+    emit('groups:changed', { id, deleted: true });
+    return { ok: true, name: g.name };
   },
   groupsSetModel: async (id, m) => { record('groupsSetModel', id, m); const g = groups.find((x) => x.id === id); if (g) g.model = m; return { ok: true }; },
   groupsAdd: async (id, ids) => { record('groupsAdd', id, ids); const g = groups.find((x) => x.id === id); if (g) g.members = [...new Set([...g.members, ...ids])]; return { ok: true }; },

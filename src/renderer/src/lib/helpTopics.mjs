@@ -112,8 +112,8 @@ export const HELP_TOPICS = [
     items: [
       { q: 'Wofür wird der Kontext verwendet?',
         a: 'Klick unten im Eingabefeld auf den Ring mit der Prozentzahl. Du siehst, wie viel Platz Nachrichten, Werkzeuge, Systemprompt, Skills, Gedächtnis und Projekt brauchen, wie viel als Reserve zum Zusammenfassen bleibt und was frei ist. «Jetzt zusammenfassen» macht Platz. Subagents zeigen auf ihrer Karte, wie voll ihr Kontext ist.' },
-      { q: 'Wie funktionieren Gruppen?',
-        a: 'Links unter «Gruppen» legst du mit + eine Gruppe an und lädst Leute per Namen ein. Es ist ein Gruppenchat in ASK, ihr seht ihn auch im Browser und am Handy. Jede Gruppe hat ein gemeinsames Dokument rechts im Reiter «Docs»; alle schreiben gleichzeitig daran. Schreib @ASK in den Chat, dann hilft ASK mit, auch im Dokument, und antwortet allen.' },
+      { q: 'Wie funktionieren Kanäle?',
+        a: 'Links unter «Kanäle» erstellst du mit + einen Kanal und lädst Leute per Namen ein. Es ist ein Gruppenchat in ASK, ihr seht ihn auch im Browser und am Handy (dort ebenfalls unter «Kanäle»). Jeder Kanal hat ein gemeinsames Dokument rechts im Reiter «Docs»; alle schreiben gleichzeitig daran. Schreib @ASK in den Chat, dann hilft ASK mit, auch im Dokument, und antwortet allen. Löschen kann ihn, wer ihn erstellt hat: Papierkorb oben im Kanal oder Rechtsklick auf den Kanal links.' },
       { q: 'Wo sehe ich Ordner, die mit mir geteilt sind?',
         a: 'Links unter «Geteilt», wie im Browser bei ASK: Ordner, Unterordner und die Chats darin. Ein Klick zeigt den Chat zum Lesen. Weiterschreiben geht mit «Im Browser weiterschreiben» bei ASK, wenn du im Ordner schreiben darfst. Darfst du schreiben, legst du mit + (beim Darüberfahren) einen Unterordner an oder benennst den Ordner mit dem Stift um. Ein Auge heisst: nur lesen.' },
       { q: 'Welche Knöpfe hat ASK Code?',

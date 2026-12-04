@@ -1,4 +1,4 @@
-// Klicktests für Gruppen (ENTSCHEIDE E109) in der Attrappe. Aufruf: npm run test:ui
+// Klicktests für Kanäle (ENTSCHEIDE E109, E129; früher «Gruppen») in der Attrappe. Aufruf: npm run test:ui
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from './harness.mjs';
@@ -92,5 +92,51 @@ test('Jede Gruppe hat ihren eigenen Entwurf; ein anderes Projekt schliesst die G
   await page.keyboard.press('Enter');
   await page.waitForSelector('.group-view', { state: 'detached' });
   await page.waitForSelector('#input');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Kanäle (E129): heissen wie in Open WebUI; löschen nur, wer den Kanal erstellt hat, mit Rückfrage', async () => {
+  const page = await h.page();
+  await page.waitForSelector('.team-item');
+  assert.equal((await page.textContent('.chat-group.teams .side-label span')).trim(), 'Kanäle');
+  assert.equal(await page.getAttribute('#team-new', 'aria-label'), 'Kanal erstellen');
+  // Fremder Kanal: im Menü nicht löschbar, oben kein Papierkorb
+  await page.click('.team-item:has-text("Lerngruppe Mathe")', { button: 'right' });
+  assert.equal(await page.locator('[role="menu"] [role="menuitem"]:has-text("Löschen darf nur, wer ihn erstellt hat")').isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await page.click('.team-item:has-text("Lerngruppe Mathe")');
+  await page.waitForSelector('.group-view[data-group="g2"]');
+  assert.equal(await page.locator('#group-delete').count(), 0);
+  // Eigener Kanal: Papierkorb oben; «Nein» (vorgewählt) lässt alles stehen
+  await page.click('.team-item:has-text("Projektgruppe 293")');
+  await page.waitForSelector('.group-view[data-group="g1"] #group-delete');
+  await page.click('#group-delete');
+  await page.waitForSelector('.app-ask');
+  assert.match(await page.locator('.app-ask').innerText(), /Kanal «Projektgruppe 293» löschen\?/);
+  assert.match(await page.locator('.app-ask').innerText(), /für alle Mitglieder/);
+  await page.click('.app-ask button:has-text("Nein")');
+  await page.waitForSelector('.app-ask', { state: 'detached' });
+  assert.equal(await page.locator('.team-item:has-text("Projektgruppe 293")').count(), 1, 'abgebrochen: Kanal bleibt');
+  assert.equal(await page.locator('.group-view[data-group="g1"]').count(), 1);
+  // Rechtsklick → «Kanal löschen …» → Ja: weg aus der Liste, Ansicht zu, Meldung
+  await page.click('.team-item:has-text("Projektgruppe 293")', { button: 'right' });
+  await page.click('[role="menu"] [role="menuitem"]:has-text("Kanal löschen")');
+  await page.click('.app-ask button:has-text("Ja")');
+  await page.waitForSelector('.team-item:has-text("Projektgruppe 293")', { state: 'detached' });
+  assert.deepEqual((await page.calls('groupsDelete')).map((c) => c[0]), ['g1', 'g1']);
+  assert.equal(await page.locator('.group-view').count(), 0, 'Ansicht des gelöschten Kanals zu');
+  assert.match(await page.locator('.toast, .notice, [role="status"]').last().innerText(), /Kanal «Projektgruppe 293» gelöscht/);
+  assert.deepEqual(await page.locator('.team-item .ctitle').allInnerTexts(), ['Lerngruppe Mathe']);
+  assert.deepEqual(page.errors, []);
+});
+
+test('Kanal von jemand anderem gelöscht (E129): offene Ansicht schliesst sich mit Meldung', async () => {
+  const page = await h.page();
+  await page.click('.team-item:has-text("Lerngruppe Mathe")');
+  await page.waitForSelector('.group-view[data-group="g2"]');
+  await page.evaluate(() => window.__mockKanalWeg('g2'));
+  await page.waitForSelector('.group-view', { state: 'detached' });
+  assert.match(await page.locator('.toast, .notice, [role="status"]').last().innerText(), /Den Kanal «Lerngruppe Mathe» gibt es nicht mehr/);
+  assert.deepEqual(await page.locator('.team-item .ctitle').allInnerTexts(), ['Projektgruppe 293']);
   assert.deepEqual(page.errors, []);
 });
