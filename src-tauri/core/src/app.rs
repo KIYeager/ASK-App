@@ -1103,6 +1103,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "interactiveUi": truthy(&s["interactiveUi"]),
             "learnMode": s["learnMode"] != json!(false),
             "goalJudge": s["goalJudge"] != json!(false),
+            "skillLimit": s["skillLimit"] != json!(false),
             "approveFiles": truthy(&s["approveFiles"]),
             "tray": truthy(&s["tray"]),
             // Für geplante Aufgaben (E96): wählbare Ordner
@@ -2328,8 +2329,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(m) = v.get("helperModel").and_then(Value::as_str) { patch.insert("helperModel".into(), json!(crate::util::take_chars(m, 200))); }
                 if let Some(m) = v.get("codeSubagents").and_then(Value::as_str).filter(|m| ["oft", "gross"].contains(m)) { patch.insert("codeSubagents".into(), json!(m)); }
                 if let Some(n) = v.get("subagents").and_then(Value::as_u64) { patch.insert("subagents".into(), json!(n.clamp(1, crate::helpers::PARALLEL as u64))); }
-                // Schalter aus der Fork: Lernmodus erlaubt, Ziel-Prüfer
-                for key in ["learnMode", "goalJudge", "approveFiles", "tray"] {
+                // Schalter aus der Fork: Lernmodus erlaubt, Ziel-Prüfer, Grenze für Skills von ASK
+                for key in ["learnMode", "goalJudge", "approveFiles", "tray", "skillLimit"] {
                     if let Some(b) = v.get(key).and_then(Value::as_bool) { patch.insert(key.into(), json!(b)); }
                 }
                 // Mit Windows starten (E96): Eintrag in der Registry, nur wenn er sich wirklich setzen liess

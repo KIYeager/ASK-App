@@ -32,6 +32,7 @@ fn defaults() -> Map<String, Value> {
         "interactiveUi": true, // interaktive Antworten (E80)
         "learnMode": true, // Lernmodus mit /lernen erlaubt
         "goalJudge": true, // Ziel-Prüfer bei /goal
+        "skillLimit": true, // skill_erstellen höchstens 3000 Zeichen (memorytools::SKILL_SHOWN)
     });
     match v {
         Value::Object(m) => m,

@@ -172,6 +172,9 @@ function rowsOf(state, go, onVerbose, close) {
     { pane: 'benachrichtigungen', title: 'Geplante Aufgaben', text: 'Aufträge zu festen Zeiten oder in einem Takt, jeder Lauf in einem neuen Chat (/geplant).',
       keywords: 'geplant zeitplan cron wiederholen täglich wöchentlich',
       control: <button type="button" id="settings-schedule" className="btn" onClick={() => go('schedule')}>Öffnen …</button> },
+    { pane: 'skills', title: 'Skills von ASK kurz halten', text: 'Skills, die ASK für dich anlegt («Mit ASK erstellen»), haben höchstens 3000 Zeichen, damit du die ganze Anleitung vor dem Speichern lesen kannst. Aus: auch längere Anleitungen; die Rückfrage zeigt sie trotzdem ganz.',
+      keywords: 'länge lang zeichen grenze limit 3000 anleitung skill erstellen',
+      control: <Toggle id="pref-skill-limit" label="Skills von ASK kurz halten" checked={state.skillLimit !== false} onChange={(v) => api().setSettings({ skillLimit: v })} /> },
     { pane: 'github', title: 'Git-Konten', text: 'GitHub, GitLab (auch das der Schule) und andere Git-Server: Projekte holen und hochladen, Branches, Pull und Merge Requests.', keywords: 'github gitlab git token repository',
       control: <button type="button" className="btn" onClick={() => go('github')}><Icon name="git" size={15} /> Git-Konten …</button> },
     { pane: 'ueber', title: `Version ${state.version}`, text: UPDATE_TEXT[u.state] || (u.enabled ? 'ASK sucht regelmässig nach neuen Versionen.' : 'Updates gibt es nur in der installierten App.'), keywords: 'update',
@@ -249,8 +252,10 @@ export default function SettingsDialog({ state, pane: initialPane, go, onClose, 
             <>
               <h2>{current.label}</h2>
               {pane === 'nutzung' ? <UsageView /> : null}
-              {pane === 'skills' ? <SkillsPane state={state} go={go} onCompose={onCompose} /> : null}
-              {rows.filter((r) => r.pane === pane).map(showRow)}
+              {/* Skills setzt seine Zeilen selbst an die passende Stelle (unter «Eigene Skills»), nicht ans Ende hinter die Kataloge */}
+              {pane === 'skills'
+                ? <SkillsPane state={state} go={go} onCompose={onCompose} rows={rows.filter((r) => r.pane === pane).map(showRow)} />
+                : rows.filter((r) => r.pane === pane).map(showRow)}
             </>
           )}
         </section>
@@ -344,7 +349,7 @@ function CatalogSection({ state, go }) {
   );
 }
 
-function SkillsPane({ state, go, onCompose }) {
+function SkillsPane({ state, go, onCompose, rows }) {
   const list = useSkills();
   const own = (list || []).filter((s) => s.source !== 'standard');
   const std = (list || []).filter((s) => s.source === 'standard');
@@ -370,6 +375,7 @@ function SkillsPane({ state, go, onCompose }) {
           <button type="button" className="btn small" onClick={() => go('skills', { slug: s.slug })}>Bearbeiten</button>
         </Row>
       ))}
+      {rows}
       <h3>Mitgeliefert</h3>
       {std.map((s) => (
         <Row key={`s-${s.slug}`} title={`/${s.slug}`} text={s.description} badge={s.replaced ? 'durch eigenen ersetzt' : null}>

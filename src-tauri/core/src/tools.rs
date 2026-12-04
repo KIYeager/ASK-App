@@ -2691,6 +2691,7 @@ mod tests {
                 app_settings: None,
                 planning: None,
                 memory_on: Some(Arc::new(move || on2.load(Ordering::SeqCst))),
+                skill_limit_on: None,
                 changed: Some(Arc::new(move || {
                     ch2.fetch_add(1, Ordering::SeqCst);
                 })),

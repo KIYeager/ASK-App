@@ -1790,3 +1790,15 @@ Tests:
 - `tests/ui/git.test.mjs`
 
 Unter Windows: Prüfliste Tauri, Punkt 20.
+
+## E123 Grenze für Skills von ASK abschaltbar
+
+Wunsch: Die Grenze von 3000 Zeichen für Skills, die ASK mit `skill_erstellen` anlegt (E54, `memorytools::SKILL_SHOWN`), soll sich ausschalten lassen. Längere Anleitungen gingen bisher nur, wenn die Person den Skill selbst in den Einstellungen anlegte.
+
+- **Schalter** «Skills von ASK kurz halten» in den Einstellungen unter «Skills», direkt unter «Eigene Skills», Einstellung `skillLimit`, Standard an. Bestehende Installationen behalten die Grenze, bis jemand sie ausschaltet.
+- **Aus:** `skill_erstellen` nimmt auch längere Anleitungen an. Die Rückfrage zeigt weiter die ganze Anleitung (sie scrollt), damit nichts ungelesen gespeichert wird. Obergrenze bleibt die Grösse einer Skill-Datei (100 KB, `skills::MAX_FILE`); das prüft das Werkzeug schon vor der Rückfrage, damit ein Ja nicht an einem Fehler beim Speichern scheitert.
+- **An:** wie bisher. Die Meldung an das Modell nennt jetzt den Schalter, damit ASK der Person den Weg sagen kann.
+- **Nicht über `einstellung_aendern`** (E114): Die Grenze schützt die Person vor langen Anleitungen, die sie nicht liest; das Modell soll sie nicht selbst ausschalten.
+- Selbst angelegte, importierte und aus Katalogen hinzugefügte Skills betrifft der Schalter nicht (sie hatten nie diese Grenze), ebenso wenig die Anzeige von `skill_lesen` im Chat (Vorschau, das Modell bekommt immer die ganze Anleitung).
+
+Tests: `memorytools.rs` (`skill_erstellen_ohne_grenze_wenn_die_person_sie_ausschaltet`, Meldung nennt den Schalter).
