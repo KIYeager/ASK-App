@@ -1779,3 +1779,28 @@ button.ctx:hover { background: var(--hover); }
 .chatbar.modern .chat-group.project .group-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
 .chatbar.modern .chat-group.project > .group-head:hover .group-toggle :is(.pcount, .chev),
 .chatbar.modern .chat-group.project > .group-head:focus-within .group-toggle :is(.pcount, .chev) { visibility: hidden; }
+
+/* Geteilte Ordner (ENTSCHEIDE E125): Übersicht in der Mitte, in der Leiste Pfeil zum Aufklappen und offener Ordner */
+.shared-chev { width: 20px; height: 22px; flex: none; color: var(--dim); }
+.shared-chev:hover { color: var(--text); }
+.shared-row.active { background: var(--acc-soft); }
+.shared-row.active .shared-head { color: var(--acc-text); font-weight: 600; }
+.shared-row.active .shared-head .icon { color: var(--acc-text); }
+.shared-chat.own .ctitle { color: var(--text); }
+.shared-chat.placeholder .ctitle { font-style: italic; }
+.chatbar.modern .shared-chat { padding-right: 8px; }
+.sf-body { gap: 22px; }
+.sf-start { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--pane); }
+.sf-start p { margin: 0; line-height: 1.5; }
+.sf-start .icon { vertical-align: -2px; }
+.sf-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.sf-count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--hover); font-size: 11px; line-height: 17px; letter-spacing: 0; text-align: center; }
+.sf-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--pane); }
+.sf-list > li + li { border-top: 1px solid var(--line); }
+.sf-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.sf-row:hover { background: var(--hover); }
+.sf-row > .icon { color: var(--muted); flex: none; }
+.sf-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-owner { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.sf-time { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.sf-start p .icon { display: inline-block; margin-right: 4px; }

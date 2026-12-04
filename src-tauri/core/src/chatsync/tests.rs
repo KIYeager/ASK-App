@@ -68,6 +68,7 @@ async fn owui() -> Owui {
                 let page = page_of(p);
                 Resp::json(200, &Value::Array(root.iter().skip((page - 1) * 60).take(60).map(list_item).collect()))
             }
+            ("GET", p) if p.starts_with("/api/v1/chats/folder/") && s.fail.contains("folder-list") => Resp::json(403, &json!({})),
             ("GET", p) if p.starts_with("/api/v1/chats/folder/") => {
                 let fid = p.trim_start_matches("/api/v1/chats/folder/").split('/').next().unwrap_or("").to_string();
                 let mut list: Vec<Value> = s.chats.iter().filter(|c| js_string(&c["folder_id"]) == fid && c["archived"] != true).cloned().collect();
@@ -169,7 +170,7 @@ fn device(o: &Owui) -> Device {
     let reloaded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let (b, r) = (busy.clone(), reloaded.clone());
     sync.set_hooks(Hooks {
-        scopes: Arc::new(move || vec![Scope { folder: f.clone(), project: None }, Scope { folder: p.clone(), project: Some(n.lock().clone()) }]),
+        scopes: Arc::new(move || vec![Scope { folder: f.clone(), ..Default::default() }, Scope { folder: p.clone(), project: Some(n.lock().clone()), ..Default::default() }]),
         busy: Arc::new(move |_f, id| b.lock().as_deref() == Some(id)),
         reload: Arc::new(move |_f, id| r.lock().push(id.to_string())),
         changed: Arc::new(|| {}),
@@ -380,6 +381,46 @@ async fn verschoben_in_ein_projekt() {
     assert_eq!(remote.len(), 1, "derselbe Chat in ASK, kein zweiter");
     assert_eq!(remote[0]["folder_id"], o.store.lock().folders[0]["id"]);
     assert_eq!(a.sync.sync_once().await.unwrap(), (0, 0));
+}
+
+/// Geteilter Ordner (E125): Chats des Orts landen im festen Ordner von ASK und kommen von dort zurück
+#[tokio::test]
+async fn chats_in_einem_geteilten_ordner() {
+    let o = owui().await;
+    let ask = Arc::new(AskSession::with_client(crate::askapi::test_http::client()));
+    ask.set_base(&o.server.url);
+    ask.set_token("tok");
+    let sync = ChatSync::new(ask, Arc::new(|| "ask-tfbern".to_string()));
+    let (free, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (f, g) = (free.path().to_string_lossy().to_string(), place.path().to_string_lossy().to_string());
+    let (f2, g2) = (f.clone(), g.clone());
+    sync.set_hooks(Hooks {
+        scopes: Arc::new(move || vec![Scope { folder: f2.clone(), ..Default::default() }, Scope { folder: g2.clone(), remote: Some("geteilt1".into()), ..Default::default() }]),
+        busy: Arc::new(|_f, _id| false),
+        reload: Arc::new(|_f, _id| {}),
+        changed: Arc::new(|| {}),
+    });
+    write_chat(&g, &chat("c1", "Projektantrag", transcript("x"), 5000));
+    write_chat(&f, &chat("c2", "Eigenes", transcript("y"), 5000));
+    sync.sync_once().await.unwrap();
+    let remote = o.chats();
+    let shared = remote.iter().find(|c| c["title"] == "Projektantrag").unwrap();
+    assert_eq!(shared["folder_id"], "geteilt1", "im geteilten Ordner");
+    assert!(remote.iter().find(|c| c["title"] == "Eigenes").unwrap()["folder_id"].is_null());
+    assert!(o.store.lock().folders.is_empty(), "die App legt dafür keinen Ordner an");
+    assert_eq!(sync.sync_once().await.unwrap(), (0, 0), "danach ruhig");
+    // Im Browser weitergeschrieben: kommt an denselben Ort zurück, nicht zu den Chats ohne Projekt
+    let rid = js_string(&shared["id"]);
+    o.browser_reply(&rid, "Und das Budget?", "Rund 4000 CHF.");
+    sync.sync_once().await.unwrap();
+    assert!(read_chat(&g, "c1").unwrap()["messages"].to_string().contains("Rund 4000 CHF."));
+    assert_eq!(local_chats(&f), vec!["c2".to_string()]);
+    // Ordner nicht mehr zugänglich: lokal bleibt alles, die Chats ohne Projekt gehen weiter
+    o.store.lock().fail.insert("folder-list".into());
+    write_chat(&f, &chat("c3", "Neu", transcript("z"), 6000));
+    sync.sync_once().await.unwrap();
+    assert!(read_chat(&g, "c1").is_some(), "nichts in den Papierkorb");
+    assert!(o.chats().iter().any(|c| c["title"] == "Neu"));
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ import Guard from './components/Crash.jsx';
 import { QuickSwitcher } from './components/Extras.jsx';
 import GroupView from './components/GroupView.jsx';
 import SharedChatView from './components/SharedChatView.jsx';
+import SharedFolderView from './components/SharedFolderView.jsx';
 import { HOOKS_PROMPT, agentsOf, applyEvent, buildTurns, changesOf, commandsOf, emptyChat, lastTasks, loadChat, redoable, reuseTurns } from './lib/chatModel.mjs';
 import { baseName } from './lib/format.js';
 import { parseSourceLink } from './lib/md.mjs';
@@ -555,6 +556,21 @@ export default function App() {
     setTeam(null);
     setSharedItem({ id: c.id, title: c.title, folderName: f.name, ownerName: c.ownerName });
   };
+  // Übersicht eines geteilten Ordners (E125), nur mit der neuen Seitenleiste
+  const openSharedFolder = (f) => { setTeam(null); setSharedItem({ kind: 'folder', id: f.id }); };
+  const sharedFolder = sharedItem?.kind === 'folder' ? shared.find((f) => f.id === sharedItem.id) || null : null;
+  useEffect(() => {
+    if (sharedItem?.kind === 'folder' && (!state?.prefs?.sidebarNew || (shared.length && !sharedFolder))) setSharedItem(null);
+  }, [state?.prefs?.sidebarNew, shared, sharedItem, sharedFolder]);
+  const newSharedChat = async (f) => {
+    let r;
+    try { r = await api().sharedNewChat(f.id); } catch (e) { r = { ok: false, reason: e?.message || String(e) }; }
+    if (!r?.ok) return r?.reason || 'Der Chat liess sich nicht anlegen.'; // zeigt die Übersicht
+    setSharedItem(null);
+    loadChats();
+    composer.current?.focus();
+    return '';
+  };
 
   const openTeam = async (id) => {
     setSharedItem(null);
@@ -675,7 +691,7 @@ export default function App() {
     if (view === 'code' && free) {
       // Erstes Projekt; der Ordner einer Gruppe ist keines
       const teamFolders = new Set((state?.projects || []).filter((x) => x.gruppe).map((x) => String(x.folder).toLowerCase()));
-      const p = groups.find((g) => !g.free && !g.missing && !teamFolders.has(String(g.folder).toLowerCase()));
+      const p = groups.find((g) => !g.free && !g.shared && !g.missing && !teamFolders.has(String(g.folder).toLowerCase()));
       if (p) await newChat(p.folder);
       else if (hasMessages) await newChat(state?.folder);
     } else if (hasMessages && !fits) {
@@ -980,7 +996,8 @@ export default function App() {
 
   if (!state) return <div className="boot"><img src="./tf-mark.png" alt="" className="logo-mark" /> ASK startet …</div>;
 
-  const project = groups.find((g) => g.current && !g.free);
+  const project = groups.find((g) => g.current && !g.free && !g.shared);
+  const sharedHere = state.shared || null; // offen ist ein Chat in einem geteilten Ordner (E125)
   const groupOf = (t) => groups.find((g) => g.folder.toLowerCase() === (t.folder || '').toLowerCase());
   // Tabs oben: der aktuelle Chat steht immer drin, ein neuer noch ohne Titel als «Neuer Chat»
   const shownTabs = tabs.some((t) => t.id === chatId) ? tabs : [{ id: chatId, folder: state.folder, title: 'Neuer Chat', placeholder: true, code: codeView }, ...tabs];
@@ -1037,17 +1054,17 @@ export default function App() {
         {/* «Tabs zeigen» aus (E124): nur die Leiste fehlt; die Tabs gibt es weiter, Ctrl+Tab, Ctrl+1 … 9 und Ctrl+W wirken wie sonst */}
         {state.prefs?.tabs !== false ? (
           <Tabs tabs={shownTabs} chatId={chatId} onNew={() => newChat()} onOpen={(t) => openChat(t.folder, t.id)}
-            colorOf={(t) => groupOf(t)?.color || 'var(--dim)'} placeOf={(t) => (groupOf(t)?.free ? 'Chat ohne Projekt' : t.folder)}
+            colorOf={(t) => groupOf(t)?.color || 'var(--dim)'} placeOf={(t) => (groupOf(t)?.shared ? `Geteilt: ${groupOf(t).name}` : groupOf(t)?.free ? 'Chat ohne Projekt' : t.folder)}
             isBusy={(t) => (t.id === chatId && running) || (state.running || []).some((r) => r.id === t.id)}
             onStop={(t) => (t.id === chatId ? composer.current?.stop() : api().chatStopChat(t.folder, t.id))}
             onClose={closeTab} onCloseMany={closeTabs} onMove={moveTab} onRename={renameTab} />
         ) : null}
         <span className="spacer" />
         <button type="button" id="folder-btn" className="crumb" hidden={leftOpen}
-          title={free ? 'Chat ohne Projekt\nKlicken für Projekte und Aktionen' : state.folder ? `${state.folder}\nKlicken für weitere Projekte und Aktionen` : 'Projekt wählen'}
+          title={sharedHere ? `Geteilter Ordner «${sharedHere.name}»\nKlicken für Projekte und Aktionen` : free ? 'Chat ohne Projekt\nKlicken für Projekte und Aktionen' : state.folder ? `${state.folder}\nKlicken für weitere Projekte und Aktionen` : 'Projekt wählen'}
           onClick={() => api().folderMenu()} disabled={!state.warningAccepted || !state.askUrl}>
           {project?.color ? <span className="swatch" style={{ background: project.color }} /> : null}
-          <span id="folder-name">{free ? 'Ohne Projekt' : project?.name || (state.folder ? baseName(state.folder) : 'Kein Projekt')}</span>
+          <span id="folder-name">{sharedHere ? `Geteilt: ${sharedHere.name}` : free ? 'Ohne Projekt' : project?.name || (state.folder ? baseName(state.folder) : 'Kein Projekt')}</span>
           <Icon name="chevDown" size={13} />
         </button>
         <button type="button" id="sidebar-btn" className={`icon-btn${rightOpen ? ' on' : ''}`} title="Dateien, Vorschau und Browser ein- oder ausblenden" aria-label="Seitenleiste rechts"
@@ -1069,14 +1086,20 @@ export default function App() {
             update={state.update} onUpdate={() => api().updateAction()}
             onRefresh={loadChats}
             teams={teams.map((t) => (t.id === team?.id || (t.last > 0 && (seenTeams[t.id] || 0) >= t.last) ? { ...t, unread: 0 } : t))} activeTeam={team?.id || null} onOpenTeam={openTeam}
-            shared={shared} activeShared={sharedItem?.id || null} onOpenShared={openShared} onSharedChanged={loadShared} notice={notice}
+            shared={shared} activeShared={sharedItem && sharedItem.kind !== 'folder' ? sharedItem.id : null} onOpenShared={openShared} onSharedChanged={loadShared} notice={notice}
+            activeSharedFolder={sharedItem?.kind === 'folder' ? sharedItem.id : null} onOpenSharedFolder={openSharedFolder}
             onNewTeam={() => setDialog({ name: 'group-new', onDone: (r) => { api().groupsList().then((l) => { if (l?.ok) setTeams(l.groups || []); }); if (r?.group?.id) openTeam(r.group.id); } })} />
         ) : <span />}
         {leftOpen ? <div className="resizer" data-panel="chatbar" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Breite der Projekte"
           title="Ziehen: Breite ändern · Doppelklick: Standardbreite" onPointerDown={startResize('chatbar')} onDoubleClick={resetWidth('chatbar')} onKeyDown={keyResize('chatbar')} /> : <span />}
 
         <section className={`chat-area${!turns.length && !needsLogin ? ' empty' : ''}${team && !needsLogin ? ' team-open' : ''}${sharedItem && !team && !needsLogin ? ' shared-open' : ''}`}>
-          {sharedItem && !team && !needsLogin ? <SharedChatView key={sharedItem.id} item={sharedItem} onCopy={(t) => api().copy(t)} /> : null}
+          {sharedItem && !team && !needsLogin && sharedItem.kind === 'folder' && sharedFolder ? (
+            <SharedFolderView key={sharedFolder.id} folder={sharedFolder} folders={shared} local={groups.find((g) => g.shared === sharedFolder.id) || null}
+              me={state.ask?.user || ''} chatId={chatId} chatSync={state.chatSync !== false} onNewChat={newSharedChat} onOpenChat={openShared} onOpenLocal={openChat}
+              onOpenFolder={openSharedFolder} onSettings={(pane) => setDialog({ name: 'settings', pane })} />
+          ) : null}
+          {sharedItem && !team && !needsLogin && sharedItem.kind !== 'folder' ? <SharedChatView key={sharedItem.id} item={sharedItem} onCopy={(t) => api().copy(t)} /> : null}
           {team && !needsLogin ? (
             <GroupView key={team.id} group={team} notice={notice} models={state.models || []}
               onModel={async (m) => { const r = await api().groupsSetModel(team.id, m); if (r?.ok) setTeam((t) => (t ? { ...t, model: m } : t)); else notice(r?.reason || 'Das Modell liess sich nicht speichern.'); }}
@@ -1132,13 +1155,15 @@ export default function App() {
               {!turns.length ? (
                 <div id="welcome" className="welcome">
                   <img src="./tf-mark.png" alt="" className="welcome-mark logo-mark" />
-                  <h1>{codeView ? `Woran programmieren wir${project && !free ? ` in ${project.name}` : ''}?` : free ? 'Was möchtest du wissen?' : `Woran arbeiten wir${project ? ` in ${project.name}` : ''}?`}</h1>
+                  <h1>{codeView ? `Woran programmieren wir${project && !free ? ` in ${project.name}` : ''}?` : sharedHere ? `Neuer Chat in «${sharedHere.name}»` : free ? 'Was möchtest du wissen?' : `Woran arbeiten wir${project ? ` in ${project.name}` : ''}?`}</h1>
                   {codeView ? (
                     // Startseite von ASK Code (E104): wofür der Modus da ist, und Beispiele zum Anklicken
                     <div id="code-welcome" className="code-welcome">
                       <p className="muted">ASK Code ist für deine Programmier-Projekte da: ASK liest deinen Code, ändert ihn gezielt, führt Befehle und Tests im Terminal aus und zeigt dir jede Änderung zum Vergleichen und Zurücksetzen.</p>
                       {free ? <p className="muted">Wähle links ein Projekt oder <button type="button" className="link" onClick={() => setDialog({ name: 'project' })}>lege eines an</button>.</p> : null}
                     </div>
+                  ) : sharedHere ? (
+                    <p id="free-hint" className="muted">Chat im geteilten Ordner «{sharedHere.name}»: Alle, mit denen der Ordner geteilt ist, lesen ihn in ASK mit. ASK antwortet, sucht im Web und erstellt Bilder, ändert aber keine Dateien.</p>
                   ) : free ? (
                     <p id="free-hint" className="muted">Chat ohne Projekt: ASK antwortet, sucht im Web und erstellt Bilder, ändert aber keine Dateien.{' '}
                       <button type="button" className="link" onClick={() => setDialog({ name: 'project' })}>Für Dateien ein Projekt anlegen</button></p>

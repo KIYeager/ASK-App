@@ -97,6 +97,36 @@ pub fn is_free_dir(folder: &str) -> bool {
     crate::util::same_path(folder, &free_dir().to_string_lossy())
 }
 
+/// Chats in geteilten Ordnern von ASK (ENTSCHEIDE E125): je Ordner ein Ort `geteilt/<Kennung in ASK>` in den Daten der
+/// App. Dort gilt dasselbe wie bei den Chats ohne Projekt: nur Gespräch, Web und Bilder, keine Dateien eines Projekts.
+pub fn shared_dir() -> PathBuf {
+    user_data().join("geteilt")
+}
+
+/// Kennung eines Ordners in ASK, wie sie als Name eines Ordners der App taugt (Open WebUI nimmt UUIDs)
+pub fn valid_shared_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Ort der Chats eines geteilten Ordners; None bei einer Kennung, die kein Ordnername sein darf
+pub fn shared_place(id: &str) -> Option<PathBuf> {
+    valid_shared_id(id).then(|| shared_dir().join(id))
+}
+
+/// Kennung in ASK, wenn `folder` der Ort eines geteilten Ordners ist
+pub fn shared_id(folder: &str) -> Option<String> {
+    let p = Path::new(folder.trim_end_matches(['\\', '/']));
+    let id = p.file_name()?.to_string_lossy().to_string();
+    let parent = p.parent()?.to_string_lossy().to_string();
+    (valid_shared_id(&id) && crate::util::same_path(&parent, &shared_dir().to_string_lossy())).then_some(id)
+}
+
+/// Ein Ort nur für Gespräche: die Chats ohne Projekt oder ein geteilter Ordner (E125). Dort gibt es kein Terminal im
+/// Projekt, keine Sicherungen, keine Anweisungen des Projekts und keine Werkzeuge, die Dateien ändern.
+pub fn is_chat_only(folder: &str) -> bool {
+    is_free_dir(folder) || shared_id(folder).is_some()
+}
+
 pub fn resources(parts: &[&str]) -> PathBuf {
     let mut p = cfg().read().resources_dir.clone();
     for part in parts {
@@ -183,5 +213,21 @@ mod tests {
         assert!(!super::is_free_dir(""));
         assert!(!super::is_free_dir(&super::user_data().to_string_lossy()), "die Daten der App selbst sind kein Chat-Ordner");
         assert!(!super::is_free_dir(&free.join("unter").to_string_lossy()));
+    }
+
+    #[test]
+    fn orte_geteilter_ordner_werden_erkannt() {
+        let place = super::shared_place("3f2a-9c_1").unwrap();
+        let text = place.to_string_lossy().to_string();
+        assert_eq!(super::shared_id(&text).as_deref(), Some("3f2a-9c_1"));
+        assert_eq!(super::shared_id(&format!("{text}{}", std::path::MAIN_SEPARATOR)).as_deref(), Some("3f2a-9c_1"));
+        assert!(super::is_chat_only(&text));
+        assert!(super::is_chat_only(&super::free_dir().to_string_lossy()));
+        assert!(!super::is_free_dir(&text), "ein geteilter Ordner ist nicht die Liste «Chats»");
+        assert!(super::shared_place("../weg").is_none() && super::shared_place("").is_none() && super::shared_place("a b").is_none());
+        assert!(super::shared_id(&super::shared_dir().to_string_lossy()).is_none());
+        assert!(super::shared_id(&place.join("unter").to_string_lossy()).is_none());
+        assert!(!super::is_chat_only(&super::user_data().join("x").to_string_lossy()));
+        assert!(!super::is_chat_only(""));
     }
 }

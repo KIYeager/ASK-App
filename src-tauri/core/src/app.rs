@@ -128,6 +128,15 @@ pub const CHAT_MODES: [&str; 3] = ["auto", "nachfragen", "plan"];
 /// Modi in ASK Code (E102), wie in Claude Code: Nachfragen, Änderungen erlauben, Planmodus, Auto (ASK prüft), Alles erlauben
 pub const CODE_MODES: [&str; 5] = ["nachfragen", "dateien", "plan", "auto", "alles"];
 const NOTES: &str = ".ask/projekt.md";
+/// Name und Kennung eines geteilten Ordners an seinem Ort in der App (E125), neben `.ask/chats`
+const SHARED_INFO: &str = "ordner.json";
+
+/// Ort der Chats eines geteilten Ordners von ASK in der App (ENTSCHEIDE E125)
+pub(crate) struct SharedPlace {
+    pub id: String,
+    pub folder: String,
+    pub name: String,
+}
 /// Seite mit den Neuerungen aller Versionen (Release-Repository aus app-config.json)
 fn releases_url() -> String {
     let c = settings::app_config()["updates"].clone();
@@ -819,13 +828,15 @@ impl App {
         self.chat_sync.set_hooks(crate::chatsync::Hooks {
             scopes: Arc::new(move || {
                 let Some(_a) = m1.upgrade() else { return Vec::new() };
-                let mut out = vec![crate::chatsync::Scope { folder: Self::free_folder(), project: None }];
+                let mut out = vec![crate::chatsync::Scope { folder: Self::free_folder(), ..Default::default() }];
                 for p in settings::load()["projects"].as_array().cloned().unwrap_or_default() {
                     let (folder, name) = (str_of(&p, "folder"), str_of(&p, "name"));
                     if !folder.is_empty() && !paths::is_free_dir(&folder) && Path::new(&folder).exists() {
-                        out.push(crate::chatsync::Scope { project: Some(if name.is_empty() { win_basename(&folder) } else { name }), folder });
+                        out.push(crate::chatsync::Scope { project: Some(if name.is_empty() { win_basename(&folder) } else { name }), folder, ..Default::default() });
                     }
                 }
+                // Geteilte Ordner, in denen hier schon ein Chat angelegt wurde (E125)
+                out.extend(Self::shared_places().into_iter().map(|p| crate::chatsync::Scope { folder: p.folder, remote: Some(p.id), ..Default::default() }));
                 out
             }),
             busy: Arc::new(move |folder, id| m2.upgrade().is_some_and(|a| a.all_agents().iter()
@@ -1090,8 +1101,9 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "askUrl": s["askUrl"],
             "secureDns": self.dns.enabled(),
             "folder": s["folder"],
-            // Sichtbar sind die Chats ohne Projekt (E78): kein Terminal nötig, keine Dateien, kein GitHub
-            "free": paths::is_free_dir(&js_string(&s["folder"])),
+            // Sichtbar sind die Chats ohne Projekt (E78) oder ein geteilter Ordner (E125): kein Terminal nötig, keine Dateien, kein GitHub
+            "free": paths::is_chat_only(&js_string(&s["folder"])),
+            "shared": paths::shared_id(&js_string(&s["folder"])).map(|id| json!({ "id": id, "name": Self::shared_name(Path::new(&js_string(&s["folder"]))) })),
             "recent": s["recent"],
             "warningAccepted": s["warningAccepted"],
             "sidebarOpen": s["sidebarOpen"],
@@ -1280,7 +1292,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
 
     fn snapshots_for(&self, folder: &str) -> Option<Arc<Snapshots>> {
         // Chats ohne Projekt ändern keine Dateien: keine Sicherung, kein «Rückgängig» (E78)
-        if folder.is_empty() || paths::is_free_dir(folder) {
+        if folder.is_empty() || paths::is_chat_only(folder) {
             return None;
         }
         let key = path_key(folder);
@@ -1300,7 +1312,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         let auto = self.test_mode && env_on("ASK_TEST_AUTOCONFIRM");
         let rt_weak = rt.map(Arc::downgrade);
         let ws = rt.map(|r| r.workspace.clone());
-        let free = paths::is_free_dir(folder);
+        let free = paths::is_chat_only(folder);
         let mut o = AgentOptions::new(self.ask.clone() as Arc<dyn ChatApi>, { let f = f.clone(); move || f.clone() },
             { let me = me.clone(); move || me.upgrade().map(|a| a.current_model()).unwrap_or_default() });
         o.terminal = Some(Arc::new(terminal) as Arc<dyn TerminalEndpoint>);
@@ -1314,7 +1326,9 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 // Quellen (E84): Unterlagen im Ordner «Quellen», nur in Projekten
                 let quellen = if free { String::new() } else { let p = Path::new(&f); crate::sources::prompt(p, crate::sources::strict(p)) };
                 // Docs (offenes Doc, Kommentare) und Datum (E85) am Schluss: Sie ändern sich oft, der Anfang davor bleibt gleich
-                format!("{}{}{}{}{}{}{}{}{}{}{}", read_instruction("systemprompt.md", &f, chat), custom_instructions(&f, free), notes, quellen, templates, a.knowledge.system_prompt(&f), a.app_facts(), history, a.thinking_switch(), crate::docs::system_prompt(&f), crate::agent::date_prompt(chrono::Local::now()))
+                // Geteilter Ordner (E125): Andere lesen den Chat in ASK mit
+                let shared = if paths::shared_id(&f).is_some() { format!("\n\n# Geteilter Ordner\nDieser Chat liegt im geteilten Ordner «{}» von ASK. Alle, mit denen der Ordner geteilt ist, lesen ihn dort mit.", Self::shared_name(Path::new(&f))) } else { String::new() };
+                format!("{}{}{}{}{}{}{}{}{}{}{}{}", read_instruction("systemprompt.md", &f, chat), custom_instructions(&f, free), shared, notes, quellen, templates, a.knowledge.system_prompt(&f), a.app_facts(), history, a.thinking_switch(), crate::docs::system_prompt(&f), crate::agent::date_prompt(chrono::Local::now()))
             }
         });
         // Teile des Systemprompts für die Ansicht «Kontext» (E110)
@@ -1476,7 +1490,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             if state == "läuft" && !*started.lock() {
                 *started.lock() = true;
                 // Chats ohne Projekt sind schon offen (open_folder wartet dort nicht auf das Terminal)
-                if active && !paths::is_free_dir(&rt.folder) {
+                if active && !paths::is_chat_only(&rt.folder) {
                     a.open_pending_or_latest(&rt);
                 }
             }
@@ -1701,7 +1715,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
     /// Chat (id oder NEW) in einem Ordner öffnen; bei anderem Ordner zuerst wechseln.
     async fn open_chat(&self, folder: &str, id: &str) -> Value {
         // Chats ohne Projekt (E78) hängen nicht am Terminal: Es liest dort nur Anhänge und darf auch fehlen
-        if same_path(folder, &js_string(&settings::get("folder"))) && (self.terminal().state() == "läuft" || paths::is_free_dir(folder)) {
+        if same_path(folder, &js_string(&settings::get("folder"))) && (self.terminal().state() == "läuft" || paths::is_chat_only(folder)) {
             let rt = self.runtime(folder);
             return if self.open_in_runtime(&rt, id) { json!({ "ok": true }) } else { fail("Diesen Chat gibt es nicht mehr.") };
         }
@@ -1717,10 +1731,15 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
     /// seinem eigenen Terminal und Ordner (ENTSCHEIDE E52).
     pub async fn open_folder(&self, folder: &str, name: &str) -> Value {
         // Der Ordner der Chats ohne Projekt liegt in den Daten der App (E78): keine Prüfung wie bei Projekten
-        // (AppData ist dort gesperrt), und er kommt nicht in die Projektliste
-        let free = paths::is_free_dir(folder);
-        let path = if free {
+        // (AppData ist dort gesperrt), und er kommt nicht in die Projektliste. Ebenso die Orte geteilter Ordner (E125),
+        // die shared_new_chat anlegt.
+        let free = paths::is_chat_only(folder);
+        let path = if paths::is_free_dir(folder) {
             Self::free_folder()
+        } else if free {
+            let place = paths::shared_id(folder).and_then(|id| paths::shared_place(&id)).filter(|p| p.is_dir());
+            let Some(place) = place else { return fail("Diesen geteilten Ordner gibt es hier nicht (mehr).") };
+            place.to_string_lossy().to_string()
         } else {
             let result = crate::folders::check_folder(folder, &crate::folders::FolderContext::system());
             let Some(path) = result.path.clone().filter(|_| result.ok) else { return result.to_json() };
@@ -1784,6 +1803,51 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         let dir = paths::free_dir();
         let _ = std::fs::create_dir_all(&dir);
         dir.to_string_lossy().to_string()
+    }
+
+    /// Orte der geteilten Ordner von ASK, in denen es hier Chats gibt (ENTSCHEIDE E125), nach Name
+    pub(crate) fn shared_places() -> Vec<SharedPlace> {
+        Self::shared_places_in(&paths::shared_dir())
+    }
+
+    fn shared_places_in(dir: &Path) -> Vec<SharedPlace> {
+        let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+        let mut out: Vec<SharedPlace> = rd.flatten().filter(|e| e.path().is_dir()).filter_map(|e| {
+            let id = e.file_name().to_string_lossy().to_string();
+            paths::valid_shared_id(&id).then(|| SharedPlace { name: Self::shared_name(&e.path()), folder: e.path().to_string_lossy().to_string(), id })
+        }).collect();
+        out.sort_by_key(|p| p.name.to_lowercase());
+        out
+    }
+
+    /// Name des geteilten Ordners, wie er beim Anlegen des ersten Chats hiess
+    fn shared_name(place: &Path) -> String {
+        std::fs::read_to_string(place.join(".ask").join(SHARED_INFO)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .map(|v| str_of(&v, "name")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Geteilter Ordner".into())
+    }
+
+    /// Neuer Chat in einem geteilten Ordner (E125): nur mit Schreibrecht und wenn die Chats über ASK laufen (E99), sonst
+    /// käme er dort nie an. Legt den Ort an und zeigt einen neuen, leeren Chat; ASK bekommt ihn mit der ersten Nachricht.
+    async fn shared_new_chat(&self, id: &str) -> Value {
+        let Some(place) = paths::shared_place(id) else { return fail("Diesen Ordner gibt es nicht.") };
+        if !crate::chatsync::ChatSync::enabled() {
+            return fail("Dafür muss «Chats in ASK speichern» an sein (Einstellungen → Chat): Sonst käme der Chat nie im geteilten Ordner an.");
+        }
+        let api = crate::shared::Shared::new(self.ask.clone());
+        let me = api.me().await;
+        let folder = match api.folders(&me).await {
+            Ok(list) => list.into_iter().find(|f| str_of(f, "id") == id),
+            Err(e) => return fail(format!("ASK ist gerade nicht erreichbar ({e}).")),
+        };
+        let Some(folder) = folder else { return fail("Diesen Ordner gibt es nicht mehr, oder er ist nicht mehr mit dir geteilt.") };
+        if !bool_of(&folder, "write") {
+            return fail("In diesem Ordner darfst du nur lesen. Schreibrechte vergibt, wem der Ordner gehört.");
+        }
+        let info = place.join(".ask");
+        if let Err(e) = std::fs::create_dir_all(&info).and_then(|_| std::fs::write(info.join(SHARED_INFO), json!({ "id": id, "name": str_of(&folder, "name") }).to_string())) {
+            return fail(format!("Der Ort für die Chats lässt sich nicht anlegen: {e}"));
+        }
+        self.open_chat(&place.to_string_lossy(), NEW).await
     }
 
     /// Chats ohne Projekt zeigen: wie ein Projekt mit eigenem Ordner, aber der Agent bekommt dort nur Werkzeuge,
@@ -1866,7 +1930,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
 
     /// Ordner aus der Liste nehmen. Beim aktuellen Ordner auch Terminal und Beobachtung beenden.
     fn forget_folder(&self, f: &str) -> bool {
-        if paths::is_free_dir(f) {
+        if paths::is_chat_only(f) {
             return false; // kein Projekt: steht nicht in der Liste
         }
         let current = same_path(f, &js_string(&settings::get("folder")));
@@ -1938,6 +2002,18 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             let exists = Path::new(&pf).exists();
             json!({ "folder": pf, "name": p["name"], "color": p["color"], "current": same_path(&pf, &folder), "missing": !exists,
                 "chats": if exists { agent.list(&pf) } else { json!([]) } })
+        }));
+        // Geteilte Ordner mit Chats aus der App (E125): Die Seitenleiste zeigt sie unter «Geteilt», nicht als Projekt
+        // Jeder Chat mit seiner Kennung in ASK (remote), damit er dort nicht doppelt steht
+        groups.extend(Self::shared_places().into_iter().map(|p| {
+            let remote = crate::chatsync::remote_ids(&p.folder);
+            let mut chats = agent.list(&p.folder);
+            for c in chats.as_array_mut().into_iter().flatten() {
+                if let Some(r) = remote.get(&str_of(c, "id")) {
+                    c["remote"] = json!(r);
+                }
+            }
+            json!({ "folder": p.folder, "name": p.name, "color": "", "shared": p.id, "current": same_path(&p.folder, &folder), "missing": false, "chats": chats })
         }));
         Value::Array(groups)
     }
@@ -2109,7 +2185,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         Fut: std::future::Future<Output = anyhow::Result<Value>>,
     {
         let folder = js_string(&settings::get("folder"));
-        if folder.is_empty() || paths::is_free_dir(&folder) {
+        if folder.is_empty() || paths::is_chat_only(&folder) {
             return json!({ "ok": false, "message": "Kein Projekt geöffnet." });
         }
         match f(PathBuf::from(folder)).await {
@@ -2126,7 +2202,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         Fut: std::future::Future<Output = anyhow::Result<Value>>,
     {
         let folder = js_string(&settings::get("folder"));
-        if folder.is_empty() || paths::is_free_dir(&folder) {
+        if folder.is_empty() || paths::is_chat_only(&folder) {
             return json!({ "ok": false, "message": "Kein Projekt geöffnet." });
         }
         if self.st.lock().runtimes.get(&path_key(&folder)).is_some_and(|rt| rt.busy()) {
@@ -2253,6 +2329,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 // Mit Schreibrecht (E119): Unterordner anlegen, umbenennen
                 "folder-create" => { let me = api.me().await; api.create_folder(&sarg(a, 0), &sarg(a, 1), &me).await.map(|f| json!({ "ok": true, "folder": f })).unwrap_or_else(fail) }
                 "folder-rename" => api.rename_folder(&sarg(a, 0), &sarg(a, 1)).await.map(|_| json!({ "ok": true })).unwrap_or_else(fail),
+                // Neuer eigener Chat im geteilten Ordner (E125)
+                "new-chat" => self.shared_new_chat(&sarg(a, 0)).await,
                 _ => return Err(format!("Unbekannter Aufruf: {channel}")),
             });
         }
@@ -2383,7 +2461,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 }
             }
             "folder:menu" => { let me = self.clone(); spawn(async move { let items = me.folder_menu_items(); me.popup_menu(items).await; }); Value::Null }
-            "folder:show" => { let f = js_string(&settings::get("folder")); if !f.is_empty() && !paths::is_free_dir(&f) { self.host.open_path(&f).await; } Value::Null }
+            "folder:show" => { let f = js_string(&settings::get("folder")); if !f.is_empty() && !paths::is_chat_only(&f) { self.host.open_path(&f).await; } Value::Null }
             "terminal:restart" => { self.start_terminal(); Value::Null }
             "terminal:logs" => json!(self.terminal().logs().join("\n")),
             "warning:accept" => { settings::set(json!({ "warningAccepted": true })); self.push_state(); Value::Null }
@@ -2492,6 +2570,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if free.join(".ask").join("chats").exists() {
                     projects.insert(0, json!({ "folder": free.to_string_lossy(), "name": "Chats ohne Projekt", "color": "" }));
                 }
+                // Chats in geteilten Ordnern (E125) zählen auch
+                projects.extend(Self::shared_places().into_iter().map(|p| json!({ "folder": p.folder, "name": format!("Geteilt: {}", p.name), "color": "" })));
                 let mut result = serde_json::to_value(crate::usage::aggregate(&projects, Default::default())).unwrap_or(json!({}));
                 result["ask"] = if arg(a, 0) == json!(false) { Value::Null } else {
                     crate::usage::ask_usage(Some(&self.ask), Default::default()).await.unwrap_or(Value::Null)
@@ -2533,7 +2613,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:steer" => json!(agent.steer(&sarg(a, 0))),
             "instructions:get" => {
                 let f = js_string(&settings::get("folder"));
-                let free = paths::is_free_dir(&f);
+                let free = paths::is_chat_only(&f);
                 json!({ "global": settings::get("instructions"), "project": if free { Value::Null } else { json!(std::fs::read_to_string(Path::new(&f).join(INSTRUCTIONS_FILE)).unwrap_or_default()) }, "free": free })
             }
             "instructions:set" => {
@@ -2541,7 +2621,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 if let Some(g) = v.get("global").and_then(Value::as_str) { settings::set(json!({ "instructions": crate::util::take_chars(g, INSTRUCTIONS_MAX) })); }
                 if let Some(p) = v.get("project").and_then(Value::as_str) {
                     let f = js_string(&settings::get("folder"));
-                    if !f.is_empty() && !paths::is_free_dir(&f) {
+                    if !f.is_empty() && !paths::is_chat_only(&f) {
                         let file = Path::new(&f).join(INSTRUCTIONS_FILE);
                         if p.trim().is_empty() { let _ = std::fs::remove_file(&file); } else {
                             if let Some(d) = file.parent() { let _ = std::fs::create_dir_all(d); }
@@ -2594,7 +2674,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             }
             "github:status" => {
                 let folder = js_string(&settings::get("folder"));
-                let res: anyhow::Result<Value> = if folder.is_empty() || paths::is_free_dir(&folder) {
+                let res: anyhow::Result<Value> = if folder.is_empty() || paths::is_chat_only(&folder) {
                     let login = if self.github.github_connected() { self.github.whoami().await.unwrap_or_default() } else { String::new() };
                     let accounts: Vec<Value> = self.github.accounts().iter().map(crate::gitaccounts::Account::public).collect();
                     Ok(json!({ "linked": false, "connected": self.github.connected(), "login": login, "accounts": accounts }))
@@ -2648,7 +2728,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "chat:delete" => {
                 let (folder, id, title) = (sarg(a, 0), sarg(a, 1), sarg(a, 2));
                 let res = self.show_box(json!({ "type": "question", "buttons": ["Löschen", "Abbrechen"], "defaultId": 1, "cancelId": 1, "dangerId": 0,
-                    "message": "Chat löschen?", "detail": if paths::is_free_dir(&folder) { format!("«{title}» kommt in den Papierkorb (Menü unten links) und lässt sich dort 30 Tage lang wiederherstellen.") }
+                    "message": "Chat löschen?", "detail": if paths::is_chat_only(&folder) { format!("«{title}» kommt in den Papierkorb (Menü unten links) und lässt sich dort 30 Tage lang wiederherstellen.") }
                         else { format!("«{title}» wird aus {folder} entfernt und kommt in den Papierkorb (Menü unten links), 30 Tage lang. Die Dateien im Ordner bleiben.") } })).await;
                 // Während der Rückfrage kann ein anderer Chat sichtbar geworden sein (Klick auf eine Benachrichtigung)
                 let agent = self.agent();
@@ -2675,7 +2755,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             // Entwicklungsserver des sichtbaren Projekts (ENTSCHEIDE E48). Die Person startet ohne Rückfrage: Sie tippt den Befehl selbst.
             "servers:list" => self.active_rt().map(|rt| json!(rt.servers.list())).unwrap_or(json!([])),
             "servers:start" => match self.active_rt() {
-                Some(rt) if paths::is_free_dir(&rt.folder) => fail("Server gibt es nur in einem Projekt."),
+                Some(rt) if paths::is_chat_only(&rt.folder) => fail("Server gibt es nur in einem Projekt."),
                 Some(rt) if rt.terminal.state() == "läuft" => match rt.servers.start(&sarg(a, 0), &sarg(a, 1), "person").await {
                     Ok(s) => json!({ "ok": true, "server": s }),
                     Err(err) => fail(err.to_string()),
@@ -2757,7 +2837,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
 
     /// Ist das ein Ort für Chats: die Chats ohne Projekt oder ein Projekt aus der Liste, dessen Ordner es gibt?
     fn chat_place(folder: &str) -> bool {
-        paths::is_free_dir(folder) || (settings::find_project(folder).is_some() && Path::new(folder).is_dir())
+        paths::is_free_dir(folder) || (paths::shared_id(folder).is_some() && Path::new(folder).is_dir())
+            || (settings::find_project(folder).is_some() && Path::new(folder).is_dir())
     }
 
     /// Chat in ein anderes Projekt oder zu den Chats ohne Projekt verschieben (ENTSCHEIDE E78). War er sichtbar, geht
@@ -2801,6 +2882,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         }
         let place = if paths::is_free_dir(folder) {
             "Chat ohne Projekt".to_string()
+        } else if paths::shared_id(folder).is_some() {
+            format!("geteilter Ordner «{}»", Self::shared_name(Path::new(folder)))
         } else {
             format!("Projekt «{}»", settings::find_project(folder).map(|p| str_of(&p, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| win_basename(folder)))
         };
@@ -3052,6 +3135,26 @@ mod tests {
         assert_eq!(effective_context(1_000_000, 0, 250_000), 250_000, "ASK meldet mehr: die Einstellung begrenzt");
         assert_eq!(effective_context(0, 32_768, 250_000), 32_768, "aus einer Fehlermeldung gelernt");
         assert_eq!(effective_context(131_072, 8_192, 250_000), 131_072, "die Angabe von ASK geht vor");
+    }
+
+    #[test]
+    fn orte_geteilter_ordner_mit_namen() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = |id: &str, name: Option<&str>| {
+            let p = dir.path().join(id).join(".ask");
+            std::fs::create_dir_all(&p).unwrap();
+            if let Some(n) = name {
+                std::fs::write(p.join(SHARED_INFO), json!({ "id": id, "name": n }).to_string()).unwrap();
+            }
+        };
+        place("a-1", Some("Zebra"));
+        place("b-2", None);
+        place("c-3", Some("Anträge"));
+        std::fs::create_dir_all(dir.path().join("kein gültiger Name")).unwrap();
+        std::fs::write(dir.path().join("d-4"), "eine Datei").unwrap();
+        let list: Vec<(String, String)> = App::shared_places_in(dir.path()).into_iter().map(|p| (p.id, p.name)).collect();
+        assert_eq!(list, vec![("c-3".into(), "Anträge".into()), ("b-2".into(), "Geteilter Ordner".into()), ("a-1".into(), "Zebra".into())]);
+        assert!(App::shared_places_in(&dir.path().join("fehlt")).is_empty());
     }
 
     #[test]
