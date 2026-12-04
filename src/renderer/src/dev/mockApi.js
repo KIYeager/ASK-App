@@ -25,7 +25,8 @@ let state = {
   contextSize: 250000, contextReserve: 30000,
   webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: true, subagents: 3, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
   version: '0.2.3', update: { state: params.get('update') || 'verfügbar', current: '0.2.3', version: '0.2.4', percent: 42, countdown: 7, beta: false, enabled: true, portable: false, postponed: false },
-  prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour'), view: params.get('ansicht') === 'code' ? 'code' : 'ask' }, // ?tour=1 zeigt die Einführung, ?ansicht=code öffnet ASK Code
+  prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour'), view: params.get('ansicht') === 'code' ? 'code' : 'ask', // ?tour=1 zeigt die Einführung, ?ansicht=code öffnet ASK Code
+    sidebarNew: params.get('leiste') === 'neu', tabs: params.get('tabs') !== 'aus' }, // ?leiste=neu: neue Seitenleiste (E124), ?tabs=aus: ohne Tabs
   codeMode: 'nachfragen', codeSubagents: 'oft',
   chat: { id: 'c1', title: 'Ausgaben auswerten', running: false, goal: null, pinned: false, context: { tokens: 18400, estimated: false, limit: 131072 } },
   catalogs: [{ repo: 'KIYeager/ASK-Erweiterungen', eigen: false }, { repo: 'anthropics/skills', eigen: false }],

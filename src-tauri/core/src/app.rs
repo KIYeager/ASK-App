@@ -958,7 +958,9 @@ impl App {
         let defaults = json!({ "verbose": false, "todoCollapsed": true, "notify": true, "tourDone": false,
             "fontSize": "normal", "chatWidth": "normal", "sendKey": "enter", "accent": "", "stepsOpen": false, "autoUpdate": true, "backupDays": 14,
             // Ansicht des Fensters (ASK Code, E102): «ask» oder «code»; die App hat ein Hauptfenster, darum gilt sie für dieses
-            "view": "ask" });
+            "view": "ask",
+            // Neue Seitenleiste (E124, Standard aus) und Tabs oben (Standard an)
+            "sidebarNew": false, "tabs": true });
         let stored = settings::get("prefs");
         let mut out = Map::new();
         for (k, v) in defaults.as_object().expect("Objekt") {

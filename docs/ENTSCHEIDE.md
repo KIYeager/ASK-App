@@ -1802,3 +1802,19 @@ Wunsch: Die Grenze von 3000 Zeichen für Skills, die ASK mit `skill_erstellen` a
 - Selbst angelegte, importierte und aus Katalogen hinzugefügte Skills betrifft der Schalter nicht (sie hatten nie diese Grenze), ebenso wenig die Anzeige von `skill_lesen` im Chat (Vorschau, das Modell bekommt immer die ganze Anleitung).
 
 Tests: `memorytools.rs` (`skill_erstellen_ohne_grenze_wenn_die_person_sie_ausschaltet`, Meldung nennt den Schalter).
+
+## E124 Neue Seitenleiste und Tabs ausblendbar
+
+Wunsch: Die Leiste links soll Projekte und Bereiche deutlicher trennen, und die Tabs oben sollen sich ausblenden lassen. Beides als Schalter unter Einstellungen → Darstellung, gespeichert in den UI-Einstellungen (`prefs`).
+
+- **«Neue Seitenleiste»** (`sidebarNew`, Standard aus): Wer nichts ändert, sieht die gewohnte Leiste unverändert (gleiche Pixel wie vorher, geprüft mit Bildschirmfotos). Eingeschaltet:
+  - Reihenfolge Angeheftet, Chats, Projekte, Gruppen, Geteilt; eine Linie trennt die Bereiche, Titel fett mit Anzahl.
+  - «Angeheftet» sammelt angeheftete Chats aus allen Projekten (Farbpunkt des Projekts davor); in ihrer Liste stehen sie dann nicht noch einmal. Bei einer Suche gibt es den Bereich nicht, die Treffer stehen wie sonst bei ihrem Projekt.
+  - «Chats» unter Heute, Gestern, Diese Woche (ab Montag) und Älter, rechts die Uhrzeit, der Wochentag oder das Datum (`lib/sidebar.mjs`, Ortszeit des Laptops). Beim Darüberfahren steht dort das Menü.
+  - Projekte als Karten mit Rahmen und Kopf in ihrer Farbe und der Zahl ihrer Chats. Nur das Projekt des offenen Chats ist aufgeklappt; andere öffnet ein Klick, bis die App neu startet. «Projekte» selbst lässt sich zuklappen.
+  - «Neuer Chat» zeigt Ctrl N. Ctrl+K steht nicht im Suchfeld, weil Ctrl+K den Schnellwechsel öffnet und nicht die Suche.
+  - Ohne Gruppen eine Zeile «Gruppe anlegen» statt des Absatzes.
+- **«Tabs zeigen»** (`tabs`, Standard an): Aus blendet nur die Leiste aus. Die Tabs gibt es weiter (höchstens sechs pro Sitzung wie bisher), Ctrl+Tab, Ctrl+1 bis 9, Ctrl+W und Ctrl+Shift+T wirken wie sonst. Leere Stellen der Kopfzeile ziehen weiter das Fenster.
+- Nicht über `einstellung_aendern` (E114): Es geht um Aussehen, das stellt die Person selbst ein.
+
+Tests: `tests/sidebar.test.js` (Tage, Zeit, Wochenbeginn, Winterzeit), `tests/ui/sidebar.test.mjs` (Schalter, Reihenfolge, Karten, Anheften, Tabs aus mit Ctrl+Tab und Ctrl+N).
