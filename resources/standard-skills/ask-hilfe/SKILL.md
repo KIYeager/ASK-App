@@ -218,6 +218,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 
 - Links «Geteilt»: Ordner, die in ASK (Open WebUI) mit der Person geteilt sind, mit Unterordnern. Fremde Chats öffnen sich zum Lesen; weiterschreiben im Browser bei ASK. Mit Schreibrecht «+» (Unterordner) und Stift (umbenennen), ohne Schreibrecht ein Auge: nur lesen. Schreibrechte vergibt, wem der Ordner gehört.
 - Mit «Neue Seitenleiste» (Einstellungen → Darstellung): Klick auf den Ordnernamen öffnet die Übersicht des Ordners (wem er gehört, Recht, Unterordner, alle Chats) und klappt ihn auf; der Pfeil davor klappt nur auf und zu.
+- Farben (nur mit «Neue Seitenleiste»): Jeder geteilte Ordner hat eine Farbe wie die Projekte, oberste Ordner stehen als farbige Karte da. Ändern: Rechtsklick auf den Ordner oder «…» beim Darüberfahren → Farbe wählen. Die Farbe gilt nur in dieser App, die anderen sehen ihre eigenen.
 - Neuer Chat im geteilten Ordner: in der Übersicht «Neuer Chat in diesem Ordner». Der Chat läuft in der App wie ein Chat ohne Projekt (antworten, Web, Bilder, keine Dateien ändern) und landet in ASK in diesem Ordner, alle mit Zugriff lesen mit. Braucht Schreibrecht und Einstellungen → Chat → «Chats in ASK speichern». Fehlt der Knopf, steht dort der Grund.
 - Eigene Chats aus der App stehen im Ordner mit «Du» und öffnen sich zum Weiterschreiben. Auf einem anderen Gerät kommen sie erst in die App, wenn man dort im Ordner einmal einen Chat angelegt hat.
 

@@ -192,7 +192,7 @@ const chatState = (c) => ({ id: c.id, title: titleOf(c.id), running: c.running, 
 function show(id, folder) {
   const c = chatOf(id, folder);
   const place = placeOf(c.folder);
-  state = { ...state, folder: c.folder, free: c.folder === FREE || !!place, shared: place ? { id: place.id, name: place.name } : null, terminal: { ...state.terminal, folder: c.folder }, chat: chatState(c) };
+  state = { ...state, folder: c.folder, free: c.folder === FREE || !!place, shared: place ? { id: place.id, name: place.name, color: sharedColor(place.id) } : null, terminal: { ...state.terminal, folder: c.folder }, chat: chatState(c) };
   push();
   emit('chat:changed', state.chat);
 }
@@ -791,6 +791,10 @@ const sharedFolders = params.get('erst') ? [] : [
   { id: 'sf2', name: 'APP ASK', parent: 'sf1', owner: 'u-noah', ownerName: 'Noah Frei', mine: false, write: true },
   { id: 'sf3', name: 'Governance', parent: 'sf1', owner: 'u-noah', ownerName: 'Noah Frei', mine: false, write: false },
 ];
+// Farben geteilter Ordner (E126) wie im Kern: selbst gewählt oder fest aus der Id, ohne Grau
+const PALETTE = ['#0082B4', '#F28855', '#4EB68E', '#EE716D', '#60C5E2', '#A2CE8D', '#A5ACAE'];
+const sharedChosen = {};
+const sharedColor = (id) => sharedChosen[id] || PALETTE[[...String(id)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 6];
 const sharedChats = {
   sf1: [],
   sf2: [{ id: 'sc1', title: 'Projektantrag', updated: Date.now() - 27 * 60000, owner: ME, ownerName: 'Lea Muster', mine: true, names: ['Lea Muster'] }],
@@ -800,7 +804,23 @@ const sharedChats = {
   ],
 };
 const sharedApi = {
-  sharedList: async () => ({ ok: true, folders: sharedFolders.map((f) => ({ ...f })) }),
+  sharedList: async () => ({ ok: true, folders: sharedFolders.map((f) => ({ ...f, color: sharedColor(f.id) })) }),
+  sharedMenu: async (id) => {
+    record('sharedMenu', id);
+    const current = sharedColor(id);
+    const names = ['TF Blau', 'Orange', 'Grün', 'Rot', 'Hellblau', 'Hellgrün', 'Grau'];
+    const mid = Date.now();
+    const key = await new Promise((resolve) => {
+      uiWaits[mid] = resolve;
+      emit('ui:menu', { id: mid, items: PALETTE.map((c, i) => ({ key: String(i), label: names[i], type: 'radio', checked: c === current, swatch: c, enabled: true })) });
+    });
+    const color = key == null ? null : PALETTE[Number(key)];
+    if (!color) return;
+    sharedChosen[id] = color;
+    emit('shared:color', { id, color });
+    emit('groups');
+    if (state.shared?.id === id) { state = { ...state, shared: { ...state.shared, color } }; push(); }
+  },
   sharedFolderCreate: async (parent, name) => {
     record('sharedFolderCreate', parent, name);
     const p = sharedFolders.find((f) => f.id === parent);
@@ -1078,7 +1098,7 @@ export function install() {
     },
     scheduleRun: async (id) => { record('scheduleRun', id); return { ok: true }; },
     onSchedule: on('schedule:changed'),
-    onTeamsChanged: on('groups:changed'),
+    onTeamsChanged: on('groups:changed'), onSharedColor: on('shared:color'),
     instructionsGet: async () => ({ ...instructions, free: !!state.free }),
     instructionsSet: async (v) => { record('instructionsSet', v); instructions = { ...instructions, ...v }; return { ok: true }; },
     renameFile: async (rel, name) => { record('renameFile', rel, name); for (const list of Object.values(tree)) for (const e of list) if (e.path === rel) { e.name = name; e.path = rel.replace(/[^\\]+$/, name); } return { ok: true }; },
@@ -1123,7 +1143,7 @@ export function install() {
     chatNew: async (folder) => { show(`neu${Date.now()}`, folder || state.folder); return { ok: true }; },
     chatGroups: async () => [{ folder: FREE, name: 'Chats', color: '', free: true, missing: false, current: state.folder === FREE, chats: [...freeChats] },
       ...projects.map((p) => ({ ...p, chats: [...p.chats], current: p.folder === state.folder })),
-      ...sharedPlaces.map((p) => ({ folder: p.folder, name: p.name, color: '', shared: p.id, missing: false, current: p.folder === state.folder, chats: [...p.chats] }))],
+      ...sharedPlaces.map((p) => ({ folder: p.folder, name: p.name, color: sharedColor(p.id), shared: p.id, missing: false, current: p.folder === state.folder, chats: [...p.chats] }))],
     chatOpen: async (folder, id) => {
       record('chatOpen', folder, id);
       const home = freeChats.some((x) => x.id === id) ? FREE : (projects.find((p) => p.chats.some((x) => x.id === id)) || sharedPlaces.find((p) => p.chats.some((x) => x.id === id)))?.folder;

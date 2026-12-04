@@ -550,7 +550,9 @@ export default function App() {
     if (!loggedIn) { setShared([]); return undefined; }
     loadShared();
     const t = setInterval(loadShared, 300000);
-    return () => clearInterval(t);
+    // Neue Farbe aus dem Menü (E126): ohne neu zu laden
+    const off = api().onSharedColor?.(({ id, color } = {}) => setShared((list) => list.map((f) => (f.id === id ? { ...f, color } : f))));
+    return () => { clearInterval(t); if (typeof off === 'function') off(); };
   }, [loggedIn]);
   const openShared = (c, f) => {
     setTeam(null);
@@ -1063,7 +1065,7 @@ export default function App() {
         <button type="button" id="folder-btn" className="crumb" hidden={leftOpen}
           title={sharedHere ? `Geteilter Ordner «${sharedHere.name}»\nKlicken für Projekte und Aktionen` : free ? 'Chat ohne Projekt\nKlicken für Projekte und Aktionen' : state.folder ? `${state.folder}\nKlicken für weitere Projekte und Aktionen` : 'Projekt wählen'}
           onClick={() => api().folderMenu()} disabled={!state.warningAccepted || !state.askUrl}>
-          {project?.color ? <span className="swatch" style={{ background: project.color }} /> : null}
+          {project?.color ? <span className="swatch" style={{ background: project.color }} /> : sharedHere?.color ? <span className="swatch" style={{ background: sharedHere.color }} /> : null}
           <span id="folder-name">{sharedHere ? `Geteilt: ${sharedHere.name}` : free ? 'Ohne Projekt' : project?.name || (state.folder ? baseName(state.folder) : 'Kein Projekt')}</span>
           <Icon name="chevDown" size={13} />
         </button>

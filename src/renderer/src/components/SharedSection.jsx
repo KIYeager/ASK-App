@@ -11,6 +11,7 @@ import { mergeShared } from '../lib/sharedFolder.mjs';
 // (E119) gibt es «Neuer Ordner» (+) und «Umbenennen» (Stift); ohne Recht zeigt ein Auge, dass man nur lesen darf.
 // Eigene Chats aus der App (E125) stehen im Ordner mit; ein Klick öffnet sie zum Weiterschreiben. Mit der neuen
 // Seitenleiste (modern) öffnet der Name die Übersicht des Ordners und klappt ihn auf, der Pfeil klappt nur auf und zu.
+// Dort hat jeder Ordner auch eine Farbe wie die Projekte (E126): oberste Ordner als Karte, Rechtsklick oder «…» wählt sie.
 const OPEN_KEY = 'ask.geteiltOffen';
 const readOpen = () => { try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || '[]')); } catch { return new Set(); } };
 const saveOpen = (s) => { try { localStorage.setItem(OPEN_KEY, JSON.stringify([...s])); } catch { /* ohne Speicher: nur für jetzt */ } };
@@ -75,6 +76,7 @@ export default function SharedSection({ folders = [], activeChat = null, query =
     if (!r?.ok) { notice?.(r?.reason || 'Der Ordner liess sich nicht umbenennen.'); return; }
     await onChanged?.();
   };
+  const menu = (e, f) => { e.preventDefault(); api().sharedMenu?.(f.id); };
   const q = query.trim().toLowerCase();
   const children = (parent) => folders.filter((f) => (f.parent || '') === parent);
 
@@ -87,8 +89,10 @@ export default function SharedSection({ folders = [], activeChat = null, query =
     const kids = children(f.id);
     if (q && !shown.length && !kids.length && !f.name.toLowerCase().includes(q)) return null;
     return (
-      <li key={f.id} className="shared-folder" data-shared={f.id}>
-        <div className={`shared-row${f.write ? ' can-write' : ''}${modern && activeFolder === f.id ? ' active' : ''}`}>
+      <li key={f.id} className={`shared-folder${modern && !depth ? ' card' : ''}`} data-shared={f.id}
+        style={modern ? { '--pc': f.color || 'var(--dim)' } : undefined}>
+        <div className={`shared-row${f.write ? ' can-write' : ''}${modern && activeFolder === f.id ? ' active' : ''}`}
+          onContextMenu={modern ? (e) => menu(e, f) : undefined}>
           {modern ? (
             <button type="button" className="icon-btn shared-chev" style={{ marginLeft: depth * 14 }} aria-expanded={isOpen}
               aria-label={`${f.name} ${isOpen ? 'zuklappen' : 'aufklappen'}`} onClick={() => toggle(f.id)}><Icon name={isOpen ? 'chevDown' : 'chevRight'} size={12} /></button>
@@ -106,14 +110,24 @@ export default function SharedSection({ folders = [], activeChat = null, query =
               <span className="ctitle">{f.name}</span>
             </button>
           )}
-          {f.write ? (
+          {!f.write && modern ? <Icon name="eye" size={12} className="shared-readonly" title="Nur lesen: Schreibrechte vergibt, wem der Ordner gehört" /> : null}
+          {f.write || modern ? (
             <span className="shared-actions">
-              <button type="button" className="icon-btn shared-new" title="Neuer Ordner hier drin" aria-label={`Neuer Ordner in ${f.name}`}
-                onClick={() => { openFolder(f.id); setEditing({ kind: 'neu', id: f.id }); }}><Icon name="plus" size={13} /></button>
-              <button type="button" className="icon-btn shared-rename" title="Umbenennen" aria-label={`${f.name} umbenennen`}
-                onClick={() => setEditing({ kind: 'name', id: f.id })}><Icon name="pen" size={12} /></button>
+              {f.write ? (
+                <>
+                  <button type="button" className="icon-btn shared-new" title="Neuer Ordner hier drin" aria-label={`Neuer Ordner in ${f.name}`}
+                    onClick={() => { openFolder(f.id); setEditing({ kind: 'neu', id: f.id }); }}><Icon name="plus" size={13} /></button>
+                  <button type="button" className="icon-btn shared-rename" title="Umbenennen" aria-label={`${f.name} umbenennen`}
+                    onClick={() => setEditing({ kind: 'name', id: f.id })}><Icon name="pen" size={12} /></button>
+                </>
+              ) : null}
+              {modern ? (
+                <button type="button" className="icon-btn shared-more" title="Farbe" aria-label={`Farbe für ${f.name}`}
+                  onClick={(e) => menu(e, f)}><Icon name="more" size={13} /></button>
+              ) : null}
             </span>
-          ) : <Icon name="eye" size={12} className="shared-readonly" title="Nur lesen: Schreibrechte vergibt, wem der Ordner gehört" />}
+          ) : null}
+          {!f.write && !modern ? <Icon name="eye" size={12} className="shared-readonly" title="Nur lesen: Schreibrechte vergibt, wem der Ordner gehört" /> : null}
         </div>
         {isOpen ? (
           <ul className="chat-items">
