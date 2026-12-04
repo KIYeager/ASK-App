@@ -1730,3 +1730,52 @@ button.ctx:hover { background: var(--hover); }
 .shared-actions .icon-btn { width: 22px; height: 22px; }
 .shared-readonly { color: var(--dim); flex: none; margin-right: 8px; opacity: 0; }
 .shared-row:hover .shared-readonly { opacity: 1; }
+
+/* Neue Seitenleiste (ENTSCHEIDE E124), Schalter unter Darstellung. Gewohnte Leiste: Die Hüllen um die Projekte zählen nicht, alles bleibt wie vorher */
+.projects-block, .projects-list { display: contents; }
+.projects-block > .side-label { margin-top: 8px; }
+.chatbar.modern .new-chat { border: 1px solid var(--line-2); background: var(--pane); color: var(--text); font-weight: 600; padding: 7px 10px; }
+.chatbar.modern .new-chat:hover:not(:disabled) { background: var(--hover); }
+.chatbar.modern .side-kbd { margin-left: auto; font: 11.5px var(--sans); color: var(--muted); }
+.chatbar.modern .search { border-color: var(--line); background: var(--pane); }
+.chatbar.modern .search:focus-within { border-color: var(--acc-line); }
+/* Bereiche mit einer Linie trennen */
+.chatbar.modern .chat-groups { gap: 0; }
+.chatbar.modern .chat-groups > * + * { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px; }
+.chatbar.modern .chat-groups > * > .side-label { margin-top: 0; }
+.chatbar.modern .side-label { padding-left: 0; font-weight: 700; }
+.chatbar.modern .side-label > span:first-child { padding-left: 8px; }
+.chatbar.modern .side-count, .chatbar.modern .pcount { flex: none; min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--hover); color: var(--muted);
+  font-size: 11px; font-weight: 600; line-height: 17px; letter-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.chatbar.modern .projects-block.collapsed .label-toggle .chev { opacity: 1; }
+/* Chats: dunklere Schrift, rechts die Zeit; beim Darüberfahren steht dort das Menü */
+.chatbar.modern .chat-item { position: relative; color: var(--text); padding-left: 10px; }
+.chatbar.modern .teams .chat-item:not(.team-item) { padding-left: 30px; }
+.chatbar.modern .chat-item.active { background: var(--acc-soft); color: var(--acc-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--acc-line); }
+.chatbar.modern .chat-item .swatch { width: 8px; height: 8px; border-radius: 50%; }
+.chatbar.modern .stime { flex: none; margin-left: auto; font-size: 11.5px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chatbar.modern .chat-item .cmenu-btn { position: absolute; right: 4px; top: 50%; margin: -11px 0 0; }
+.chatbar.modern .chat-item:hover .stime, .chatbar.modern .chat-item:focus-within .stime, .chatbar.modern .chat-item.active .stime { visibility: hidden; }
+.chatbar.modern .day-label { list-style: none; padding: 7px 10px 2px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.chatbar.modern .day-label:first-child { padding-top: 2px; }
+.chatbar.modern .side-add { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: none; padding: 5px 10px; border-radius: 8px; color: var(--muted); font: inherit; font-size: 13.5px; text-align: left; }
+.chatbar.modern .side-add:hover { background: var(--hover); color: var(--text); }
+.chatbar.modern .side-add-row { list-style: none; }
+/* Projekte als Karten in ihrer Farbe; nur das aktuelle ist offen */
+.chatbar.modern .projects-block { display: flex; flex-direction: column; gap: 6px; }
+.chatbar.modern .projects-list { display: flex; flex-direction: column; gap: 8px; }
+.chatbar.modern .projects-empty { padding-left: 8px; }
+.chatbar.modern .chat-group.project { flex: none; background: var(--pane); border: 1px solid color-mix(in srgb, var(--pc) 45%, var(--line)); border-radius: 10px; overflow: hidden; }
+.chatbar.modern .chat-group.project.current { border-color: color-mix(in srgb, var(--pc) 75%, var(--line)); }
+.chatbar.modern .chat-group.project > .group-head { border-radius: 0; background: color-mix(in srgb, var(--pc) 14%, var(--pane)); }
+.chatbar.modern .chat-group.project > .group-head:hover { background: color-mix(in srgb, var(--pc) 22%, var(--pane)); }
+.chatbar.modern .chat-group.project:not(.collapsed) > .group-head { border-bottom: 1px solid color-mix(in srgb, var(--pc) 30%, var(--line)); }
+.chatbar.modern .chat-group.project .group-toggle .pcount { margin-left: auto; background: color-mix(in srgb, var(--pc) 18%, var(--pane)); }
+.chatbar.modern .chat-group.project .chat-items { margin: 0; padding: 4px; }
+.chatbar.modern .chat-group.project .chat-item, .chatbar.modern .chat-group.project .chat-empty { padding-left: 22px; }
+.chatbar.modern .chat-group.project .chat-items .chat-items { padding: 0; }
+/* + und … der Karte liegen über Zahl und Pfeil, damit der Name die ganze Breite bekommt */
+.chatbar.modern .chat-group.project > .group-head { position: relative; }
+.chatbar.modern .chat-group.project .group-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
+.chatbar.modern .chat-group.project > .group-head:hover .group-toggle :is(.pcount, .chev),
+.chatbar.modern .chat-group.project > .group-head:focus-within .group-toggle :is(.pcount, .chev) { visibility: hidden; }

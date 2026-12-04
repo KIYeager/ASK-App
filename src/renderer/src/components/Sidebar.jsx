@@ -4,14 +4,21 @@ import PopMenu from './PopMenu.jsx';
 import SharedSection from './SharedSection.jsx';
 import { api } from '../api.js';
 import { formatTime, shortTime } from '../lib/format.js';
+import { dayGroups, sideTime } from '../lib/sidebar.mjs';
 
 const FREE_SHOWN = 8; // Chats ohne Projekt: so viele, bis man «Alle zeigen» wählt
+const toggled = (set, key) => { const n = new Set(set); if (n.has(key)) n.delete(key); else n.add(key); return n; };
 
 // Linke Leiste: oben die Chats ohne Projekt (ENTSCHEIDE E78), darunter die Projekte (ein Projekt = ein Arbeitsordner) mit ihren Chats
 export default function Sidebar({ groups, chatId, running, runningChats = [], query, setQuery, renaming, onRenameDone, onNewChat, onOpenChat, onDeleteChat,
   onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false,
   teams = [], activeTeam = null, onOpenTeam, onNewTeam, shared = [], activeShared = null, onOpenShared, onSharedChanged, notice }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
+  // Neue Seitenleiste (ENTSCHEIDE E124): nur das aktuelle Projekt ist offen, andere öffnet man von Hand (openProjects);
+  // Angeheftet und Projekte lassen sich als Ganzes einklappen (shut)
+  const modern = !!state.prefs?.sidebarNew;
+  const [openProjects, setOpenProjects] = useState(() => new Set());
+  const [shut, setShut] = useState(() => new Set());
   const [allFree, setAllFree] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(() => new Set()); // Gruppen, deren «Archiv» offen ist
   const [profile, setProfile] = useState(null); // Menü am Profil: { x, y }
@@ -104,7 +111,15 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   };
   const archivedOf = (g) => (q ? [] : g.chats.filter((c) => c.archived && !(g.current && c.id === chatId)));
   const toggleArchive = (folder) => setArchiveOpen((s) => { const n = new Set(s); if (n.has(folder)) n.delete(folder); else n.add(folder); return n; });
-  const chatRow = (g, c) => {
+  // Neue Seitenleiste: angeheftete Chats aller Projekte stehen oben unter «Angeheftet» und nicht noch einmal in ihrer Liste.
+  // Bei einer Suche gilt die gewohnte Liste, damit Treffer bei ihrem Projekt stehen.
+  const pinnedRows = modern && !q ? [freeGroup, ...projectGroups].filter(Boolean)
+    .flatMap((g) => g.chats.filter((c) => c.pinned && !c.archived).map((c) => ({ g, c }))) : [];
+  const pinnedIds = new Set(pinnedRows.map((r) => r.c.id));
+  const listOf = (g) => (pinnedIds.size ? chatsOf(g).filter((c) => !pinnedIds.has(c.id)) : chatsOf(g));
+  const projectCollapsed = (g) => (q ? false : modern && !g.current ? !openProjects.has(g.folder) : collapsed.has(g.folder));
+  const toggleProject = (g) => { if (modern && !g.current) setOpenProjects((s) => toggled(s, g.folder)); else toggle(g.folder); };
+  const chatRow = (g, c, { swatch = false } = {}) => {
     const active = !activeTeam && !activeShared && g.current && c.id === chatId; // offene Gruppe (E109) oder geteilter Chat (E118): kein Chat aktiv
     if (renamingChat && renamingChat.folder === g.folder && renamingChat.id === c.id) {
       return (
@@ -124,8 +139,10 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
         onClick={() => { if (!active) onOpenChat(g.folder, c.id); }}
         onContextMenu={(e) => { if (!c.placeholder) openMenu(e, g.folder, c); else e.preventDefault(); }}>
         {busy ? <span className="spin small" title="Arbeitet" aria-hidden="true" /> : null}
-        {c.pinned ? <Icon name="pin" size={12} className="cpin" title="Angeheftet" /> : null}
+        {swatch ? <span className="swatch" style={{ background: g.color }} title={g.name} /> : null}
+        {c.pinned && !swatch ? <Icon name="pin" size={12} className="cpin" title="Angeheftet" /> : null}
         <span className="ctitle">{c.title}</span>
+        {modern && !c.placeholder ? <span className="stime">{sideTime(c.updated)}</span> : null}
         {!c.placeholder ? (
           <button type="button" className="icon-btn cmenu-btn" aria-label={`Menü für ${c.title}`} aria-haspopup="menu" title={busy ? 'Stoppen, Umbenennen, Anheften, Löschen' : 'Umbenennen, Anheften, Löschen'}
             onClick={(e) => openMenu(e, g.folder, c)}><Icon name="more" size={14} /></button>
@@ -133,89 +150,111 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
       </li>
     );
   };
-  return (
-    <aside id="chatbar" className="chatbar">
-      <button id="new-btn" type="button" className="new-chat" onClick={onNewChat} disabled={!state.folder}
-        title={state.free ? 'Neuer Chat ohne Projekt (/neu, Ctrl+N)' : 'Neuer Chat im aktuellen Projekt (/neu, Ctrl+N)'}>
-        <Icon name="pen" size={15} /> Neuer Chat
-      </button>
-      <label className="search">
-        <Icon name="search" size={15} />
-        <input id="chat-search" type="search" placeholder="Chats durchsuchen" spellCheck={false} value={query}
-          onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }} />
-      </label>
-      <div id="chat-groups" className="chat-groups">
-        {freeGroup ? (() => {
-          const all = chatsOf(freeGroup);
-          const isCollapsed = !q && collapsed.has(freeGroup.folder);
-          if (q && !all.length) return null;
-          // Der sichtbare Chat bleibt in der Liste, auch wenn er weiter unten stünde
-          const shown = q || allFree ? all : all.filter((c, i) => i < FREE_SHOWN || c.id === chatId);
-          return (
-            <section className={`chat-group free${freeGroup.current ? ' current' : ''}${isCollapsed ? ' collapsed' : ''}`} data-folder={freeGroup.folder}>
-              <div className="side-label">
-                <button type="button" className="label-toggle" onClick={() => toggle(freeGroup.folder)} aria-expanded={!isCollapsed} title="Chats ohne Projekt: nur Gespräch, Web und Bilder">
-                  <span>Chats</span>
-                  {!freeGroup.current && busyIn(freeGroup) ? <span className="spin small" title="Arbeitet im Hintergrund" /> : null}
-                  <Icon name={isCollapsed ? 'chevRight' : 'chevDown'} size={13} className="chev" />
-                </button>
-                <button type="button" id="free-new" className="icon-btn" title="Neuer Chat ohne Projekt" aria-label="Neuer Chat ohne Projekt" onClick={() => onNewInProject(freeGroup.folder)}><Icon name="plus" size={15} /></button>
-              </div>
-              {!isCollapsed ? (
-                <ul className="chat-items">
-                  {shown.length ? shown.map((c) => chatRow(freeGroup, c)) : <li className="chat-empty">Noch keine Chats ohne Projekt</li>}
-                  {!q && all.length > shown.length ? (
-                    <li className="chat-more"><button type="button" className="link" onClick={() => setAllFree(true)}>Alle {all.length} zeigen</button></li>
-                  ) : !q && allFree && all.length > FREE_SHOWN ? (
-                    <li className="chat-more"><button type="button" className="link" onClick={() => setAllFree(false)}>Weniger zeigen</button></li>
-                  ) : null}
-                </ul>
-              ) : null}
-            </section>
-          );
-        })() : null}
-        {!codeView ? (
-          <section className="chat-group teams" aria-label="Gruppen">
-            <div className="side-label">
-              <span>Gruppen</span>
-              <button type="button" id="team-new" className="icon-btn" title="Neue Gruppe: zusammen chatten und an einem Dokument arbeiten" aria-label="Neue Gruppe" onClick={onNewTeam}><Icon name="plus" size={15} /></button>
-            </div>
-            <ul className="chat-items">
-              {shownTeams.map((t) => {
-                // Chats im Ordner der Gruppe (z. B. «Gruppe: …» mit der Arbeit von ASK) unter der offenen Gruppe (E111)
-                const g = t.folder ? groups.find((x) => !x.free && String(x.folder).toLowerCase() === String(t.folder).toLowerCase()) : null;
-                const chats = g && (g.current || activeTeam === t.id) ? chatsOf(ofView(g)) : [];
-                return [
-                  <li key={t.id} className={`chat-item team-item${activeTeam === t.id ? ' active' : ''}`} aria-current={activeTeam === t.id ? 'true' : undefined} data-team={t.id}
-                    title={`${t.name}\nGruppenchat mit gemeinsamem Dokument`} onClick={() => onOpenTeam?.(t.id)}>
-                    <Icon name="user" size={13} className="team-ic" />
-                    <span className="ctitle">{t.name}</span>
-                    {t.unread && activeTeam !== t.id ? <span className="team-unread" aria-label={`${t.unread} neu`}>{t.unread > 99 ? '99+' : t.unread}</span> : null}
-                  </li>,
-                  ...chats.filter((c) => !c.placeholder).map((c) => chatRow(g, c)),
-                ];
-              })}
-              {!shownTeams.length && !q ? <li className="chat-empty">Noch keine Gruppen. Mit + eine anlegen und Leute einladen.</li> : null}
-            </ul>
-          </section>
-        ) : null}
-        {/* Geteilte Ordner von ASK (E118), nur im normalen ASK */}
-        {!codeView ? <SharedSection folders={shared} activeChat={activeShared} query={query} onOpen={onOpenShared} onChanged={onSharedChanged} notice={notice} /> : null}
+  // Die Bereiche der Leiste als Blöcke: Die neue Seitenleiste (E124) ordnet sie anders an als die gewohnte
+  const pinnedShut = shut.has('pinned');
+  const pinnedBlock = pinnedRows.length ? (
+    <section key="pinned" className={`chat-group pinned${pinnedShut ? ' collapsed' : ''}`} aria-label="Angeheftet">
+      <div className="side-label">
+        <button type="button" className="label-toggle" onClick={() => setShut((s) => toggled(s, 'pinned'))} aria-expanded={!pinnedShut}>
+          <span>Angeheftet</span>
+          <span className="side-count">{pinnedRows.length}</span>
+          <Icon name={pinnedShut ? 'chevRight' : 'chevDown'} size={13} className="chev" />
+        </button>
+      </div>
+      {!pinnedShut ? <ul className="chat-items">{pinnedRows.map(({ g, c }) => chatRow(g, c, { swatch: !g.free }))}</ul> : null}
+    </section>
+  ) : null;
+  const freeBlock = freeGroup ? (() => {
+    const all = listOf(freeGroup);
+    const isCollapsed = !q && collapsed.has(freeGroup.folder);
+    if (q && !all.length) return null;
+    // Der sichtbare Chat bleibt in der Liste, auch wenn er weiter unten stünde
+    const shown = q || allFree ? all : all.filter((c, i) => i < FREE_SHOWN || c.id === chatId);
+    // Neue Seitenleiste: unter Heute, Gestern, Diese Woche und Älter
+    const rows = modern && !q
+      ? dayGroups(shown).flatMap(({ label, chats }) => [<li key={`tag-${label}`} className="day-label">{label}</li>, ...chats.map((c) => chatRow(freeGroup, c))])
+      : shown.map((c) => chatRow(freeGroup, c));
+    return (
+      <section key="free" className={`chat-group free${freeGroup.current ? ' current' : ''}${isCollapsed ? ' collapsed' : ''}`} data-folder={freeGroup.folder}>
         <div className="side-label">
-          <span>Projekte</span>
-          <button type="button" className="icon-btn" title="Neues Projekt" aria-label="Neues Projekt" onClick={onNewProject}><Icon name="plus" size={15} /></button>
+          <button type="button" className="label-toggle" onClick={() => toggle(freeGroup.folder)} aria-expanded={!isCollapsed} title="Chats ohne Projekt: nur Gespräch, Web und Bilder">
+            <span>Chats</span>
+            {modern ? <span className="side-count">{all.filter((c) => !c.placeholder).length}</span> : null}
+            {!freeGroup.current && busyIn(freeGroup) ? <span className="spin small" title="Arbeitet im Hintergrund" /> : null}
+            <Icon name={isCollapsed ? 'chevRight' : 'chevDown'} size={13} className="chev" />
+          </button>
+          <button type="button" id="free-new" className="icon-btn" title="Neuer Chat ohne Projekt" aria-label="Neuer Chat ohne Projekt" onClick={() => onNewInProject(freeGroup.folder)}><Icon name="plus" size={15} /></button>
         </div>
+        {!isCollapsed ? (
+          <ul className="chat-items">
+            {shown.length ? rows : <li className="chat-empty">Noch keine Chats ohne Projekt</li>}
+            {!q && all.length > shown.length ? (
+              <li className="chat-more"><button type="button" className="link" onClick={() => setAllFree(true)}>Alle {all.length} zeigen</button></li>
+            ) : !q && allFree && all.length > FREE_SHOWN ? (
+              <li className="chat-more"><button type="button" className="link" onClick={() => setAllFree(false)}>Weniger zeigen</button></li>
+            ) : null}
+          </ul>
+        ) : null}
+      </section>
+    );
+  })() : null;
+  const teamsBlock = !codeView ? (
+    <section key="teams" className="chat-group teams" aria-label="Gruppen">
+      <div className="side-label">
+        <span>Gruppen</span>
+        <button type="button" id="team-new" className="icon-btn" title="Neue Gruppe: zusammen chatten und an einem Dokument arbeiten" aria-label="Neue Gruppe" onClick={onNewTeam}><Icon name="plus" size={15} /></button>
+      </div>
+      <ul className="chat-items">
+        {shownTeams.map((t) => {
+          // Chats im Ordner der Gruppe (z. B. «Gruppe: …» mit der Arbeit von ASK) unter der offenen Gruppe (E111)
+          const g = t.folder ? groups.find((x) => !x.free && String(x.folder).toLowerCase() === String(t.folder).toLowerCase()) : null;
+          const chats = g && (g.current || activeTeam === t.id) ? chatsOf(ofView(g)) : [];
+          return [
+            <li key={t.id} className={`chat-item team-item${activeTeam === t.id ? ' active' : ''}`} aria-current={activeTeam === t.id ? 'true' : undefined} data-team={t.id}
+              title={`${t.name}\nGruppenchat mit gemeinsamem Dokument`} onClick={() => onOpenTeam?.(t.id)}>
+              <Icon name="user" size={13} className="team-ic" />
+              <span className="ctitle">{t.name}</span>
+              {t.unread && activeTeam !== t.id ? <span className="team-unread" aria-label={`${t.unread} neu`}>{t.unread > 99 ? '99+' : t.unread}</span> : null}
+            </li>,
+            ...chats.filter((c) => !c.placeholder).map((c) => chatRow(g, c)),
+          ];
+        })}
+        {/* Neue Seitenleiste: eine Zeile zum Anlegen statt eines Absatzes */}
+        {!shownTeams.length && !q ? (modern
+          ? <li className="side-add-row"><button type="button" id="team-new-row" className="side-add" onClick={onNewTeam}><Icon name="plus" size={14} /> Gruppe anlegen</button></li>
+          : <li className="chat-empty">Noch keine Gruppen. Mit + eine anlegen und Leute einladen.</li>) : null}
+      </ul>
+    </section>
+  ) : null;
+  // Geteilte Ordner von ASK (E118), nur im normalen ASK
+  const sharedBlock = !codeView ? <SharedSection key="shared" folders={shared} activeChat={activeShared} query={query} onOpen={onOpenShared} onChanged={onSharedChanged} notice={notice} /> : null;
+  const projectsShut = modern && !q && shut.has('projects');
+  const projectsBlock = (
+    <div key="projects" className={`projects-block${projectsShut ? ' collapsed' : ''}`}>
+      <div className="side-label">
+        {modern ? (
+          <button type="button" className="label-toggle" onClick={() => setShut((s) => toggled(s, 'projects'))} aria-expanded={!projectsShut}>
+            <span>Projekte</span>
+            <span className="side-count">{projectGroups.length}</span>
+            <Icon name={projectsShut ? 'chevRight' : 'chevDown'} size={13} className="chev" />
+          </button>
+        ) : <span>Projekte</span>}
+        <button type="button" className="icon-btn" title="Neues Projekt" aria-label="Neues Projekt" onClick={onNewProject}><Icon name="plus" size={15} /></button>
+      </div>
+      {!projectsShut ? <div className="projects-list">
         {projectGroups.map((g) => {
-          const chats = chatsOf(g);
+          const chats = listOf(g);
           if (q && !chats.length) return null;
-          const isCollapsed = !q && collapsed.has(g.folder);
+          const isCollapsed = projectCollapsed(g);
           return (
-            <section key={g.folder} className={`chat-group${g.current ? ' current' : ''}${isCollapsed ? ' collapsed' : ''}${g.missing ? ' missing' : ''}`} data-folder={g.folder}>
+            <section key={g.folder} className={`chat-group project${g.current ? ' current' : ''}${isCollapsed ? ' collapsed' : ''}${g.missing ? ' missing' : ''}`} data-folder={g.folder}
+              style={modern ? { '--pc': g.color || 'var(--dim)' } : undefined}>
               <div className="group-head" title={g.missing ? `${g.folder} (nicht gefunden)` : g.folder}
                 onContextMenu={(e) => { e.preventDefault(); onProjectMenu(g.folder); }}>
-                <button type="button" className="group-toggle" onClick={() => toggle(g.folder)} aria-expanded={!isCollapsed}>
+                <button type="button" className="group-toggle" onClick={() => toggleProject(g)} aria-expanded={!isCollapsed}>
                   <span className="swatch" style={{ background: g.color }} />
                   {renaming === g.folder ? null : <span className="gname">{g.name}</span>}
+                  {modern && renaming !== g.folder ? <span className="pcount" title="Chats in diesem Projekt (ohne Archiv)">{g.chats.filter((c) => !c.archived).length}</span> : null}
                   {!g.current && busyIn(g) ? <span className="spin small" title="Arbeitet im Hintergrund" /> : null}
                   <Icon name={isCollapsed ? 'chevRight' : 'chevDown'} size={14} className="chev" />
                 </button>
@@ -245,10 +284,27 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
             </section>
           );
         })}
-        {!projectGroups.length && !q ? (
-          <div className="chat-empty projects-empty">Noch keine Projekte. In einem Projekt arbeitet ASK mit den Dateien eines Ordners.{' '}
-            <button type="button" className="link" onClick={onNewProject}>Projekt anlegen</button></div>
-        ) : null}
+      </div> : null}
+      {!projectGroups.length && !q ? (
+        <div className="chat-empty projects-empty">Noch keine Projekte. In einem Projekt arbeitet ASK mit den Dateien eines Ordners.{' '}
+          <button type="button" className="link" onClick={onNewProject}>Projekt anlegen</button></div>
+      ) : null}
+    </div>
+  );
+  return (
+    <aside id="chatbar" className={`chatbar${modern ? ' modern' : ''}`}>
+      <button id="new-btn" type="button" className="new-chat" onClick={onNewChat} disabled={!state.folder}
+        title={state.free ? 'Neuer Chat ohne Projekt (/neu, Ctrl+N)' : 'Neuer Chat im aktuellen Projekt (/neu, Ctrl+N)'}>
+        <Icon name="pen" size={15} /> Neuer Chat
+        {modern ? <kbd className="side-kbd">Ctrl N</kbd> : null}
+      </button>
+      <label className="search">
+        <Icon name="search" size={15} />
+        <input id="chat-search" type="search" placeholder="Chats durchsuchen" spellCheck={false} value={query}
+          onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }} />
+      </label>
+      <div id="chat-groups" className="chat-groups">
+        {modern ? [pinnedBlock, freeBlock, projectsBlock, teamsBlock, sharedBlock] : [freeBlock, teamsBlock, sharedBlock, projectsBlock]}
         {hits.query && hits.query === query.trim() && hits.list.length ? (
           <section className="chat-group content-hits">
             <div className="group-head"><span className="group-toggle"><span className="gname">Im Inhalt gefunden</span></span></div>

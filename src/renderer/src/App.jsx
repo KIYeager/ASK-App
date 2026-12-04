@@ -1034,11 +1034,14 @@ export default function App() {
           <button id="view-ask" type="button" role="tab" aria-selected={!codeView} className={!codeView ? 'on' : ''} onClick={() => switchView('ask')} title="ASK: Fragen, Texte, Docs, Bilder">ASK</button>
           <button id="view-code" type="button" role="tab" aria-selected={codeView} className={codeView ? 'on' : ''} onClick={() => switchView('code')} title="ASK Code: für deine Programmier-Projekte. Code lesen, ändern, testen, Änderungen vergleichen">ASK Code</button>
         </div>
-        <Tabs tabs={shownTabs} chatId={chatId} onNew={() => newChat()} onOpen={(t) => openChat(t.folder, t.id)}
-          colorOf={(t) => groupOf(t)?.color || 'var(--dim)'} placeOf={(t) => (groupOf(t)?.free ? 'Chat ohne Projekt' : t.folder)}
-          isBusy={(t) => (t.id === chatId && running) || (state.running || []).some((r) => r.id === t.id)}
-          onStop={(t) => (t.id === chatId ? composer.current?.stop() : api().chatStopChat(t.folder, t.id))}
-          onClose={closeTab} onCloseMany={closeTabs} onMove={moveTab} onRename={renameTab} />
+        {/* «Tabs zeigen» aus (E124): nur die Leiste fehlt; die Tabs gibt es weiter, Ctrl+Tab, Ctrl+1 … 9 und Ctrl+W wirken wie sonst */}
+        {state.prefs?.tabs !== false ? (
+          <Tabs tabs={shownTabs} chatId={chatId} onNew={() => newChat()} onOpen={(t) => openChat(t.folder, t.id)}
+            colorOf={(t) => groupOf(t)?.color || 'var(--dim)'} placeOf={(t) => (groupOf(t)?.free ? 'Chat ohne Projekt' : t.folder)}
+            isBusy={(t) => (t.id === chatId && running) || (state.running || []).some((r) => r.id === t.id)}
+            onStop={(t) => (t.id === chatId ? composer.current?.stop() : api().chatStopChat(t.folder, t.id))}
+            onClose={closeTab} onCloseMany={closeTabs} onMove={moveTab} onRename={renameTab} />
+        ) : null}
         <span className="spacer" />
         <button type="button" id="folder-btn" className="crumb" hidden={leftOpen}
           title={free ? 'Chat ohne Projekt\nKlicken für Projekte und Aktionen' : state.folder ? `${state.folder}\nKlicken für weitere Projekte und Aktionen` : 'Projekt wählen'}

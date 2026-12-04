@@ -19,8 +19,9 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 
 ## 2. Aufbau des Fensters
 
-- ASK hat keine Titelleiste von Windows. Oben ist die Kopfzeile: Projekte-Knopf, Logo, Tabs, Knopf für die rechte Seitenleiste und die Knöpfe Minimieren, Maximieren und Schliessen. Leere Stellen der Kopfzeile ziehen das Fenster, ein Doppelklick maximiert.
+- ASK hat keine Titelleiste von Windows. Oben ist die Kopfzeile: Projekte-Knopf, Logo, Tabs, Knopf für die rechte Seitenleiste und die Knöpfe Minimieren, Maximieren und Schliessen. Leere Stellen der Kopfzeile ziehen das Fenster, ein Doppelklick maximiert. Die Tabs lassen sich ausblenden (Einstellungen → Darstellung → «Tabs zeigen»); Ctrl+Tab, Ctrl+1 bis 9 und Ctrl+W gehen dann weiter.
 - Links: oben die Gruppe «Chats» (Chats ohne Projekt), darunter die Projekte mit ihren Chats.
+- Mit «Neue Seitenleiste» (Einstellungen → Darstellung) sieht die Leiste links anders aus: oben «Angeheftet», dann «Chats» unter Heute, Gestern, Diese Woche und Älter mit Uhrzeit oder Wochentag, dann «Projekte» als farbige Karten (nur das Projekt des offenen Chats ist aufgeklappt, ein Klick öffnet die anderen), darunter «Gruppen» und «Geteilt». Linien trennen die Bereiche.
 - Mitte: der Chat. Das Eingabefeld steht in einem leeren Chat in der Mitte (mit Vorschlägen), sobald der Chat beginnt unten.
 - Rechts: die Reiter «Dateien», «Vorschau», «Docs», «Browser» und «Git» (in Chats ohne Projekt ohne «Git»). Bei schmaler Seitenleiste stehen die Reiter ohne Symbole da.
 - Unten links: der Profil-Knopf mit Menü (Name, Einstellungen, Hilfe, Updates). Fehlt etwas (nicht angemeldet, Terminal läuft nicht), steht es dort; ein Klick zeigt Details. Während eines Updates steht dort auch eine Karte mit Fortschritt oder Countdown.
@@ -40,6 +41,8 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Nutzung | (Bereich) | Zeigt, wie viel du mit ASK gearbeitet hast (siehe Abschnitt 12). |
 | Darstellung | Farbschema | Segment «System», «Hell», «Dunkel». System folgt Windows. |
 | Darstellung | Grösse | Hinweis: Ctrl+Plus und Ctrl+Minus zoomen, Ctrl+0 setzt zurück. |
+| Darstellung | Neue Seitenleiste | Schalter (Standard aus): angeheftete Chats oben, Chats nach Tagen mit Zeit, Projekte als farbige Karten (Abschnitt 2). |
+| Darstellung | Tabs zeigen | Schalter (Standard an): die Leiste mit den offenen Chats oben. Aus: Chats wechselst du in der Seitenleiste; Ctrl+Tab, Ctrl+1 bis 9 und Ctrl+W gehen weiter. |
 | Chat | Details zeigen | Schalter: zeigt Gedanken des Modells und alle Arbeitsschritte (auch Ctrl+O). |
 | Chat | Aufgabenliste einklappen | Schalter: klappt die Aufgabenliste über dem Eingabefeld nach dem Auftrag ein. |
 | Chat | Frühere Chats | Schalter: ASK darf frühere Chats im selben Projekt durchsuchen und lesen (auch `/chats`). |
