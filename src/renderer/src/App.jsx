@@ -419,6 +419,29 @@ export default function App() {
     return () => offs.forEach((off) => typeof off === 'function' && off());
   }, []);
 
+  // Sofort tippen nach dem Start (E128): erst wenn das Eingabefeld gezeichnet ist. Am Ende des Ladens oben war es das
+  // oft noch nicht (React zeichnet nach den schnellen Antworten), und focus() tat still nichts. Danach holt die Hülle
+  // den Tastaturfokus von Windows in die Oberfläche; sonst lag er in einer anderen Webansicht.
+  const booted = !!state;
+  const bootFocused = useRef(false);
+  useEffect(() => {
+    if (!booted || bootFocused.current) return;
+    bootFocused.current = true;
+    if (!document.querySelector('.overlay, .tour') && (!document.activeElement || document.activeElement === document.body)) composer.current?.focus();
+    api().winFocusUi?.();
+  }, [booted]);
+
+  // Kommt das Fenster nach vorne und ist nichts gewählt (z. B. Start im Hintergrund, Fenster erst später gezeigt),
+  // gehört der Fokus ins Eingabefeld, nicht in einen Dialog oder ein anderes Feld hinein
+  useEffect(() => {
+    const onFocus = () => {
+      if (document.querySelector('.overlay, .tour')) return;
+      if (!document.activeElement || document.activeElement === document.body) composer.current?.focus();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
   useEffect(() => {
     if (running) setRunStarted((t) => t || Date.now()); else setRunStarted(0);
   }, [running]);

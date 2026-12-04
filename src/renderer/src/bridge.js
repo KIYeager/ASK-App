@@ -261,6 +261,8 @@ export function install() {
   winClose: () => call('win:close'),
   winDrag: () => fire('win:drag'),
   winState: () => call('win:state'),
+  // Tastaturfokus in die Oberfläche (E128), z. B. nach dem Start
+  winFocusUi: () => fire('win:focus-ui'),
   onWinState: on('win:state'),
 };
 }
