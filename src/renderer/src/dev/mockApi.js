@@ -685,7 +685,7 @@ const extensionsApi = {
   ] }; },
   catalogInstall: async () => { await wait(400); return { ok: true, kind: 'skill' }; },
   catalogLink: async (url) => (/github\.com|\//.test(url) ? { ok: true, kind: 'skill', skill: { slug: 'neu' } } : { ok: false, reason: 'Das ist kein GitHub-Repository. Beispiel: anthropics/skills' }),
-  winMinimize: async () => {}, winMaximize: async () => {}, winClose: async () => {}, winDrag: () => {}, winState: async () => ({ maximized: false }), onWinState: on('win:state'),
+  winMinimize: async () => {}, winMaximize: async () => {}, winClose: async () => {}, winDrag: () => {}, winState: async () => ({ maximized: false }), winFocusUi: () => record('winFocusUi'), onWinState: on('win:state'),
 };
 
 

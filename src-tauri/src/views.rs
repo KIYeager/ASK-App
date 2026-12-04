@@ -43,6 +43,16 @@ fn restore_place(window: &Window) {
 }
 
 /// Fenster zeigen, bei Bedarf maximieren und der Oberfläche den Tastaturfokus geben, damit man sofort tippen kann (E115)
+/// Tastaturfokus in die Oberfläche, wenn sie danach fragt (E128): nach dem ersten Laden, sobald das Eingabefeld
+/// da ist. Nur wenn das Fenster sichtbar und vorne ist: Sonst holte ein langsamer Start ASK vor ein anderes Programm.
+pub fn focus_ui(window: &Window) {
+    if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) && window.is_focused().unwrap_or(false) {
+        if let Some(ui) = window.app_handle().get_webview(UI) {
+            let _ = ui.set_focus();
+        }
+    }
+}
+
 pub fn show_main(window: &Window) {
     let _ = window.unminimize();
     let _ = window.show();
@@ -230,6 +240,9 @@ impl Views {
     fn create_ask(&self, window: &Window<Wry>) -> tauri::Result<()> {
         let app = self.app.clone();
         let ask = WebviewBuilder::new(ASK, WebviewUrl::External("about:blank".parse().expect("URL")))
+            // Nicht fokussieren (E128): wry gibt jeder neuen Ansicht sonst den Tastaturfokus, und diese versteckte
+            // Ansicht nahm ihn beim Start der Oberfläche weg; man konnte erst nach einem Klick ins Eingabefeld tippen
+            .focused(false)
             .data_directory(data_dir("ask"))
             .on_new_window(move |url, _features| {
                 // Links aus ASK in neuen Fenstern: im Standardbrowser
@@ -255,6 +268,8 @@ impl Views {
         }
         let window = self.window()?;
         let builder = WebviewBuilder::new(BROWSER, WebviewUrl::External("about:blank".parse().expect("URL")))
+            // Wie die ASK-Ansicht (E128): Anlegen nimmt der Oberfläche den Fokus nicht weg
+            .focused(false)
             .data_directory(data_dir("browser"))
             .on_navigation(|url| crate::pages::navigation_allowed(BROWSER, url.as_str()))
             .on_new_window(|url, features| {
