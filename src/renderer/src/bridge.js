@@ -104,6 +104,8 @@ export function install() {
   sharedMenu: (id) => call('shared:menu', id),
   onSharedColor: on('shared:color'),
   groupsCreate: (name, userIds) => call('groups:create', name, userIds),
+  // Kanal löschen (E127), mit Rückfrage im Kern
+  groupsDelete: (id) => call('groups:delete', id),
   groupsOpen: (id) => call('groups:open', id),
   groupsMessages: (id) => call('groups:messages', id),
   groupsSend: (id, text) => call('groups:send', id, text),

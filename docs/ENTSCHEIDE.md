@@ -1844,3 +1844,16 @@ Wunsch: Geteilte Ordner sollen in der neuen Seitenleiste eine Farbe haben wie di
 - Nur mit «Neue Seitenleiste» (E124). Die gewohnte Leiste bleibt unverändert (gleiche Pixel wie vorher, auch mit aufgeklappten geteilten Ordnern).
 
 Tests: `settings.rs` (`farbe_geteilter_ordner`: fest aus der Id, nie Grau, gewählte Farbe gilt, Unbekanntes nicht), `tests/ui/sharedfolder.test.mjs` (Karte, Menü mit sieben Farben, Farbe im Tab, «…», gewohnte Leiste ohne Farben).
+
+## E127 «Kanäle» statt «Gruppen», Kanäle löschen
+
+Wunsch: Kanäle sollen sich löschen lassen, und sie sollen in der App heissen wie in Open WebUI.
+
+- In Open WebUI (Deutsch) heissen sie «Kanäle», die Art «Gruppenkanal»; «Gruppen» sind dort die Benutzergruppen für Rechte. Die App sagt jetzt überall «Kanal» und «Kanäle»: Leiste, Dialog «Kanal erstellen», Kopf des Kanals, Meldungen, Hilfe, Auftrag an das Modell (`[Kanal «…»]`) und der Chat mit der Arbeit von ASK («Kanal: …»; bestehende Chats behalten ihren Titel). Im Code heissen sie weiter `groups`/`teams` (E109), der Ordner auf dem Laptop weiter `ASK-Projekte/Gruppen/<Name>` mit `.ask/gruppe.json`, damit bestehende Kanäle ihren Ordner finden.
+- Löschen: Papierkorb oben im Kanal oder Rechtsklick auf den Kanal in der Leiste → «Kanal löschen …». Beides nur für die Person, die den Kanal erstellt hat (`mine`); für andere steht im Menü grau «Löschen darf nur, wer ihn erstellt hat». So verlangt es Open WebUI: `DELETE /api/v1/channels/{id}/delete` erlaubt nur, wer ihn erstellt hat, und Admins (`routers/channels.py`). Admins löschen fremde Kanäle im Browser.
+- Rückfrage im Kern wie bei anderen heiklen Aktionen: «Kanal «Name» löschen?», «Ja» rot, «Nein» vorgewählt. Der Text sagt, dass der Kanal mit allen Nachrichten für alle verschwindet und nicht zurückkommt.
+- Was bleibt: das gemeinsame Dokument als Notiz in ASK (es gehört der Person, die den Kanal erstellt hat, und kann noch gebraucht werden) und der Ordner auf dem Laptop mit seinen Dateien. Der Ordner fällt nur aus der Liste der App wie bei «Aus der Liste entfernen»; war der Kanal offen, geht es in den Chats ohne Projekt weiter.
+- Arbeitet ASK gerade im Kanal (`@ASK`), löscht die App nicht und sagt, worauf sie wartet. Antwortet ASK mit 403, kommt «Löschen darf nur, wer den Kanal erstellt hat (oder ein Admin von ASK).»; gibt es den Kanal schon nicht mehr (404), gilt er als gelöscht.
+- Bei den anderen Mitgliedern verschwindet der Kanal beim nächsten Laden der Liste (alle 30 Sekunden). Ist er dort gerade offen, schliesst sich die Ansicht mit «Den Kanal «…» gibt es nicht mehr.»; das gilt auch, wenn man aus einem Kanal entfernt wurde.
+
+Tests: `groups.rs` (`kanal_loeschen`: DELETE, 403, 404, anderer Fehler), `tests/ui/groups.test.mjs` (Name «Kanäle», fremder Kanal ohne Löschen, Rückfrage mit «Nein» und «Ja», Ansicht zu, Meldung; von jemand anderem gelöscht), `tests/ui/sidebar.test.mjs` («Kanal erstellen»).

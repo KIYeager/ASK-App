@@ -1929,7 +1929,13 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
     }
 
     /// Ordner aus der Liste nehmen. Beim aktuellen Ordner auch Terminal und Beobachtung beenden.
-    fn forget_folder(&self, f: &str) -> bool {
+    /// Arbeitet ASK gerade in diesem Ordner (ein Auftrag läuft)?
+    pub(crate) fn folder_busy(&self, f: &str) -> bool {
+        let rt = self.st.lock().runtimes.get(&path_key(f)).cloned();
+        rt.is_some_and(|rt| rt.agents().iter().any(|a| a.running()))
+    }
+
+    pub(crate) fn forget_folder(&self, f: &str) -> bool {
         if paths::is_chat_only(f) {
             return false; // kein Projekt: steht nicht in der Liste
         }

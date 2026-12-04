@@ -3,8 +3,9 @@ import Icon from './Icon.jsx';
 import Markdown from './Markdown.jsx';
 import { api } from '../api.js';
 
-// Gruppenchat (ENTSCHEIDE E109): Nachrichten eines Channels von ASK, alle 3 Sekunden neu geholt. «@ASK» holt den Agenten
-// dieser App dazu; er arbeitet im Ordner der Gruppe (auch im gemeinsamen Dokument rechts) und antwortet allen.
+// Kanal (ENTSCHEIDE E109, E127): Nachrichten eines Kanals von ASK, alle 3 Sekunden neu geholt. «@ASK» holt den Agenten
+// dieser App dazu; er arbeitet im Ordner des Kanals (auch im gemeinsamen Dokument rechts) und antwortet allen. Wer den
+// Kanal erstellt hat, kann ihn hier löschen.
 const POLL_MS = 3000;
 const dayTime = (t) => {
   const d = new Date(t);
@@ -13,7 +14,7 @@ const dayTime = (t) => {
   return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString('de-CH', { day: 'numeric', month: 'numeric' })} ${time}`;
 };
 
-export default function GroupView({ group, models = [], onModel, onDoc, onMembers, onAskChat, onAsked, onSeen, notice }) {
+export default function GroupView({ group, models = [], onModel, onDoc, onMembers, onAskChat, onAsked, onSeen, onDelete, notice }) {
   const [messages, setMessages] = useState(null);
   const [me, setMe] = useState('');
   const [text, setText] = useState('');
@@ -42,7 +43,7 @@ export default function GroupView({ group, models = [], onModel, onDoc, onMember
     setMessages(null);
     load();
     const t = setInterval(load, POLL_MS);
-    const off = api().onTeamsChanged?.((d) => { if (!d?.id || d.id === group.id) load(); });
+    const off = api().onTeamsChanged?.((d) => { if (!d?.deleted && (!d?.id || d.id === group.id)) load(); });
     return () => { clearInterval(t); if (typeof off === 'function') off(); };
   }, [group.id]);
   useEffect(() => {
@@ -72,23 +73,24 @@ export default function GroupView({ group, models = [], onModel, onDoc, onMember
           <h1>{group.name}</h1>
         </div>
         <div className="team-actions">
-          {/* Modell, mit dem ASK in dieser Gruppe antwortet (E111) */}
+          {/* Modell, mit dem ASK in diesem Kanal antwortet (E111) */}
           <label className="team-model" title="Mit diesem Modell antwortet ASK, wenn jemand @ASK schreibt">
             <span className="muted">ASK:</span>
-            <select id="group-model" value={group.model || ''} onChange={(e) => onModel?.(e.target.value)} aria-label="Modell für ASK in dieser Gruppe">
+            <select id="group-model" value={group.model || ''} onChange={(e) => onModel?.(e.target.value)} aria-label="Modell für ASK in diesem Kanal">
               <option value="">Wie in der App</option>
               {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </label>
           {group.doc ? <button type="button" id="group-doc" className="btn small" onClick={onDoc} title="Gemeinsames Dokument rechts öffnen"><Icon name="doc" size={14} /> Dokument</button> : null}
           <button type="button" id="group-members" className="btn small" onClick={onMembers}><Icon name="user" size={14} /> Mitglieder</button>
-          {onAskChat ? <button type="button" id="group-ask-chat" className="btn small" onClick={onAskChat} title="Was ASK für die Gruppe gemacht hat, Schritt für Schritt"><Icon name="spark" size={14} /> Arbeit von ASK</button> : null}
+          {onAskChat ? <button type="button" id="group-ask-chat" className="btn small" onClick={onAskChat} title="Was ASK für den Kanal gemacht hat, Schritt für Schritt"><Icon name="spark" size={14} /> Arbeit von ASK</button> : null}
+          {onDelete ? <button type="button" id="group-delete" className="icon-btn" onClick={onDelete} title="Kanal löschen (für alle)" aria-label="Kanal löschen"><Icon name="trash" size={15} /></button> : null}
         </div>
       </header>
       {group.warnung ? <p className="group-warning" role="status">{group.warnung}</p> : null}
       <div className="group-messages" ref={list} onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
         {messages === null ? <p className="muted">Lädt …</p> : null}
-        {messages && !messages.length ? <p className="muted group-empty">Noch keine Nachrichten. Schreib der Gruppe etwas, oder hol mit <strong>@ASK</strong> ASK dazu.</p> : null}
+        {messages && !messages.length ? <p className="muted group-empty">Noch keine Nachrichten. Schreib in den Kanal, oder hol mit <strong>@ASK</strong> ASK dazu.</p> : null}
         {(messages || []).map((m) => {
           const mine = m.user === me && !m.ask;
           return (
@@ -109,7 +111,7 @@ export default function GroupView({ group, models = [], onModel, onDoc, onMember
       </div>
       {error ? <p className="error group-error">{error}</p> : null}
       <form className="group-composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea id="group-input" value={text} rows={2} placeholder="Nachricht an die Gruppe · @ASK holt ASK dazu" aria-label="Nachricht an die Gruppe"
+        <textarea id="group-input" value={text} rows={2} placeholder="Nachricht an den Kanal · @ASK holt ASK dazu" aria-label="Nachricht an den Kanal"
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
         <button id="group-send" type="submit" className="btn primary" disabled={!text.trim() || sending} aria-label="Senden"><Icon name="send" size={15} /></button>
       </form>

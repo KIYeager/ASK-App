@@ -157,7 +157,7 @@ function script(messages) {
     return textChunks('Die Datei ist da.');
   }
   // Gruppen (E109): ASK antwortet der Gruppe
-  if (text.includes('[gruppe «e2e gruppe»]')) return textChunks('Hallo Gruppe, ich bin da.');
+  if (text.includes('[kanal «e2e gruppe»]')) return textChunks('Hallo Gruppe, ich bin da.');
   // Hooks (E103): eine Datei schreiben, «nach» und «ende» laufen von selbst
   if (text.includes('hooks test')) {
     if (results === 0) return toolCallChunks([{ name: 'write_file', args: { path: 'hook.txt', content: 'mit Hooks' } }]);

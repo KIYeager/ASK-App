@@ -65,15 +65,15 @@ function GroupNewDialog({ dialog, onClose }) {
     setBusy(true); setError('');
     const r = await api().groupsCreate(name, picked.map((p) => p.id));
     setBusy(false);
-    if (!r?.ok) { setError(r?.reason || 'Die Gruppe liess sich nicht anlegen.'); return; }
+    if (!r?.ok) { setError(r?.reason || 'Der Kanal liess sich nicht erstellen.'); return; }
     dialog?.onDone?.(r);
     onClose();
   };
   return (
-    <Dialog id="dlg-group" title="Neue Gruppe" onClose={onClose}
-      actions={<><button type="button" className="btn" onClick={onClose}>Abbrechen</button><button id="group-create" type="button" className="btn primary" disabled={busy || !name.trim()} onClick={create}>{busy ? 'Legt an …' : 'Gruppe anlegen'}</button></>}>
-      <p>Eine Gruppe ist ein Gruppenchat in ASK mit einem gemeinsamen Dokument. Alle sehen sie auch im Browser und auf dem Handy. Schreibt jemand <strong>@ASK</strong>, hilft ASK mit, auch im Dokument.</p>
-      <input id="group-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, z. B. Projektgruppe 293" aria-label="Name der Gruppe" maxLength={80} autoFocus />
+    <Dialog id="dlg-group" title="Kanal erstellen" onClose={onClose}
+      actions={<><button type="button" className="btn" onClick={onClose}>Abbrechen</button><button id="group-create" type="button" className="btn primary" disabled={busy || !name.trim()} onClick={create}>{busy ? 'Erstellt …' : 'Kanal erstellen'}</button></>}>
+      <p>Ein Kanal ist ein Gruppenchat in ASK mit einem gemeinsamen Dokument. Alle sehen ihn auch im Browser und auf dem Handy. Schreibt jemand <strong>@ASK</strong>, hilft ASK mit, auch im Dokument.</p>
+      <input id="group-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, z. B. Projektgruppe 293" aria-label="Name des Kanals" maxLength={80} autoFocus />
       <h2>Mitglieder</h2>
       <PeoplePicker picked={picked} setPicked={setPicked} />
       {error ? <p className="error">{error}</p> : null}
@@ -90,7 +90,7 @@ function GroupMembersDialog({ dialog, onClose }) {
   const add = async () => {
     setError('');
     const r = await api().groupsAdd(dialog.id, picked.map((p) => p.id));
-    if (!r?.ok) { setError(r?.reason || 'Hinzufügen ging nicht. Nur wer die Gruppe angelegt hat, kann Leute einladen.'); return; }
+    if (!r?.ok) { setError(r?.reason || 'Hinzufügen ging nicht. Nur wer den Kanal erstellt hat, kann Leute einladen.'); return; }
     setPicked([]);
     load();
   };

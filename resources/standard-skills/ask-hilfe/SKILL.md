@@ -21,7 +21,7 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 
 - ASK hat keine Titelleiste von Windows. Oben ist die Kopfzeile: Projekte-Knopf, Logo, Tabs, Knopf für die rechte Seitenleiste und die Knöpfe Minimieren, Maximieren und Schliessen. Leere Stellen der Kopfzeile ziehen das Fenster, ein Doppelklick maximiert. Die Tabs lassen sich ausblenden (Einstellungen → Darstellung → «Tabs zeigen»); Ctrl+Tab, Ctrl+1 bis 9 und Ctrl+W gehen dann weiter.
 - Links: oben die Gruppe «Chats» (Chats ohne Projekt), darunter die Projekte mit ihren Chats.
-- Mit «Neue Seitenleiste» (Einstellungen → Darstellung) sieht die Leiste links anders aus: oben «Angeheftet», dann «Chats» unter Heute, Gestern, Diese Woche und Älter mit Uhrzeit oder Wochentag, dann «Projekte» als farbige Karten (nur das Projekt des offenen Chats ist aufgeklappt, ein Klick öffnet die anderen), darunter «Gruppen» und «Geteilt». Linien trennen die Bereiche.
+- Mit «Neue Seitenleiste» (Einstellungen → Darstellung) sieht die Leiste links anders aus: oben «Angeheftet», dann «Chats» unter Heute, Gestern, Diese Woche und Älter mit Uhrzeit oder Wochentag, dann «Projekte» als farbige Karten (nur das Projekt des offenen Chats ist aufgeklappt, ein Klick öffnet die anderen), darunter «Kanäle» und «Geteilt». Linien trennen die Bereiche.
 - Mitte: der Chat. Das Eingabefeld steht in einem leeren Chat in der Mitte (mit Vorschlägen), sobald der Chat beginnt unten.
 - Rechts: die Reiter «Dateien», «Vorschau», «Docs», «Browser» und «Git» (in Chats ohne Projekt ohne «Git»). Bei schmaler Seitenleiste stehen die Reiter ohne Symbole da.
 - Unten links: der Profil-Knopf mit Menü (Name, Einstellungen, Hilfe, Updates). Fehlt etwas (nicht angemeldet, Terminal läuft nicht), steht es dort; ein Klick zeigt Details. Während eines Updates steht dort auch eine Karte mit Fortschritt oder Countdown.
@@ -206,13 +206,14 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - Subagents: Karte im Reiter «Agents» zeigt «Kontext n %» und «komprimiert», wenn ältere Ergebnisse ab 70 % gekürzt wurden.
 - ASK Code: Teilaufgaben laufen im Hintergrund; der Orchestrator holt die Berichte mit teilaufgaben_abwarten, sonst wartet die App selbst.
 
-## 8b. Gruppen
+## 8b. Kanäle (früher «Gruppen»)
 
-- Links «Gruppen»: Gruppenchats = Gruppen-Channels von ASK (Open WebUI), auch im Browser und am Handy. «+» legt eine an (Name, Mitglieder per Namen suchen); «Mitglieder» lädt weitere ein (nur wer sie angelegt hat). Neue Nachrichten alle 3 s; Zahl = ungelesen.
-- Gemeinsames Dokument: eine Note in ASK, für alle Mitglieder freigegeben; in der App rechts im Reiter «Docs», alle schreiben gleichzeitig (absatzweise zusammengeführt, ca. 2 s). Im Browser lesen, ändern in der App. Bilder im Gruppendokument gehen noch nicht.
-- Modell für ASK in der Gruppe: oben im Gruppenchat «ASK: …» (Standard «Wie in der App»).
-- «@ASK» im Chat: der Agent in der App dieser Person arbeitet im Ordner der Gruppe (ASK-Projekte/Gruppen/…), sieht die letzten 15 Nachrichten, kann im Dokument schreiben und antwortet allen als «ASK». «Arbeit von ASK» zeigt die Schritte.
-- Gehen Channels oder Notes nicht, hat die Schule sie in ASK für das Konto ausgeschaltet.
+- Links «Kanäle»: Gruppenchats = Kanäle von ASK (Open WebUI), auch im Browser und am Handy, dort ebenfalls unter «Kanäle». Bis Version 0.5.1-beta.14 hiessen sie in der App «Gruppen»; fragt jemand nach «Gruppen», sind die Kanäle gemeint. «+» erstellt einen (Name, Mitglieder per Namen suchen); «Mitglieder» lädt weitere ein (nur wer ihn erstellt hat). Neue Nachrichten alle 3 s; Zahl = ungelesen.
+- Löschen: Papierkorb oben im Kanal oder Rechtsklick auf den Kanal links → «Kanal löschen …» → «Ja». Nur wer den Kanal erstellt hat (Admins im Browser). Weg für alle, mit allen Nachrichten, nicht rückgängig; das gemeinsame Dokument bleibt als Notiz in ASK, der Ordner auf dem Laptop bleibt. Bei anderen steht im Menü «Löschen darf nur, wer ihn erstellt hat».
+- Gemeinsames Dokument: eine Note in ASK, für alle Mitglieder freigegeben; in der App rechts im Reiter «Docs», alle schreiben gleichzeitig (absatzweise zusammengeführt, ca. 2 s). Im Browser lesen, ändern in der App. Bilder im Dokument eines Kanals gehen noch nicht.
+- Modell für ASK im Kanal: oben im Kanal «ASK: …» (Standard «Wie in der App»).
+- «@ASK» im Chat: der Agent in der App dieser Person arbeitet im Ordner des Kanals (ASK-Projekte/Gruppen/…), sieht die letzten 15 Nachrichten, kann im Dokument schreiben und antwortet allen als «ASK». «Arbeit von ASK» zeigt die Schritte.
+- Gehen Kanäle oder Notizen nicht, hat die Schule sie in ASK für das Konto ausgeschaltet.
 
 ## 8d. Geteilte Ordner
 

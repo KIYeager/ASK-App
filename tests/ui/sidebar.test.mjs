@@ -71,10 +71,10 @@ test('Neue Seitenleiste: Tage mit Zeit, Projektkarten, nur das aktuelle offen, A
   assert.deepEqual(page.errors, []);
 });
 
-test('Neue Seitenleiste ohne Gruppen: eine Zeile «Gruppe anlegen»', async () => {
+test('Neue Seitenleiste ohne Kanäle: eine Zeile «Kanal erstellen»', async () => {
   const page = await h.page('leiste=neu&erst=1');
   await page.waitForSelector('#team-new-row');
-  assert.equal((await page.textContent('#team-new-row')).trim(), 'Gruppe anlegen');
+  assert.equal((await page.textContent('#team-new-row')).trim(), 'Kanal erstellen');
   assert.deepEqual(page.errors, []);
 });
 
