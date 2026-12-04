@@ -127,8 +127,11 @@ test('Farben wie bei Projekten (E126): oberste Ordner als Karte, Farbe per Recht
   const dot = await page.$eval('.tab-open[aria-current="page"] .swatch', (el) => getComputedStyle(el).backgroundColor);
   const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
   assert.equal(dot, rgb(want));
-  // «…» öffnet dasselbe Menü
-  await page.hover('.shared-folder[data-shared="sf3"] > .shared-row');
+  // «…» öffnet dasselbe Menü. Die Knöpfe zeigt der Fokus in der Zeile (wie beim Darüberfahren); der bleibt, auch wenn
+  // die Leiste zum Klicken rollt oder die Zeile sich noch verschiebt (in CI mit anderer Schrift ist die Leiste länger).
+  await page.waitForSelector('.shared-folder[data-shared="sf2"] .shared-chat.own.active[data-chat="gl2"]');
+  await page.waitForSelector('.shared-tree .chat-empty:has-text("Lädt")', { state: 'detached' });
+  await page.focus('.shared-folder[data-shared="sf3"] > .shared-row .shared-head');
   await page.click('.shared-folder[data-shared="sf3"] > .shared-row .shared-more');
   await page.waitForSelector('[role="menu"] [role="menuitemradio"]');
   assert.deepEqual((await page.calls('sharedMenu')).at(-1), ['sf3']);
