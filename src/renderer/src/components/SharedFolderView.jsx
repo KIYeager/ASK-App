@@ -33,7 +33,7 @@ export default function SharedFolderView({ folder, folders = [], local = null, m
     <div className="shared-view shared-folder-view" data-shared-folder={folder.id}>
       <header className="team-head">
         <div className="team-title">
-          <Icon name="folderOpen" size={16} />
+          <span className="sf-icon" style={{ color: folder.color || undefined }}><Icon name="folderOpen" size={16} /></span>
           <h1>{folder.name}</h1>
         </div>
         <div className="team-actions">

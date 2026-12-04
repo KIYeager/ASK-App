@@ -100,6 +100,9 @@ export function install() {
   sharedFolderCreate: (parent, name) => call('shared:folder-create', parent, name),
   sharedFolderRename: (id, name) => call('shared:folder-rename', id, name),
   sharedNewChat: (id) => call('shared:new-chat', id),
+  // Farbe eines geteilten Ordners (E126)
+  sharedMenu: (id) => call('shared:menu', id),
+  onSharedColor: on('shared:color'),
   groupsCreate: (name, userIds) => call('groups:create', name, userIds),
   groupsOpen: (id) => call('groups:open', id),
   groupsMessages: (id) => call('groups:messages', id),

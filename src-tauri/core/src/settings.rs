@@ -227,7 +227,64 @@ pub fn update_project(folder: &str, patch: &Value) -> bool {
     true
 }
 
+/// Farbe eines geteilten Ordners von ASK (ENTSCHEIDE E126), wie bei Projekten: selbst gewählt (`sharedColors`, nur
+/// auf diesem Gerät) oder fest aus der Id des Ordners, damit ein Ordner nach jedem Neuladen gleich aussieht.
+pub fn shared_color(id: &str) -> String {
+    shared_color_in(&get("sharedColors"), id)
+}
+
+fn shared_color_in(chosen: &Value, id: &str) -> String {
+    if let Some(c) = chosen.get(id).and_then(Value::as_str).filter(|c| PROJECT_COLORS.contains(c)) {
+        return c.to_string();
+    }
+    // Ohne Grau: das sähe aus wie «keine Farbe»
+    let pick = &PROJECT_COLORS[..PROJECT_COLORS.len() - 1];
+    let h = id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    pick[h as usize % pick.len()].to_string()
+}
+
+/// Farbe eines geteilten Ordners wählen (nur Farben der Projekte)
+pub fn set_shared_color(id: &str, color: &str) -> bool {
+    if id.is_empty() || !PROJECT_COLORS.contains(&color) {
+        return false;
+    }
+    let mut g = DATA.lock();
+    let data = loaded(&mut g);
+    let entry = data.entry("sharedColors").or_insert_with(|| json!({}));
+    if !entry.is_object() {
+        *entry = json!({});
+    }
+    entry[id] = Value::String(color.to_string());
+    save(data);
+    true
+}
+
 /// Ordner gleich (für Aufrufer, die zwei Pfade vergleichen)
 pub fn same_folder(a: &str, b: &str) -> bool {
     same_path(a, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn farbe_geteilter_ordner() {
+        let none = json!({});
+        // Ohne Wahl: fest aus der Id, aus den Farben der Projekte, nie Grau
+        assert_eq!(shared_color_in(&none, "sf1"), shared_color_in(&none, "sf1"));
+        let ids = ["sf1", "sf2", "sf3", "a1b2", "0f6e-41", "x"];
+        for id in ids {
+            let c = shared_color_in(&none, id);
+            assert!(PROJECT_COLORS.contains(&c.as_str()) && c != "#A5ACAE", "{id}: {c}");
+        }
+        let distinct: std::collections::HashSet<String> = ids.iter().map(|id| shared_color_in(&none, id)).collect();
+        assert!(distinct.len() > 1, "nicht alle gleich");
+        // Selbst gewählt gilt, auch Grau; Unbekanntes nicht
+        let chosen = json!({ "sf1": "#A5ACAE", "sf2": "#123456", "sf3": 7 });
+        assert_eq!(shared_color_in(&chosen, "sf1"), "#A5ACAE");
+        assert_eq!(shared_color_in(&chosen, "sf2"), shared_color_in(&none, "sf2"));
+        assert_eq!(shared_color_in(&chosen, "sf3"), shared_color_in(&none, "sf3"));
+        assert_eq!(shared_color_in(&Value::Null, "sf1"), shared_color_in(&none, "sf1"));
+    }
 }

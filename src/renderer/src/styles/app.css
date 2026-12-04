@@ -1804,3 +1804,17 @@ button.ctx:hover { background: var(--hover); }
 .sf-owner { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .sf-time { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .sf-start p .icon { display: inline-block; margin-right: 4px; }
+
+/* Farben geteilter Ordner (ENTSCHEIDE E126), nur in der neuen Seitenleiste: oberste Ordner als Karte wie die Projekte, das Ordnersymbol in der Farbe */
+.chatbar.modern .shared-tree { display: flex; flex-direction: column; gap: 8px; }
+.chatbar.modern .shared-folder .shared-head > .icon { color: var(--pc); }
+.chatbar.modern .shared-folder .shared-row.active { background: color-mix(in srgb, var(--pc) 18%, var(--pane)); }
+.chatbar.modern .shared-folder .shared-row.active .shared-head { color: var(--text); }
+.chatbar.modern .shared-folder.card { background: var(--pane); border: 1px solid color-mix(in srgb, var(--pc) 45%, var(--line)); border-radius: 10px; overflow: hidden; }
+.chatbar.modern .shared-folder.card:has(.active) { border-color: color-mix(in srgb, var(--pc) 75%, var(--line)); }
+.chatbar.modern .shared-folder.card > .shared-row { border-radius: 0; background: color-mix(in srgb, var(--pc) 14%, var(--pane)); }
+.chatbar.modern .shared-folder.card > .shared-row:hover { background: color-mix(in srgb, var(--pc) 22%, var(--pane)); }
+.chatbar.modern .shared-folder.card > .shared-row.active { background: color-mix(in srgb, var(--pc) 28%, var(--pane)); }
+.chatbar.modern .shared-folder.card > .shared-row .shared-head { font-weight: 600; }
+.chatbar.modern .shared-folder.card > .chat-items { padding: 4px; border-top: 1px solid color-mix(in srgb, var(--pc) 30%, var(--line)); }
+.sf-icon { display: inline-flex; color: var(--muted); }

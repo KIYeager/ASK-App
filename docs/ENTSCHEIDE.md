@@ -1833,3 +1833,14 @@ Wunsch: In geteilten Ordnern soll man wie in Open WebUI auf einen Ordner klicken
 - Wer die neue Leiste ausschaltet, sieht keine Übersicht mehr; Chats, die schon in einem geteilten Ordner liegen, bleiben in der Leiste unter «Geteilt».
 
 Tests: `paths.rs` (Ort erkennen), `chatsync/tests.rs` (`chats_in_einem_geteilten_ordner`: hochladen mit `folder_id`, kein Ordner angelegt, Antwort aus dem Browser, Liste abgewiesen), `app.rs` (Orte mit Namen), `tests/sharedFolder.test.js` (zusammenführen), `tests/ui/sharedfolder.test.mjs` (gewohnte Leiste, Übersicht, Pfeil, neuer Chat, eigene Chats, nur lesen, Abgleich aus).
+
+## E126 Farben für geteilte Ordner
+
+Wunsch: Geteilte Ordner sollen in der neuen Seitenleiste eine Farbe haben wie die eigenen Projekte.
+
+- Jeder geteilte Ordner hat eine der sieben Farben der Projekte. Ohne Wahl kommt sie fest aus der Id des Ordners (ohne Grau, das sähe aus wie «keine Farbe»), so bleibt sie nach jedem Neuladen gleich. Unterordner haben ihre eigene Farbe.
+- Oberste Ordner stehen als Karte da wie die Projekte (Rahmen und Kopf in der Farbe), das Ordnersymbol jeder Zeile und das Symbol in der Übersicht (E125) sind in der Farbe des Ordners. Chats in einem geteilten Ordner tragen sie im Tab und in der Kopfzeile (Punkt vor dem Namen), wie Chats in Projekten.
+- Ändern: Rechtsklick auf den Ordner oder «…» beim Darüberfahren. Das Menü zeigt die Farben direkt, ohne Untermenü, weil es sonst nichts enthält. Gespeichert in den Einstellungen der App (`sharedColors`, Id → Farbe), nur auf diesem Gerät: Open WebUI kennt keine Farben für Ordner, und die anderen, mit denen der Ordner geteilt ist, sollen ihre eigenen wählen.
+- Nur mit «Neue Seitenleiste» (E124). Die gewohnte Leiste bleibt unverändert (gleiche Pixel wie vorher, auch mit aufgeklappten geteilten Ordnern).
+
+Tests: `settings.rs` (`farbe_geteilter_ordner`: fest aus der Id, nie Grau, gewählte Farbe gilt, Unbekanntes nicht), `tests/ui/sharedfolder.test.mjs` (Karte, Menü mit sieben Farben, Farbe im Tab, «…», gewohnte Leiste ohne Farben).

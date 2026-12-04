@@ -18,6 +18,8 @@ test('Gewohnte Leiste: Klick auf den Ordner klappt nur auf, keine Übersicht', a
   await page.click(head('sf1'));
   await page.waitForSelector('.shared-folder[data-shared="sf2"]');
   assert.equal(await page.locator('[data-shared-folder]').count(), 0);
+  assert.equal(await page.locator('.shared-folder.card, .shared-more').count(), 0, 'keine Karten und Farben (E126)');
+  assert.equal(await page.$eval('.shared-folder[data-shared="sf1"]', (el) => el.style.getPropertyValue('--pc')), '');
   assert.deepEqual(page.errors, []);
 });
 
@@ -95,5 +97,41 @@ test('Ohne «Chats in ASK speichern» kein neuer Chat; Ausschalten der neuen Lei
   await page.keyboard.press('Escape');
   await page.waitForSelector('[data-shared-folder]', { state: 'detached' });
   assert.equal(await page.locator('.shared-chev').count(), 0);
+  assert.deepEqual(page.errors, []);
+});
+
+test('Farben wie bei Projekten (E126): oberste Ordner als Karte, Farbe per Rechtsklick, auch im Tab', async () => {
+  const page = await h.page('leiste=neu&geteilt=lokal');
+  await page.waitForSelector('.shared-tree > .shared-folder.card[data-shared="sf1"]');
+  const pc = (id) => page.$eval(`.shared-folder[data-shared="${id}"]`, (el) => el.style.getPropertyValue('--pc'));
+  assert.match(await pc('sf1'), /^#[0-9A-F]{6}$/);
+  await page.click(head('sf1'));
+  await page.waitForSelector('.shared-folder[data-shared="sf2"]');
+  assert.equal(await page.locator('.shared-folder.card').count(), 1, 'nur oberste Ordner als Karte');
+  assert.notEqual(await page.$eval('[data-shared-folder="sf1"] .sf-icon', (el) => el.style.color), '', 'Symbol der Übersicht in der Farbe');
+  // Rechtsklick: Farben direkt, die jetzige abgehakt
+  const before = await pc('sf2');
+  await page.click('.shared-folder[data-shared="sf2"] > .shared-row', { button: 'right' });
+  const items = page.locator('[role="menu"] [role="menuitemradio"]');
+  assert.equal(await items.count(), 7);
+  assert.equal(await page.locator('[role="menu"] [role="menuitemradio"][aria-checked="true"]').count(), 1);
+  const target = before === '#F28855' ? 'Grün' : 'Orange';
+  const want = target === 'Orange' ? '#F28855' : '#4EB68E';
+  await items.filter({ hasText: target }).click();
+  await page.waitForFunction(([w]) => document.querySelector('.shared-folder[data-shared="sf2"]').style.getPropertyValue('--pc') === w, [want]);
+  assert.deepEqual((await page.calls('sharedMenu')).at(-1), ['sf2']);
+  // Eigener Chat im Ordner: Punkt im Tab in derselben Farbe
+  await page.click('.shared-folder[data-shared="sf2"] > .shared-row .shared-chev');
+  await page.click('.shared-folder[data-shared="sf2"] .shared-chat[data-chat="gl2"]');
+  await page.waitForSelector('.tab-open[aria-current="page"]');
+  const dot = await page.$eval('.tab-open[aria-current="page"] .swatch', (el) => getComputedStyle(el).backgroundColor);
+  const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+  assert.equal(dot, rgb(want));
+  // «…» öffnet dasselbe Menü
+  await page.hover('.shared-folder[data-shared="sf3"] > .shared-row');
+  await page.click('.shared-folder[data-shared="sf3"] > .shared-row .shared-more');
+  await page.waitForSelector('[role="menu"] [role="menuitemradio"]');
+  assert.deepEqual((await page.calls('sharedMenu')).at(-1), ['sf3']);
+  await page.keyboard.press('Escape');
   assert.deepEqual(page.errors, []);
 });

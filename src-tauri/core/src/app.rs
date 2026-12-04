@@ -1103,7 +1103,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "folder": s["folder"],
             // Sichtbar sind die Chats ohne Projekt (E78) oder ein geteilter Ordner (E125): kein Terminal nötig, keine Dateien, kein GitHub
             "free": paths::is_chat_only(&js_string(&s["folder"])),
-            "shared": paths::shared_id(&js_string(&s["folder"])).map(|id| json!({ "id": id, "name": Self::shared_name(Path::new(&js_string(&s["folder"]))) })),
+            "shared": paths::shared_id(&js_string(&s["folder"])).map(|id| json!({ "id": id, "name": Self::shared_name(Path::new(&js_string(&s["folder"]))), "color": settings::shared_color(&id) })),
             "recent": s["recent"],
             "warningAccepted": s["warningAccepted"],
             "sidebarOpen": s["sidebarOpen"],
@@ -2013,7 +2013,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                     c["remote"] = json!(r);
                 }
             }
-            json!({ "folder": p.folder, "name": p.name, "color": "", "shared": p.id, "current": same_path(&p.folder, &folder), "missing": false, "chats": chats })
+            json!({ "folder": p.folder, "name": p.name, "color": settings::shared_color(&p.id), "shared": p.id, "current": same_path(&p.folder, &folder), "missing": false, "chats": chats })
         }));
         Value::Array(groups)
     }
@@ -2054,6 +2054,27 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
         let host = self.host.clone();
         let p = file.to_string_lossy().to_string();
         spawn(async move { host.open_path(&p).await; });
+    }
+
+    /// Menü eines geteilten Ordners in der Seitenleiste (E126): die Farben wie bei Projekten, direkt ohne Untermenü.
+    /// Die Farbe gilt nur auf diesem Gerät; in ASK haben Ordner keine.
+    async fn shared_menu(&self, id: &str) {
+        if !paths::valid_shared_id(id) {
+            return;
+        }
+        let current = settings::shared_color(id);
+        let colors: Vec<MenuItem> = settings::PROJECT_COLORS.iter().map(|c| {
+            let (id2, c2) = (id.to_string(), c.to_string());
+            MenuItem { kind: "radio", checked: current == *c, swatch: Some(c.to_string()),
+                ..MenuItem::new(color_name(c), self.action(move |a, _| { let (id, c) = (id2.clone(), c2.clone()); Box::pin(async move {
+                    if settings::set_shared_color(&id, &c) {
+                        a.send("shared:color", json!({ "id": id, "color": c }));
+                        a.send("chat:groups-changed", Value::Null);
+                        a.push_state();
+                    }
+                }) })) }
+        }).collect();
+        self.popup_menu(colors).await;
     }
 
     /// Menü eines Projekts in der Seitenleiste (Rechtsklick oder «…»)
@@ -2323,7 +2344,11 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             let api = crate::shared::Shared::new(self.ask.clone());
             let fail = |e: anyhow::Error| json!({ "ok": false, "reason": e.to_string() });
             return Ok(match rest {
-                "list" => { let me = api.me().await; api.folders(&me).await.map(|f| json!({ "ok": true, "folders": f })).unwrap_or_else(fail) }
+                // Jeder Ordner mit Farbe wie die Projekte (E126)
+                "list" => { let me = api.me().await; api.folders(&me).await.map(|mut f| {
+                    for x in &mut f { x["color"] = json!(settings::shared_color(&str_of(x, "id"))); }
+                    json!({ "ok": true, "folders": f })
+                }).unwrap_or_else(fail) }
                 "chats" => { let me = api.me().await; api.chats(&sarg(a, 0), &me).await.map(|c| json!({ "ok": true, "chats": c })).unwrap_or_else(fail) }
                 "chat" => api.chat(&sarg(a, 0)).await.map(|c| json!({ "ok": true, "chat": c })).unwrap_or_else(fail),
                 // Mit Schreibrecht (E119): Unterordner anlegen, umbenennen
@@ -2331,6 +2356,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                 "folder-rename" => api.rename_folder(&sarg(a, 0), &sarg(a, 1)).await.map(|_| json!({ "ok": true })).unwrap_or_else(fail),
                 // Neuer eigener Chat im geteilten Ordner (E125)
                 "new-chat" => self.shared_new_chat(&sarg(a, 0)).await,
+                // Rechtsklick oder «…» auf einem Ordner (E126): Farbe wählen
+                "menu" => { let me = self.clone(); let id = sarg(a, 0); spawn(async move { me.shared_menu(&id).await; }); Value::Null }
                 _ => return Err(format!("Unbekannter Aufruf: {channel}")),
             });
         }
@@ -2571,7 +2598,7 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
                     projects.insert(0, json!({ "folder": free.to_string_lossy(), "name": "Chats ohne Projekt", "color": "" }));
                 }
                 // Chats in geteilten Ordnern (E125) zählen auch
-                projects.extend(Self::shared_places().into_iter().map(|p| json!({ "folder": p.folder, "name": format!("Geteilt: {}", p.name), "color": "" })));
+                projects.extend(Self::shared_places().into_iter().map(|p| json!({ "folder": p.folder, "name": format!("Geteilt: {}", p.name), "color": settings::shared_color(&p.id) })));
                 let mut result = serde_json::to_value(crate::usage::aggregate(&projects, Default::default())).unwrap_or(json!({}));
                 result["ask"] = if arg(a, 0) == json!(false) { Value::Null } else {
                     crate::usage::ask_usage(Some(&self.ask), Default::default()).await.unwrap_or(Value::Null)
