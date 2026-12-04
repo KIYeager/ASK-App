@@ -690,13 +690,16 @@ const extensionsApi = {
 
 
 // Git (E122): ?github=aus (kein Konto), ?github=leer (Konten, kein Repository), ?github=gitlab (Projekt auf GitLab),
+// ?github=fehlt (Projekt auf GitLab, dieses Konto aber entfernt, E127),
 // sonst verbunden mit GitHub und Beispieldaten. Konten: GitHub und das GitLab der Schule.
 const ghMode = params.get('github') || '';
-let gitAccounts = ghMode === 'aus' ? [] : [
+let gitAccounts = ghMode === 'aus' ? [] : ghMode === 'fehlt' ? [
+  { id: 'github', art: 'github', name: 'GitHub', server: 'https://github.com', benutzer: 'lea-muster', host: 'github.com' },
+] : [
   { id: 'github', art: 'github', name: 'GitHub', server: 'https://github.com', benutzer: 'lea-muster', host: 'github.com' },
   { id: 'gitlab-gitlab.example.org', art: 'gitlab', name: 'GitLab gitlab.example.org', server: 'https://gitlab.example.org', benutzer: 'lea', host: 'gitlab.example.org' },
 ];
-const onGitLab = ghMode === 'gitlab';
+const onGitLab = ghMode === 'gitlab' || ghMode === 'fehlt';
 const gh = {
   connected: ghMode !== 'aus', linked: ghMode !== 'aus' && ghMode !== 'leer', repo: onGitLab ? 'klasse-3a/haushaltsbudget' : 'lea-muster/haushaltsbudget', branch: 'main',
   konto: onGitLab ? 'gitlab-gitlab.example.org' : 'github',
@@ -713,6 +716,10 @@ const ghMock = {
     await wait(150);
     if (!gitAccounts.length) return { ok: true, connected: false, linked: false, login: '', accounts: [] };
     if (!gh.linked) return { ok: true, connected: true, linked: false, login: 'lea-muster', trusted: [], accounts: gitAccounts };
+    if (!gitAccounts.some((a) => a.id === gh.konto)) {
+      return { ok: true, connected: true, linked: true, missing: true, repo: gh.repo, branch: gh.branch, konto: gh.konto, url: `https://gitlab.example.org/${gh.repo}`, accounts: gitAccounts, trusted: [],
+        message: `Das Konto «${gh.konto}» für dieses Projekt ist nicht mehr verbunden. Unter Einstellungen → «Git-Konten» wieder hinzufügen oder im Reiter «Git» die Verbindung trennen.` };
+    }
     return { ok: true, connected: true, linked: true, login: ghAcc().benutzer, repo: gh.repo, branch: gh.branch, url: ghUrl(), changed: gh.changed, added: gh.added,
       deleted: gh.deleted, remoteNewer: gh.remoteNewer, conflicts: gh.conflicts, trusted: [], accounts: gitAccounts, ...ghInfo() };
   },
@@ -732,6 +739,21 @@ const ghMock = {
   },
   gitRemoveAccount: async (id) => { gitAccounts = gitAccounts.filter((a) => a.id !== id); },
   githubUntrust: async () => {},
+  // Verbindung trennen (E127): Rückfrage wie in der App, danach kein Repository
+  githubUnlink: async () => {
+    record('githubUnlink');
+    if (!gh.linked) return { ok: false, message: 'Dieses Projekt ist mit keinem Repository verbunden.' };
+    const id = Date.now();
+    const answer = await new Promise((resolve) => {
+      uiWaits[id] = resolve;
+      emit('ui:ask', { id, type: 'warning', buttons: ['Ja', 'Nein'], defaultId: 1, cancelId: 1, dangerId: 0, message: 'Verbindung trennen?',
+        detail: `Das Projekt ist dann nicht mehr mit ${gh.repo} verbunden. Die Dateien im Projekt bleiben, auf dem Server ändert sich nichts.` });
+    });
+    if (answer?.response !== 0) return { ok: false, canceled: true };
+    const repo = gh.repo;
+    Object.assign(gh, { linked: false, changed: [], added: [], deleted: [], remoteNewer: false, conflicts: [] });
+    return { ok: true, repo };
+  },
   githubBranches: async () => ({ ok: true, current: gh.branch, default: 'main', branches: gh.branches, url: ghUrl() }),
   githubPulls: async () => ({ ok: true, pulls: gh.pulls }),
   githubPull: async () => { await wait(500); const was = gh.remoteNewer; gh.remoteNewer = false; return { ok: true, written: was ? ['ausgaben.csv'] : [], removed: [], conflicts: [] }; },

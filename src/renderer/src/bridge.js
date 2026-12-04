@@ -142,6 +142,7 @@ export function install() {
   githubConnect: (token) => call('github:connect', token),
   githubDisconnect: () => call('github:disconnect'),
   githubUntrust: (repo) => call('github:untrust', repo),
+  githubUnlink: () => call('github:unlink'),
   githubBranches: () => call('github:branches'),
   githubPulls: () => call('github:pulls'),
   githubPull: () => call('github:pull'),

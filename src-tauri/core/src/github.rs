@@ -884,7 +884,7 @@ impl GitHub {
             if link.is_github() {
                 anyhow!("{NOT_CONNECTED_TEXT}")
             } else {
-                anyhow!("Das Konto «{}» für dieses Projekt ist nicht mehr verbunden. Unter Einstellungen → «Git-Konten» wieder hinzufügen.", link.konto)
+                anyhow!("Das Konto «{}» für dieses Projekt ist nicht mehr verbunden. Unter Einstellungen → «Git-Konten» wieder hinzufügen oder im Reiter «Git» die Verbindung trennen.", link.konto)
             }
         })
     }
@@ -944,6 +944,21 @@ impl GitHub {
         let list: Vec<Account> = self.accounts.list().into_iter().filter(|a| a.id != id).collect();
         self.accounts.save(&list);
         self.accounts.set_token(id, "");
+    }
+
+    /// Verbindung des Ordners lösen (E127): Verbindung und Schattenrepository weg, die Dateien im Projekt bleiben.
+    /// Danach lässt sich der Ordner mit einem anderen Konto oder Repository verbinden, auch wenn das alte Konto fehlt.
+    pub fn unlink(&self, root: &Path) -> Result<Value> {
+        let Some(link) = self.read_link(root) else { bail!("Dieses Projekt ist mit keinem Repository verbunden.") };
+        let shadow = self.shadow_dir(root);
+        match std::fs::remove_file(self.link_file(root)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        if shadow.is_dir() {
+            std::fs::remove_dir_all(&shadow)?;
+        }
+        Ok(json!({ "repo": link.repo, "konto": link.konto }))
     }
 
     /// Schattenrepository eines Ordners: neben der Verbindung, ausserhalb des Projekts (E122)
@@ -1110,7 +1125,17 @@ impl GitHub {
             let login = if self.github_connected() { self.whoami().await.unwrap_or_default() } else { String::new() };
             return Ok(json!({ "linked": false, "connected": self.connected(), "login": login, "accounts": accounts }));
         };
-        let acc = self.account_of(&link)?;
+        // Konto entfernt (E127): trotzdem die Konten liefern, damit Dialog und Reiter sie zeigen und die Verbindung
+        // sich trennen lässt; sonst stand dort «Noch kein Git-Konto verbunden», auch mit verbundenem GitHub
+        let acc = match self.account_of(&link) {
+            Ok(acc) => acc,
+            Err(err) => {
+                return Ok(json!({
+                    "linked": true, "missing": true, "connected": self.connected(), "repo": link.repo, "branch": link.branch,
+                    "konto": link.konto, "url": self.url(&link), "accounts": accounts, "message": err.to_string(),
+                }));
+            }
+        };
         let ch = self.local_changes(root, Some(&link))?;
         let remote = self.remote_of(root, &link).await?;
         let login = if link.is_github() { self.whoami().await? } else { acc.benutzer.clone() };
@@ -2174,6 +2199,31 @@ pub(crate) mod tests {
         assert_eq!((st["art"].as_str(), st["forge"].as_bool(), st["konto"].as_str()), (Some("git"), Some(false), Some("git-schule")));
         // Schattenrepository liegt neben der Verbindung, Git-Daten nicht im Projekt
         assert!(!b.path().join(".git").exists());
+    }
+
+    #[tokio::test]
+    async fn konto_entfernt_konten_trotzdem_sichtbar_und_verbindung_trennen() {
+        let (_srv, url, gh) = git_setup();
+        let a = folder(&[("index.html", "<h1>Hallo</h1>")]);
+        gh.write_link(a.path(), &Link::git("git-schule", &url, "schule/web", "main")).unwrap();
+        gh.push(a.path(), "Erster Stand", false).await.unwrap();
+        let shadow = gh.shadow_dir(a.path());
+        assert!(shadow.is_dir());
+        // Konto des Projekts entfernt, ein anderes verbunden: Status nennt das fehlende Konto und liefert die Konten
+        gh.remove_account("git-schule");
+        gh.add_account("git", "https://anders.example.org", "lea", "git-test-token", "").await.unwrap();
+        let st = gh.status(a.path()).await.unwrap();
+        assert_eq!((st["linked"].as_bool(), st["missing"].as_bool(), st["repo"].as_str()), (Some(true), Some(true), Some("schule/web")), "{st}");
+        assert!(st["message"].as_str().unwrap().contains("Verbindung trennen"), "{st}");
+        assert_eq!(st["accounts"].as_array().unwrap().len(), 1, "{st}");
+        assert!(err_of(gh.pull(a.path()).await).contains("nicht mehr verbunden"));
+        // Trennen: Verbindung und Schattenrepository weg, die Dateien bleiben
+        let r = gh.unlink(a.path()).unwrap();
+        assert_eq!(r["repo"], "schule/web");
+        assert!(gh.read_link(a.path()).is_none() && !shadow.exists());
+        assert_eq!(read(a.path(), "index.html"), "<h1>Hallo</h1>");
+        assert_eq!(gh.status(a.path()).await.unwrap()["linked"], false);
+        assert!(err_of(gh.unlink(a.path())).contains("keinem Repository"));
     }
 
     #[test]

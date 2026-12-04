@@ -30,6 +30,23 @@ Auf `main` kommen laufend Commits dazu, auch ohne dass jemand daran arbeitet: Na
 3. **Vor dem Mergen:** direkt davor prüfen, ob `main` seit dem letzten Lauf der CI neue Commits hat (PR-Status «hinter `main`» oder `git log HEAD..origin/main`). Wenn ja: `main` in den Branch mergen, pushen und die CI auf diesem Stand abwarten. Erst mergen, wenn alle Prüfungen auf dem aktuellen Kopf des PRs grün sind und es keinen Konflikt gibt.
 4. **Nach dem Merge:** `git fetch origin main`; der Commit «Version …» des Release-Workflows gehört zur Basis der nächsten Arbeit.
 
+## Neue Einstellungen: auch per Chat änderbar
+
+ASK kann Einstellungen auf Bitte der Person selbst ändern («mach den hellen Modus an»): mit dem Werkzeug `einstellung_aendern` (`src-tauri/core/src/memorytools.rs`, ENTSCHEIDE E114 und E127). Jede Änderung zeigt zuerst einen Dialog mit «Jetzt» und «Neu», die Person bestätigt mit «Ja».
+
+Wenn du eine neue Einstellung einbaust (Schalter, Auswahl, Zahl unter Einstellungen oder im Eingabefeld), bau sie in `einstellung_aendern` ein, ausser sie ist zu heikel dafür:
+
+1. **Entscheiden.** Zu heikel und darum nicht per Chat sind Einstellungen, mit denen ASK sich selbst mehr Rechte gäbe, ohne dass der Dialog das Risiko klar zeigen kann, oder die die Person bewusst selbst setzt: Anmeldung und Adresse von ASK, Git-Konten und Tokens, Updates und Beta, Autostart, Chats in ASK speichern, Werkzeuge aus ASK, eigene Anweisungen, Prüfmodell und Stufe der Rückfragen, Kontextgrösse, Modus von ASK Code (vollständige Liste in E127). Im Zweifel: per Chat mit Warnsatz, statt gar nicht. Frag die Person, wenn es knapp ist.
+2. **Einbauen** in `memorytools.rs`:
+   - Schlüssel auf Deutsch ohne Umlaute in `SETTING_KEYS` (z. B. `neue_seitenleiste`) und mit den erlaubten Werten in die Beschreibung des Werkzeugs.
+   - Ein Zweig in `plan_setting`, der denselben Befehl aufruft wie der Knopf in den Einstellungen (`prefs:set`, `settings:set` …), mit demselben Standardwert wie die Oberfläche (`pref_flag`, `setting_flag`, `choice`). Kein zweiter Weg an `App::handle` vorbei.
+   - Bei heiklen Werten ein Warnsatz (`warn_on` bzw. `warn_off`): Dann ist «Ja» rot und der Satz sagt, was die Änderung bedeutet.
+   - Der Befehl in `app.rs` muss den Schlüssel annehmen (Liste in `settings:set`, Standardwerte in `prefs()`).
+3. **Oberfläche:** Ändert sich die Einstellung von aussen, muss die Oberfläche das ohne Neustart zeigen (Wert aus `state` lesen, nicht nur einmal beim Start).
+4. **Texte:** Liste im Systemprompt (`app_facts` in `app.rs`) und im Skill `resources/standard-skills/ask-hilfe/SKILL.md` ergänzen.
+5. **Tests:** In `memorytools.rs` einen Fall für Befehl und Wert, bei heiklen Werten die Warnung. `jede_einstellung_der_liste_ist_umgesetzt_und_beschrieben` prüft, dass jeder Schlüssel umgesetzt und beschrieben ist.
+6. **Doku:** Im Eintrag in `docs/ENTSCHEIDE.md` festhalten, ob die Einstellung per Chat geht und, wenn nicht, warum.
+
 ## Öffentliches Repository: keine Zugangsdaten
 
 Das Repository ist öffentlich, die ganze Git-Historie auch. Geschützt ist ASK durch die Anmeldung bei Open WebUI.
