@@ -330,6 +330,14 @@ function GithubDialog({ onClose, free }) {
     setForm(null); setError(''); load();
   };
   const help = form ? tokenHelp(form.art, form.server) : null;
+  // Konto des Projekts entfernt (E127): Verbindung trennen, danach ein anderes Konto oder Repository wählen
+  const unlink = async () => {
+    setBusy(true);
+    const res = await api().githubUnlink().catch((e) => ({ ok: false, message: String(e?.message || e) }));
+    setBusy(false);
+    if (!res?.ok && !res?.canceled) setError(res?.message || 'Nicht getrennt.');
+    load();
+  };
   return (
     <Dialog id="dlg-github" title="Git-Konten" onClose={onClose} actions={(
       <>
@@ -352,12 +360,19 @@ function GithubDialog({ onClose, free }) {
                 ))}
               </ul>
             ) : <p>Noch kein Git-Konto verbunden. ASK holt damit Projekte und lädt Änderungen hoch: von GitHub, GitLab (auch dem GitLab der Schule) oder einem anderen Git-Server.</p>}
-            {s.linked ? (
+            {s.missing ? (
+              <div className="git-missing">
+                <p className="error">{s.message}</p>
+                <button id="git-unlink" type="button" className="btn small" disabled={busy} onClick={unlink}>Verbindung trennen</button>
+                <p className="muted small">Die Dateien bleiben. Danach wählst du rechts im Reiter «Git» ein anderes Konto oder Repository.</p>
+              </div>
+            ) : s.linked ? (
               <p>Dieses Projekt gehört zu <a href={s.url} onClick={(e) => { e.preventDefault(); api().openLink(s.url); }}>{s.repo}</a> auf {s.kontoName || 'GitHub'}.
                 {' '}Hier geändert: {s.changed.length + s.added.length + s.deleted.length} Dateien{s.remoteNewer ? '; auf dem Server gibt es Neueres' : ''}.</p>
             ) : accounts.length ? (free ? <p className="muted small">Ein Chat ohne Projekt hat kein Repository. Öffne ein Projekt, um es zu verbinden.</p>
               : <p className="muted small">Dieses Projekt ist mit keinem Repository verbunden. Verbinde es rechts im Reiter «Git» oder sag ASK zum Beispiel «Hol das Repository gruppe/projekt» oder «Leg das Projekt auf GitLab an».</p>) : null}
             {s.ok === false && s.message ? <p className="error">{s.message}</p> : null}
+            {!form && error ? <p id="github-error" className="error">{error}</p> : null}
             {s.trusted?.length ? (
               <>
                 <p>Hochladen ohne Rückfrage:</p>

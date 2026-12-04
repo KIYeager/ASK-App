@@ -423,13 +423,12 @@ export default function App() {
     if (running) setRunStarted((t) => t || Date.now()); else setRunStarted(0);
   }, [running]);
 
-  // Ausführliche Ansicht aus den gespeicherten Einstellungen (einmal beim Start)
-  const prefsLoaded = useRef(false);
+  // Ausführliche Ansicht aus den gespeicherten Einstellungen: beim Start und wenn sie sich dort ändert
+  // (auch wenn ASK sie auf Wunsch mit einstellung_aendern umstellt, E127)
+  const savedVerbose = state?.prefs?.verbose;
   useEffect(() => {
-    if (!state?.prefs || prefsLoaded.current) return;
-    prefsLoaded.current = true;
-    setVerbose(!!state.prefs.verbose);
-  }, [state?.prefs]);
+    if (savedVerbose !== undefined) setVerbose(!!savedVerbose);
+  }, [savedVerbose]);
 
   // Tabs: zuletzt geöffnete Chats dieser Sitzung
   useEffect(() => {

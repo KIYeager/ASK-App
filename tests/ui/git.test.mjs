@@ -52,3 +52,44 @@ test('Ohne Repository: Konto wählen, Klonen mit diesem Konto', async () => {
   await page.waitForSelector('.gh-repo:has-text("klasse-3a/webauftritt")');
   assert.deepEqual((await page.calls('githubClone')).at(-1), ['klasse-3a/webauftritt', 'gitlab-gitlab.example.org']);
 });
+
+// Konto des Projekts entfernt (E127): Dialog zeigt die übrigen Konten und trennt die Verbindung, danach Repository neu wählen
+test('Konto des Projekts entfernt: Konten trotzdem sichtbar, Verbindung trennen im Dialog', async () => {
+  const page = await h.page('github=fehlt');
+  await page.click('#account-btn');
+  await page.click('[role=menuitem]:has-text("Git-Konten")');
+  await page.waitForSelector('#dlg-github .git-account:has-text("GitHub")');
+  const text = await page.locator('#dlg-github').innerText();
+  assert.ok(!text.includes('Noch kein Git-Konto verbunden'), 'GitHub steht in der Liste, auch wenn das Konto des Projekts fehlt');
+  assert.match(text, /nicht mehr verbunden/);
+  // «Nein» lässt die Verbindung
+  await page.click('#git-unlink');
+  await page.click('.app-ask button:has-text("Nein")');
+  await page.waitForSelector('#git-unlink');
+  // «Ja» trennt: danach kein Repository, Hinweis auf den Reiter «Git»
+  await page.click('#git-unlink');
+  await page.click('.app-ask button:has-text("Ja")');
+  await page.waitForSelector('#dlg-github :text("mit keinem Repository verbunden")');
+  assert.equal((await page.calls('githubUnlink')).length, 2);
+  assert.deepEqual(page.errors, []);
+});
+
+test('Reiter «Git»: fehlendes Konto, Verbindung trennen, dann mit GitHub verbinden', async () => {
+  const page = await h.page('github=fehlt');
+  await page.click('#tab-github');
+  await page.waitForSelector('#gh-missing:has-text("klasse-3a/haushaltsbudget")');
+  assert.match(await page.locator('#gh-missing').innerText(), /Konto «gitlab-gitlab\.example\.org»/);
+  await page.click('#gh-unlink');
+  await page.click('.app-ask button:has-text("Ja")');
+  await page.waitForSelector('#gh-clone');
+  assert.match(await page.locator('.gh-msg').innerText(), /Verbindung mit klasse-3a\/haushaltsbudget getrennt/);
+  await page.fill('#gh-clone', 'lea-muster/haushaltsbudget');
+  await page.click('.gh-row button[type=submit]');
+  await page.waitForSelector('.gh-repo:has-text("lea-muster/haushaltsbudget")');
+  assert.deepEqual((await page.calls('githubClone')).at(-1), ['lea-muster/haushaltsbudget', 'github']);
+  // Auch ein verbundenes Projekt lässt sich trennen
+  await page.click('#gh-unlink');
+  await page.click('.app-ask button:has-text("Ja")');
+  await page.waitForSelector('#gh-clone');
+  assert.deepEqual(page.errors, []);
+});
