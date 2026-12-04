@@ -24,7 +24,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   const [archiveOpen, setArchiveOpen] = useState(() => new Set()); // Gruppen, deren «Archiv» offen ist
   const [profile, setProfile] = useState(null); // Menü am Profil: { x, y }
   const [menu, setMenu] = useState(null); // { folder, chat, x, y }
-  const [teamMenu, setTeamMenu] = useState(null); // Rechtsklick auf einen Kanal (E127): { team, x, y }
+  const [teamMenu, setTeamMenu] = useState(null); // Rechtsklick auf einen Kanal (E128): { team, x, y }
   const closeMenu = useCallback(() => setMenu(null), []);
   const [renamingChat, setRenamingChat] = useState(null); // { folder, id }
   const [hits, setHits] = useState({ query: '', list: [] });

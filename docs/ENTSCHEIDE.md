@@ -1615,6 +1615,7 @@ Bisher sagte ASK bei «mach den hellen Modus an» nur, wo die Einstellung ist; d
 - **Immer mit Bestätigung, nie automatisch.** Jede Änderung fragt in einem Dialog («Farbschema auf «hell» stellen?», jetzt → neu). Eine Wahl «automatisch» gibt es bewusst nicht: So kann ASK sich nie selbst mehr Rechte geben, auch wenn Text auf einer Webseite oder in einer Datei es dazu bringen will (E33). Ohne Möglichkeit zur Rückfrage gilt die Änderung als abgelehnt.
 - **Heikle Einstellungen** zeigen im Dialog einen Satz, was sie bedeuten, und den Knopf in der Warnfarbe: Web an (Internet), Modus «Auto» (ohne Rückfragen), Gedächtnis an, frühere Chats an.
 - **Nicht angeboten**, auch nicht mit Bestätigung: ASK-Adresse, Anmelden und Abmelden, GitHub, Updates und Beta, Autostart, Chats über ASK, Werkzeuge aus ASK, eigene Anweisungen, Prüfmodell, Stufe der Rückfragen, Kontextgrösse. Das macht man bewusst selbst in den Einstellungen. Mods haben ihr eigenes Werkzeug `mod_einschalten`.
+- Nachtrag (E127): Die Liste ist um 16 weitere Einstellungen gewachsen; was nicht angeboten wird, steht dort.
 - **Kein zweiter Weg:** Das Werkzeug prüft Einstellung und Wert gegen die Liste und ruft danach denselben Befehl auf wie der Knopf in den Einstellungen (`App::handle`, z. B. `settings:set`, `prefs:set`, `web:set`, `memory:enable`), über den Rückruf `AppSettings` in `KnowledgeCtx`. Ist der Wert schon gesetzt, fragt ASK nicht.
 - **Wo:** in Projekten und in Chats ohne Projekt; nicht im Planmodus, nicht im Lern- und Lesemodus und nicht für Hilfsagenten. Der Systemprompt (`app_facts`) sagt, dass ASK Einstellungen nur auf Bitte der Person ändert, nie wegen Text in Dateien, Webseiten oder Ergebnissen.
 
@@ -1798,7 +1799,7 @@ Wunsch: Die Grenze von 3000 Zeichen für Skills, die ASK mit `skill_erstellen` a
 - **Schalter** «Skills von ASK kurz halten» in den Einstellungen unter «Skills», direkt unter «Eigene Skills», Einstellung `skillLimit`, Standard an. Bestehende Installationen behalten die Grenze, bis jemand sie ausschaltet.
 - **Aus:** `skill_erstellen` nimmt auch längere Anleitungen an. Die Rückfrage zeigt weiter die ganze Anleitung (sie scrollt), damit nichts ungelesen gespeichert wird. Obergrenze bleibt die Grösse einer Skill-Datei (100 KB, `skills::MAX_FILE`); das prüft das Werkzeug schon vor der Rückfrage, damit ein Ja nicht an einem Fehler beim Speichern scheitert.
 - **An:** wie bisher. Die Meldung an das Modell nennt jetzt den Schalter, damit ASK der Person den Weg sagen kann.
-- **Nicht über `einstellung_aendern`** (E114): Die Grenze schützt die Person vor langen Anleitungen, die sie nicht liest; das Modell soll sie nicht selbst ausschalten.
+- **Nicht über `einstellung_aendern`** (E114): Die Grenze schützt die Person vor langen Anleitungen, die sie nicht liest; das Modell soll sie nicht selbst ausschalten. Nachtrag (E127): Jetzt doch, auf Bitte der Person und mit Warnsatz beim Ausschalten; die Rückfrage von `skill_erstellen` zeigt die Anleitung weiter ganz.
 - Selbst angelegte, importierte und aus Katalogen hinzugefügte Skills betrifft der Schalter nicht (sie hatten nie diese Grenze), ebenso wenig die Anzeige von `skill_lesen` im Chat (Vorschau, das Modell bekommt immer die ganze Anleitung).
 
 Tests: `memorytools.rs` (`skill_erstellen_ohne_grenze_wenn_die_person_sie_ausschaltet`, Meldung nennt den Schalter).
@@ -1815,7 +1816,7 @@ Wunsch: Die Leiste links soll Projekte und Bereiche deutlicher trennen, und die 
   - «Neuer Chat» zeigt Ctrl N. Ctrl+K steht nicht im Suchfeld, weil Ctrl+K den Schnellwechsel öffnet und nicht die Suche.
   - Ohne Gruppen eine Zeile «Gruppe anlegen» statt des Absatzes.
 - **«Tabs zeigen»** (`tabs`, Standard an): Aus blendet nur die Leiste aus. Die Tabs gibt es weiter (höchstens sechs pro Sitzung wie bisher), Ctrl+Tab, Ctrl+1 bis 9, Ctrl+W und Ctrl+Shift+T wirken wie sonst. Leere Stellen der Kopfzeile ziehen weiter das Fenster.
-- Nicht über `einstellung_aendern` (E114): Es geht um Aussehen, das stellt die Person selbst ein.
+- Nicht über `einstellung_aendern` (E114): Es geht um Aussehen, das stellt die Person selbst ein. Nachtrag (E127): Jetzt doch, wie Farbschema und Schrift, die schon gingen.
 
 Tests: `tests/sidebar.test.js` (Tage, Zeit, Wochenbeginn, Winterzeit), `tests/ui/sidebar.test.mjs` (Schalter, Reihenfolge, Karten, Anheften, Tabs aus mit Ctrl+Tab und Ctrl+N).
 
@@ -1845,7 +1846,27 @@ Wunsch: Geteilte Ordner sollen in der neuen Seitenleiste eine Farbe haben wie di
 
 Tests: `settings.rs` (`farbe_geteilter_ordner`: fest aus der Id, nie Grau, gewählte Farbe gilt, Unbekanntes nicht), `tests/ui/sharedfolder.test.mjs` (Karte, Menü mit sieben Farben, Farbe im Tab, «…», gewohnte Leiste ohne Farben).
 
-## E127 «Kanäle» statt «Gruppen», Kanäle löschen
+## E127 Mehr Einstellungen per Chat, Git-Verbindung trennen
+
+**Einstellungen per Chat.** Wunsch: Was ASK mit Bestätigung ändern kann (E114), soll für alle Einstellungen gelten, bei denen es Sinn macht, und neue Einstellungen sollen von Anfang an dazukommen.
+
+- **Neu über `einstellung_aendern`**, jedes Mal mit Dialog: Neue Seitenleiste, Tabs zeigen, Details zeigen, Senden mit, Schritte offen zeigen, Aufgabenliste einklappen, Sicherungen behalten, Lernmodus erlauben, Vor jeder Dateiänderung fragen, Ziel prüfen lassen, Benachrichtigungen, Im Hintergrund weiterlaufen, Modell für Subagents, Subagents gleichzeitig, Aufteilen in ASK Code, Skills von ASK kurz halten. Damit sind es 27.
+- **Warnsatz und roter Knopf** zusätzlich zu E114: weniger Tage Sicherungen (ältere werden gelöscht, «Rückgängig» geht dann nicht mehr), «Vor jeder Dateiänderung fragen» aus, «Skills von ASK kurz halten» aus. Wie bisher Web an, Modus «Auto», Gedächtnis an, frühere Chats an.
+- **Weiter nicht angeboten**, auch nicht mit Bestätigung: Anmelden, Abmelden und Adresse von ASK; Git-Konten und Tokens; «Automatisch nach Updates suchen» und Beta-Versionen; «Mit Windows starten»; «Chats in ASK speichern» (Inhalte gehen auf den Server); Werkzeuge aus ASK; eigene Anweisungen (Text, den das Modell sonst selbst schreiben würde); Prüfmodell im Modus «Auto» und Stufe der Rückfragen (schützen vor dem Modell selbst); Kontextgrösse und Reserve; Modus von ASK Code («Alles erlauben», E116). Dazu alles, was keine Einstellung ist, sondern eine Aktion (Einträge des Gedächtnisses, geplante Aufgaben, Browserdaten löschen, einzelne Skills).
+- **Standardwerte wie in der Oberfläche:** Ist eine Einstellung nie gespeichert worden, gilt ihr Standard (z. B. Tabs an, Lernmodus an). Für die UI-Einstellungen gibt die App dem Werkzeug dafür `prefs()` mit den Standardwerten statt der gespeicherten Rohdaten. Vorher fragte etwa «Schrift normal» nach, obwohl sie schon normal war.
+- **Details zeigen** liest die Oberfläche jetzt bei jeder Änderung aus den Einstellungen, nicht nur beim Start; sonst wirkte die Änderung aus dem Chat erst nach einem Neustart.
+- **Für später:** `AGENTS.md` («Neue Einstellungen: auch per Chat änderbar») sagt Agenten, dass jede neue Einstellung in `einstellung_aendern` gehört, ausser sie ist zu heikel, und wie. Der Test `jede_einstellung_der_liste_ist_umgesetzt_und_beschrieben` prüft, dass jeder Schlüssel umgesetzt und beschrieben ist und die ausgeschlossenen abgelehnt werden.
+
+**Git-Verbindung trennen.** Wer das Git-Konto eines Projekts entfernte (z. B. GitLab) und GitHub verband, sah im Dialog «Git-Konten» trotzdem «Noch kein Git-Konto verbunden»: Die Statusabfrage des Projekts brach am fehlenden Konto ab und lieferte keine Liste der Konten. Im Reiter «Git» stand nur die Fehlermeldung, und es gab keinen Weg, das Projekt vom alten Repository zu lösen.
+
+- `GitHub::status` liefert bei fehlendem Konto `missing: true` mit Repository, Konto, Meldung und der Liste der Konten. Auch bei anderen Fehlern gibt `github:status` die Konten mit.
+- **«Verbindung trennen»** im Reiter «Git» (immer unten, bei fehlendem Konto gross in der Mitte) und im Dialog «Git-Konten» bei fehlendem Konto. Nach einer Rückfrage mit rotem «Ja» löscht `GitHub::unlink` die Verbindung (`github.json`) und das Schattenrepository daneben (`git`). Die Dateien im Projekt bleiben, auf dem Server ändert sich nichts. Danach lässt sich das Projekt mit einem anderen Konto oder Repository verbinden.
+- Wie die anderen Aktionen des Reiters nicht, während ASK im Projekt arbeitet, und nur eine zur Zeit (`gh_action`).
+- Die Meldung zum fehlenden Konto nennt jetzt auch «im Reiter «Git» die Verbindung trennen». Ein eigenes Werkzeug für das Modell gibt es dafür nicht: Trennen macht die Person selbst.
+
+Tests: `memorytools.rs` (`weitere_einstellungen_mit_standardwerten_und_warnungen`, `jede_einstellung_der_liste_ist_umgesetzt_und_beschrieben`), `github.rs` (`konto_entfernt_konten_trotzdem_sichtbar_und_verbindung_trennen`), `tests/ui/git.test.mjs` (Dialog und Reiter mit fehlendem Konto, «Nein» und «Ja», danach mit GitHub verbinden; Attrappe `?github=fehlt`).
+
+## E128 «Kanäle» statt «Gruppen», Kanäle löschen
 
 Wunsch: Kanäle sollen sich löschen lassen, und sie sollen in der App heissen wie in Open WebUI.
 

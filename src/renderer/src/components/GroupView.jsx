@@ -3,7 +3,7 @@ import Icon from './Icon.jsx';
 import Markdown from './Markdown.jsx';
 import { api } from '../api.js';
 
-// Kanal (ENTSCHEIDE E109, E127): Nachrichten eines Kanals von ASK, alle 3 Sekunden neu geholt. «@ASK» holt den Agenten
+// Kanal (ENTSCHEIDE E109, E128): Nachrichten eines Kanals von ASK, alle 3 Sekunden neu geholt. «@ASK» holt den Agenten
 // dieser App dazu; er arbeitet im Ordner des Kanals (auch im gemeinsamen Dokument rechts) und antwortet allen. Wer den
 // Kanal erstellt hat, kann ihn hier löschen.
 const POLL_MS = 3000;

@@ -104,7 +104,7 @@ export function install() {
   sharedMenu: (id) => call('shared:menu', id),
   onSharedColor: on('shared:color'),
   groupsCreate: (name, userIds) => call('groups:create', name, userIds),
-  // Kanal löschen (E127), mit Rückfrage im Kern
+  // Kanal löschen (E128), mit Rückfrage im Kern
   groupsDelete: (id) => call('groups:delete', id),
   groupsOpen: (id) => call('groups:open', id),
   groupsMessages: (id) => call('groups:messages', id),
@@ -144,6 +144,7 @@ export function install() {
   githubConnect: (token) => call('github:connect', token),
   githubDisconnect: () => call('github:disconnect'),
   githubUntrust: (repo) => call('github:untrust', repo),
+  githubUnlink: () => call('github:unlink'),
   githubBranches: () => call('github:branches'),
   githubPulls: () => call('github:pulls'),
   githubPull: () => call('github:pull'),

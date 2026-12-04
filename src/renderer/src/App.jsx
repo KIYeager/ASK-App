@@ -423,13 +423,12 @@ export default function App() {
     if (running) setRunStarted((t) => t || Date.now()); else setRunStarted(0);
   }, [running]);
 
-  // Ausführliche Ansicht aus den gespeicherten Einstellungen (einmal beim Start)
-  const prefsLoaded = useRef(false);
+  // Ausführliche Ansicht aus den gespeicherten Einstellungen: beim Start und wenn sie sich dort ändert
+  // (auch wenn ASK sie auf Wunsch mit einstellung_aendern umstellt, E127)
+  const savedVerbose = state?.prefs?.verbose;
   useEffect(() => {
-    if (!state?.prefs || prefsLoaded.current) return;
-    prefsLoaded.current = true;
-    setVerbose(!!state.prefs.verbose);
-  }, [state?.prefs]);
+    if (savedVerbose !== undefined) setVerbose(!!savedVerbose);
+  }, [savedVerbose]);
 
   // Tabs: zuletzt geöffnete Chats dieser Sitzung
   useEffect(() => {
@@ -535,7 +534,7 @@ export default function App() {
 
   // Kanäle laden: beim Start, alle 30 Sekunden und wenn sich etwas ändert
   const loggedIn = state?.ask?.state === 'angemeldet';
-  const deletingTeam = useRef(''); // Kanal, den man selbst gerade löscht (E127): dafür kommt eine eigene Meldung
+  const deletingTeam = useRef(''); // Kanal, den man selbst gerade löscht (E128): dafür kommt eine eigene Meldung
   useEffect(() => {
     if (!loggedIn) return undefined;
     const load = () => api().groupsList?.().then((r) => {
@@ -598,7 +597,7 @@ export default function App() {
     markTeamSeen(id, g?.last || 0);
     if (next.doc) { setDocPath(next.doc); setTab('docs'); if (!stateRef.current?.sidebarOpen) api().setSidebar(true); }
   };
-  // Kanal löschen (E127): Der Kern fragt nach und löscht ihn in ASK für alle; der Ordner auf dem Laptop bleibt
+  // Kanal löschen (E128): Der Kern fragt nach und löscht ihn in ASK für alle; der Ordner auf dem Laptop bleibt
   const deleteTeam = async (t) => {
     deletingTeam.current = t.id;
     const r = await api().groupsDelete?.(t.id).finally(() => { deletingTeam.current = ''; });

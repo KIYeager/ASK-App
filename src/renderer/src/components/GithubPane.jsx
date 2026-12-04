@@ -92,7 +92,7 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
     let res;
     try { res = await fn(); } catch (err) { res = { ok: false, message: err.message }; }
     setBusy('');
-    if (res?.summary === 'abgelehnt') setMsg(null);
+    if (res?.summary === 'abgelehnt' || res?.canceled) setMsg(null);
     else if (/Konflikt/.test(res?.summary || '')) setMsg({ error: true, text: 'Nicht hochgeladen: Dateien hier und auf dem Server verschieden geändert. «Fassung von hier hochladen» ersetzt die auf dem Server.' });
     else if (!res?.ok) setMsg({ error: true, text: forPerson(res?.message || res?.output || 'Das ging nicht.') });
     else { const text = done(res); setMsg(text ? { text, link: res.link } : null); }
@@ -112,6 +112,25 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
       {msg.link ? <button type="button" className="link" onClick={() => api().openLink(msg.link)}>Öffnen</button> : null}
     </div>
   ) : null;
+
+  // Verbindung lösen (E127): danach ein anderes Konto oder Repository wählen; die Dateien bleiben
+  const unlink = () => act('unlink', () => api().githubUnlink(), (r) => `Verbindung mit ${r.repo} getrennt. Die Dateien bleiben; du kannst jetzt ein anderes Konto oder Repository wählen.`);
+
+  // ---------- Konto des Projekts entfernt (E127) ----------
+  if (s.ok && s.missing) {
+    return (
+      <div className="gh-pane">
+        {note}
+        <div className="gh-empty" id="gh-missing">
+          <Icon name="alert" size={28} className="gh-empty-icon" />
+          <p><b>{s.repo}</b></p>
+          <p className="muted small">{forPerson(s.message)}</p>
+          <button id="gh-unlink" type="button" className="btn primary" disabled={locked} onClick={unlink}>{busy === 'unlink' ? <span className="spin small" /> : null}Verbindung trennen</button>
+          <button type="button" className="link" onClick={onConnect}>Konten …</button>
+        </div>
+      </div>
+    );
+  }
 
   // ---------- nicht verbunden ----------
   if (!s.connected) {
@@ -307,6 +326,11 @@ export default function GithubPane({ root, files, running, dialogOpen, onConnect
         ) : <p className="muted small">{onDefault ? `Keine offenen. Für einen ${prWord} zuerst einen eigenen Branch anlegen.` : 'Keine offenen.'}</p>}
       </section>
       )}
+
+      <section className="gh-sec gh-unlink">
+        <p className="muted small">Ein anderes Konto oder Repository für dieses Projekt? Zuerst die Verbindung trennen; die Dateien bleiben.</p>
+        <div><button id="gh-unlink" type="button" className="btn small" disabled={locked} onClick={unlink}>{busy === 'unlink' ? <span className="spin small" /> : null}Verbindung trennen</button></div>
+      </section>
     </div>
   );
 }
