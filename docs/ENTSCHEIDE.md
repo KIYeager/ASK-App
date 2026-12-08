@@ -259,7 +259,7 @@ Voraussetzung: Workflows dürfen auf `main` schreiben (Einstellung «Read and wr
 
 Dabei behoben: v0.2.0 scheiterte beim Veröffentlichen mit `no matches found for '-'` von `gh release create`. Die Argumente gingen als `@flags` an gh, und `$flags` war nach `if` nur ein Text statt einer Liste. Vermutlich hat PowerShell den Text beim Splatting nicht als Argument übergeben; nachgestellt ist das nicht. Jetzt bekommt gh eine ausdrückliche Liste `[string[]]`, und der Workflow schreibt den Aufruf ins Log.
 
-**Nachtrag (E130):** Der Schalter «Beta-Versionen erhalten» ist weg; der Ablauf mit Labels entfällt, sobald der Code ins GitLab der Schule zieht.
+**Nachtrag (E130):** Der Schalter «Beta-Versionen erhalten» ist weg, ebenso die Labels `beta`, `release`, `kein-release` mit den Workflows «Release» und «Release-Art». Die Version setzt `npm run neue-version`.
 
 ## E39 Python als ein Archiv, einmal entpackt
 
@@ -529,6 +529,8 @@ Ort: GitHub Pages von ASK-Releases (Branch `main`, Ordner `/docs`). Das Reposito
 
 Die Seite ist fest geschrieben und fragt nie selbst bei GitHub nach. Eine Klasse im Schulnetz teilt sich eine IP-Adresse, und die GitHub-API erlaubt ohne Anmeldung nur 60 Anfragen pro Stunde. Stattdessen baut `scripts/download-page.js` die Seite aus dem neuesten normalen Release (`gh release view`, also ohne Beta-Versionen und ohne das Release «updater»), der Workflow «Download-Seite» legt sie mit dem Token `RELEASES_TOKEN` über die Contents-API als `docs/index.html` in ASK-Releases ab. `release.yml` ruft ihn nach jeder normalen Version auf; von Hand geht es mit «Run workflow». Ist der Inhalt gleich, macht er keinen Commit. Die Links zeigen auf die Dateien genau der angezeigten Version (`releases/download/v<Version>/ASK-Setup.exe`), damit Seite und Datei immer zusammenpassen. Der feste Link `releases/latest/download/ASK-Setup.exe` gilt weiter.
 
+**Nachtrag (E130):** Die Download-Seite und ihr Workflow sind entfernt; ASK kommt über das Unternehmensportal.
+
 ## E64 Installer wieder ohne Seiten, mit dem kleinen Fortschrittsfenster
 
 Der Installer von Tauri ist ein Assistent mit Seiten (Willkommen, Ordner, Startmenü, Fortschritt mit «Details anzeigen», Fertig). 0.3.11-beta.1 zeigte ihn so auch beim Update von der Electron-Fassung, mit der Zeile «Wird gestartet: …Uninstall ASK.exe». Lernende kannten den Installer ohne Seiten (electron-builder `oneClick`) mit dem kleinen Fenster aus E59.
@@ -546,6 +548,8 @@ Nicht gewählt: Fenster von NSIS nur umgestalten (Knöpfe und Details ausblenden
 Nach jedem Update zeigt die App einmal eine Karte «Neu in ASK <Version>» mit dem Release-Text dieser Version (dem Text aus dem PR, Zeile «Release-Text: …», wie im Update-Dialog). «Alles klar» merkt sich die Version (`lastVersion` in den Einstellungen). Eine frische Installation merkt sich die Version gleich und zeigt die Karte nicht; die Einführung (E49) hat Vorrang. Wer von der Electron-Fassung kommt (noch keine `lastVersion`, Hinweis schon bestätigt), sieht sie.
 
 Der Text kommt beim Bauen in die App: Der Release-Workflow liest ihn vor dem Bauen aus dem Tag (Schritt «Release-Text», `ASK_NOTES_FILE`), `scripts/dist.js` legt ihn als `neu.json` zu den Ressourcen. Fehlt er (Build von Hand), steht «ASK ist jetzt auf Version …».
+
+**Nachtrag (E130):** Der Text kommt aus `resources/neu.json` (`npm run neue-version`) statt aus dem Release-Text. Profil und Hilfe zeigen ihn jederzeit in der App statt der Seite der Releases auf GitHub.
 
 ## E66 Vorlagen der TF Bern aus C:\Vorlagen
 
@@ -1916,3 +1920,14 @@ Bleibt: «Neu in ASK» nach einer neuen Version (E65), die Version unter Einstel
 Per Chat: Es gibt keine Einstellung mehr dazu, darum auch nichts für `einstellung_aendern`.
 
 Tests: `tests/ui/update.test.mjs` (kein «Nach Updates suchen» und kein «Beta» im Profilmenü und unter «Über ASK», Version mit Hinweis aufs Unternehmensportal, `/update` und `/beta` nicht in der Liste der Befehle, Hilfe nennt das Unternehmensportal). Weggefallen: der Test zu `nach_updates_suchen` in `plantools.rs` und die Tests in `updater.rs`.
+
+**Zweiter Schritt (nach dem Release 0.5.1):** Die Release-Abläufe auf GitHub sind entfernt:
+- Workflows `release.yml`, `release-label.yml` und `download-page.yml`; Skripte `release.js`, `manifests.js` und `download-page.js` samt Tests; `npm run release`. Keine Labels mehr für die Release-Art (AGENTS.md, PR-Vorlage).
+- Signatur der Updates: `createUpdaterArtifacts` und `plugins.updater` aus `tauri.conf.json`, die Option `--ohne-signatur` und `TAURI_SIGNING_PRIVATE_KEY` aus `scripts/dist.js`, `updates` aus `app-config.json`. Die Secrets auf GitHub (`RELEASES_TOKEN`, `TAURI_SIGNING_PRIVATE_KEY`) braucht nichts mehr.
+- `releasesUrl`: «Neu in ASK» in Profil und Hilfe öffnet keine Seite auf GitHub mehr, sondern den Dialog mit dem Text der installierten Version (Zustand `neu`).
+
+Neu: `npm run neue-version -- 0.6.0 "Text"` (`scripts/version.js`) prüft die Form `x.y.z` und dass die Nummer grösser ist, setzt sie in `package.json` und `package-lock.json` und schreibt `resources/neu.json`, das der Installer mitbringt. Kein Commit und kein Tag: Committen, bauen (`npm run dist`) und ins Unternehmensportal stellen macht man selbst (README, «Neue Version bauen und verteilen»). Name `neue-version`, weil `npm run version` mit dem eingebauten `npm version` verwechselt würde, das ein Skript namens `version` bei jedem Aufruf mit ausführt.
+
+Bleibt: `benchmark.yml` holt eine alte Version zum Vergleich aus ASK-Releases. ASK-Releases auf GitHub bleibt, bis alle Laptops die Version aus dem Unternehmensportal haben.
+
+Tests: `tests/scripts.test.js` (Form, grösser, alles bleibt bei Fehlern, Dateien geschrieben; `resources/neu.json` passt zur Version), `tests/ui/update.test.mjs` («Neu in ASK» aus Profil und Hilfe ohne Link).

@@ -71,7 +71,7 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
       { separator: true },
       { icon: 'help', label: 'Hilfe', hint: 'F1', run: () => onOpen({ name: 'help' }) },
       { icon: 'keyboard', label: 'Tastenkombinationen', run: () => onOpen({ name: 'shortcuts' }) },
-      state.releasesUrl ? { icon: 'gift', label: 'Neu in ASK', run: () => api().openLink(state.releasesUrl) } : null,
+      { icon: 'gift', label: 'Neu in ASK', run: () => onOpen({ name: 'neu' }) },
       { separator: true },
       // Updates kommen über das Unternehmensportal der Schule (ENTSCHEIDE E130)
       { icon: 'info', label: `ASK ${state.version || ''}`, hint: 'Updates im Unternehmensportal', enabled: false },

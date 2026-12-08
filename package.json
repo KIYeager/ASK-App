@@ -18,7 +18,7 @@
     "lint": "eslint .",
     "dist": "node scripts/dist.js",
     "dist:portable": "node scripts/build-portable.js",
-    "release": "node scripts/release.js",
+    "neue-version": "node scripts/version.js",
     "test:e2e": "node tests/e2e/packaged-test.js",
     "test:ui": "node --test --test-concurrency=1 tests/ui/*.test.mjs"
   },

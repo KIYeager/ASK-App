@@ -66,7 +66,7 @@ Gegen ein nachgebautes ASK: Argumente für Flux nur, wenn gesetzt und gültig (F
 
 Entpacken beim ersten Mal über `<id>.neu` mit Fortschritt (0 bis 100), schon entpackt ohne `tar`, ältere Fassungen und abgebrochene Entpackungen werden entfernt, zwei Starts gleichzeitig entpacken einmal, halb entpackter Ordner ohne `.fertig` wird ersetzt, `tar` scheitert oder `python.exe` fehlt (nichts bleibt liegen), fehlendes Archiv mit verständlicher Meldung, Fassung nur aus Build-Skript und `requirements.txt`, Zählen der Einträge. Zusätzlich von Hand mit dem echten bsdtar auf Linux: Packen mit `scripts/pack-python.js` und Entpacken mit `src/main/python.js` (303 Dateien, Umlaut im Namen, Fortschritt, zweiter Start ohne Entpacken). Nicht getestet: `tar.exe` von Windows, Dauer mit Virenscanner auf einem Schullaptop.
 
-### Updates und Release (`tests/updater.test.js`, 17 Tests)
+### Updates und Release (`tests/updater.test.js`, 17 Tests; Electron-Fassung, entfallen mit E130)
 
 Mit nachgebautem electron-updater und nachgebauter Uhr: ohne Paket oder ohne Release-Repository aus; neue Version: eine Frage, Download, 10 s Countdown, Installieren mit Fortschrittsfenster nach dem Beenden des Terminals; «Jetzt neu starten» ohne Countdown; «Später» bei der Frage fragt nicht von selbst nochmals, ein Klick schon; «Später» im Balken startet nicht neu, auch nicht nach einem Auftrag; während das Modell arbeitet keine Frage und kein Neustart, ein Auftrag im Countdown hält ihn an, danach beginnt er neu; einzelne EXE nur mit Link, ohne Download; Beta-Schalter setzt `allowPrerelease`; Fehler beim automatischen Prüfen still, beim Klick gemeldet; Release-Text ohne HTML und gekürzt; einzelne EXE am Ordner erkennen; Versionen und Reihenfolge für `npm run release` (Beta vor der normalen Version); nächste Version beim Merge mit `beta` und `release`, mit und ohne eigene Nummer, abgelehnte Nummern; Zeilen `Version:` und `Release-Text:` aus dem PR-Text, die PR-Vorlage selbst gibt keine. Nicht getestet: der Workflow auf GitHub und ein echtes Update (siehe Teil 2, E).
 
@@ -215,25 +215,13 @@ Erst möglich, wenn Flux in ASK für dein Konto läuft (beim Bau nur im Beta-Arb
 
 ### E. Updates
 
-Erst möglich, wenn ASK-Releases, das Secret und die Schreibrechte der Workflows eingerichtet sind (README, «Neue Version veröffentlichen», Einmal einrichten). Stand 25.11.2026: v0.2.1 ist so entstanden (PR mit Label `release`); Installer und `latest.yml` sind geprüft (Grösse und SHA-512 stimmen, `app-update.yml` zeigt auf ASK-Releases).
+Entfallen: ASK sucht nicht mehr selbst nach Updates, neue Versionen kommen über das Unternehmensportal (ENTSCHEIDE E130). Stattdessen bei jeder neuen Version:
 
+1. Nach `npm run neue-version` und `npm run dist` den Installer still installieren: `ASK-Setup-<Version>.exe /S`. Erwartet: kein Fenster; danach startet ASK mit der neuen Version (Einstellungen → Über ASK), einmal kommt «Neu in ASK <Version>» mit dem Text aus `resources/neu.json`.
+2. Läuft ASK beim Installieren, schliesst der Installer es; Chats, Ordner und Einstellungen bleiben.
+3. Profil → «Neu in ASK» und Hilfe → «Neu in ASK» zeigen denselben Text; es gibt kein «Nach Updates suchen» und kein «Beta».
+4. Über das Unternehmensportal installieren, auch auf einem Laptop mit einer älteren Version aus dem früheren Download (bis 0.5.1). Erwartet: Die Erkennungsregel findet die neue Version, die alte ist ersetzt.
 
-Durchgeführt am 25.11.2026 auf Windows 11 (Laptop des Entwicklers):
-
-| Update | Ergebnis |
-|---|---|
-| 0.2.1 → 0.2.2 | Klappte, dauerte aber über 3 Minuten ohne Anzeige (still, 12'000 Dateien); ein Klick auf die Verknüpfung in dieser Zeit bot an, sie zu löschen (E39). |
-| 0.2.2 → 0.2.3-beta.2 | Klappte; noch einmal langsam und still, weil 0.2.2 den alten Ablauf ausführt; danach einmal «Python wird eingerichtet». Download nur unten in der Statuszeile sichtbar (E40). |
-| 0.2.3-beta.2 → 0.2.3 | Klappte, «einigermassen schnell», mit Fortschrittsfenster des Installers; kein erneutes Entpacken von Python. |
-| 0.2.3 → 0.2.4 | Erster Test mit Balken oben und Countdown (E40). |
-
-1. Den Link `…/releases/latest/download/ASK-Setup.exe` aus dem README öffnen und installieren. Erwartet: In den Einstellungen steht die aktuelle Version (z. B. «Version 0.2.1»).
-2. Einen PR mit Label `release` mergen. Erwartet: Die Prüfung «Release-Art gewählt» nennt vorher die neue Version; nach dem Merge läuft im Reiter «Actions» «Release» durch (Jobs «version» und «release»), in ASK-Releases steht die neue Version als Latest mit sechs Dateien, auf `main` liegt ein Commit «Version …».
-3. ASK neu starten. Erwartet: nach etwa 20 Sekunden «ASK <neue Version> ist da. Jetzt aktualisieren?» mit «Neu:» und dem Release-Text; «Jetzt aktualisieren», oben ein Balken «Update … wird geladen … %» (auch in der Taskleiste), dann «ASK startet in 10 s neu» mit Countdown; ASK schliesst sich, ein Fenster zeigt das Installieren, ASK startet von selbst mit der neuen Version, Chats und Ordner sind noch da. Ab der ersten Version mit Python-Archiv (E39): Das Installieren dauert Sekunden, nicht Minuten; nur beim ersten Start danach steht unten «Python wird eingerichtet (einmalig) … %».
-7. Verknüpfung «ASK» im Startmenü löschen, ASK über `ASK.exe` im Installationsordner starten. Erwartet: Die Verknüpfung ist wieder da.
-4. Einen PR mit Label `beta` mergen. Erwartet: In ASK-Releases als Pre-release; ASK bietet nichts an. In den Einstellungen «Beta-Versionen erhalten» einschalten. Erwartet: «ASK <Version>-beta.1 (Beta) ist da».
-5. Mit der einzelnen EXE einer älteren Version: Erwartet «… ist da» mit «Download öffnen», das die Seite des Releases öffnet.
-6. Während eines laufenden Auftrags «Nach Updates suchen»: Erwartet keine Frage, bis der Auftrag fertig ist.
-8. Nur Electron-Fassung (bis 0.3.9; die Tauri-Fassung hat den Installer von Tauri, E60): Fortschrittsfenster (E59), beim Installieren aus Schritt 1 und beim Update aus Schritt 3. Erwartet: Titelleiste «ASK», daneben das Symbol, «ASK wird installiert» bzw. «ASK wird aktualisiert» halbfett, darunter eine kleinere zweite Zeile, ein schmaler türkiser Balken ohne Rahmen, der sich füllt; nichts abgeschnitten, auch bei 125 oder 150 % Skalierung. Am besten ein Bildschirmfoto zurückschicken.
+Frühere Ergebnisse zu den Updates aus der App stehen in der Git-Historie dieser Datei.
 
 Bitte zurückmelden: ASK-Version, ob A4 bis A6 wie beschrieben liefen (vor allem, ob Werkzeugzeilen erscheinen), für B1 bis B3 das Ergebnis und wie viele Rückfragen oder Fehlversuche das Modell brauchte, Auffälligkeiten bei C und für D die Meldung bzw. die Datei aus D4, für E wo es hakte (Meldung im Reiter «Actions» oder in der App).

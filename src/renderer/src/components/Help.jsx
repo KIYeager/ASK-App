@@ -20,7 +20,7 @@ function HelpItem({ item, open, onOpen }) {
   );
 }
 
-export default function HelpDialog({ pane = 'start', releasesUrl, onPane, onOpen, onAsk, onLink, onClose }) {
+export default function HelpDialog({ pane = 'start', onPane, onOpen, onAsk, onClose }) {
   const [query, setQuery] = useState('');
   const search = useRef(null);
   useEffect(() => { search.current?.focus(); }, []);
@@ -33,7 +33,7 @@ export default function HelpDialog({ pane = 'start', releasesUrl, onPane, onOpen
     { icon: 'map', title: 'Einführung', text: 'In vier Karten zeigen, wo was ist.', run: () => onOpen('tour') },
     { icon: 'keyboard', title: 'Tastenkombinationen', text: 'Alle Kürzel auf einen Blick.', run: () => onOpen('shortcuts') },
     { icon: 'chat', title: 'ASK fragen', text: 'Deine Frage zur App im Chat stellen.', run: () => onAsk('') },
-    releasesUrl ? { icon: 'gift', title: 'Neu in ASK', text: 'Was sich in den letzten Versionen geändert hat.', run: () => onLink(releasesUrl) } : null,
+    { icon: 'gift', title: 'Neu in ASK', text: 'Was sich in dieser Version geändert hat.', run: () => onOpen('neu') },
   ].filter(Boolean);
   return (
     <div id="dlg-help" className="dialog settings-dialog help-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-help-title">

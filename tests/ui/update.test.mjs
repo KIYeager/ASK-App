@@ -54,3 +54,20 @@ test('Hilfe: neue Version über das Unternehmensportal', async () => {
   assert.doesNotMatch(text, /Kann ASK nach Updates suchen|Updates und Beta-Versionen/);
   assert.deepEqual(page.errors, []);
 });
+
+test('«Neu in ASK» aus dem Profil und der Hilfe zeigt den Text dieser Version, ohne Link nach GitHub', async () => {
+  const page = await h.page();
+  await page.click('#account-btn');
+  await page.click('.profile-menu >> text=Neu in ASK');
+  await page.waitForSelector('#dlg-whatsnew');
+  assert.match(await page.locator('#dlg-whatsnew').innerText(), /Neu in ASK 0\.2\.3[\s\S]*Unternehmensportal[\s\S]*Seitenleiste/);
+  await page.click('#whatsnew-ok');
+  await page.waitForSelector('#dlg-whatsnew', { state: 'detached' });
+  await page.keyboard.press('F1');
+  await page.click('#dlg-help >> text=Neu in ASK');
+  await page.waitForSelector('#dlg-whatsnew');
+  await page.click('#whatsnew-ok');
+  await page.waitForSelector('#dlg-help'); // zurück zur Hilfe
+  assert.deepEqual(await page.calls('openLink'), []);
+  assert.deepEqual(page.errors, []);
+});

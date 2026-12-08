@@ -53,111 +53,45 @@ npm run dist
 npm run dist:portable
 ```
 
-`npm start` (`tauri dev`) startet Vite und die App aus den Quellen, mit Neuladen bei jeder Änderung der Oberfläche; der Rust-Teil wird dabei neu kompiliert. `npm run dist` (`scripts/dist.js`, `tauri build`) baut den Installer `ASK-Setup-<Version>.exe` im Unterordner `dist` des Build-Ordners, `npm run dist:portable` die einzelne EXE `ASK-<Version>.exe` ohne Installation (aus dem App-Ordner, den `npm run dist` anlegt). Ohne Signaturschlüssel für Updates: `npm run dist -- --ohne-signatur`. Nur das Python neu bauen: `npm run build:python`; `npm run dist` packt es danach mit `scripts/pack-python.js` in `python-pack\python.zip` (ENTSCHEIDE E39). Icon und Startbild entstehen mit `scripts/make-icon.py`.
+`npm start` (`tauri dev`) startet Vite und die App aus den Quellen, mit Neuladen bei jeder Änderung der Oberfläche; der Rust-Teil wird dabei neu kompiliert. `npm run dist` (`scripts/dist.js`, `tauri build`) baut den Installer `ASK-Setup-<Version>.exe` im Unterordner `dist` des Build-Ordners, `npm run dist:portable` die einzelne EXE `ASK-<Version>.exe` ohne Installation (aus dem App-Ordner, den `npm run dist` anlegt). Nur das Python neu bauen: `npm run build:python`; `npm run dist` packt es danach mit `scripts/pack-python.js` in `python-pack\python.zip` (ENTSCHEIDE E39). Icon und Startbild entstehen mit `scripts/make-icon.py`.
 
 Oberfläche entwickeln: `npm run dev:ui` öffnet sie im Browser mit Beispieldaten (`src/renderer/src/dev/mockApi.js`, ohne App, mit einem vorgespielten Auftrag samt Frage und Rückfrage; `?tour=1` zeigt die Einführung, `?leer=1` einen leeren Chat).
 
 Tests: siehe [Testprotokoll](docs/TESTPROTOKOLL.md), Abschnitt «Tests wiederholen». Bei jedem Pull Request laufen auf GitHub (`.github/workflows/ci.yml`) ESLint und die Unit-Tests auf Linux, die Rust-Tests mit Clippy, Ruff und die Python-Tests ohne Windows, und auf Windows die Tests des Terminals (in einem Ordner mit Umlaut), der Skills, die Rust-Tests und ein Build der App. Lokal: `npm run lint`, `npm test`, `npm run test:rust`.
 
-Lokal bauen braucht es nur noch zum Ausprobieren. Veröffentlichte Versionen baut GitHub (nächster Abschnitt).
+Neue Versionen für die Lernenden baut man ebenfalls so, unter Windows (nächster Abschnitt).
 
-## Neue Version veröffentlichen
+## Neue Version bauen und verteilen
 
-Neue Versionen baut GitHub, nicht der eigene Rechner. Normalerweise entsteht eine neue Version beim Merge eines Pull Requests; dazu wählt man mit einem Label, ob es eine Beta, eine Version für alle oder keine neue Version wird. GitHub baut auf einem Windows-Rechner Installer und EXE und stellt sie in das öffentliche Repository [KIYeager/ASK-Releases](https://github.com/KIYeager/ASK-Releases). Alle installierten Apps bieten das Update danach von selbst an (ENTSCHEIDE E37, E38). Der Code in ASK-App bleibt privat; ASK-Releases enthält nur die fertigen Dateien, und die App holt sie ohne Token.
+ASK kommt über das **Unternehmensportal** der Schule (Intune) auf die Laptops, als Win32-App. Die App sucht nicht selbst nach Updates (ENTSCHEIDE E130); eine neue Version verteilt man, indem man sie im Unternehmensportal ersetzt.
 
-### Einmal einrichten
+1. **Version setzen.** Auf dem aktuellen Stand von `main`:
 
-Nur vor dem allerersten Release nötig.
+   ```powershell
+   npm run neue-version -- 0.6.0 "Die Seitenleiste lässt sich breiter ziehen."
+   ```
 
-1. **Release-Repository anlegen.** Auf GitHub «New repository», Owner `KIYeager`, Name `ASK-Releases`, **Public**, Häkchen bei «Add a README file» (ein leeres Repository nimmt keine Releases an). Danach den Inhalt von [docs/ASK-Releases-README.md](docs/ASK-Releases-README.md) als README einfügen: Er erklärt den Lernenden, was sie herunterladen sollen.
-1a. **Download-Seite einschalten.** In ASK-Releases: Settings, Pages, bei «Build and deployment» Source «Deploy from a branch», Branch `main`, Ordner `/docs`, «Save». Danach in ASK-App unter Actions den Workflow «Download-Seite» mit «Run workflow» einmal von Hand starten; er legt `docs/index.html` in ASK-Releases ab. Nach ein bis zwei Minuten steht die Seite unter https://kiyeager.github.io/ASK-Releases/. Später schreibt der Release-Workflow sie bei jeder normalen Version selbst neu (ENTSCHEIDE E63).
-2. **Token anlegen.** GitHub, Profilbild, Settings, Developer settings, Personal access tokens, Fine-grained tokens, «Generate new token»:
-   - Resource owner: `KIYeager`
-   - Repository access: «Only select repositories», nur `ASK-Releases`
-   - Permissions, Repository permissions: «Contents: Read and write»
-   - Expiration: nach Wunsch. Läuft das Token ab, scheitert das nächste Release beim Veröffentlichen, dann ein neues anlegen und Schritt 3 wiederholen.
-3. **Token in ASK-App eintragen.** Im Repository ASK-App: Settings, Secrets and variables, Actions, «New repository secret». Name `RELEASES_TOKEN`, Wert das Token aus Schritt 2.
-3a. **Updates signieren.** Die Tauri-Fassung installiert nur Updates mit gültiger Signatur (ENTSCHEIDE E60). Einmal auf dem eigenen Rechner `npx tauri signer generate -w %USERPROFILE%\.tauri\ask.key` ausführen und ein Passwort wählen. Den Inhalt von `ask.key` als Secret `TAURI_SIGNING_PRIVATE_KEY` eintragen, das Passwort als `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, und den Inhalt von `ask.key.pub` in `src-tauri/tauri.conf.json` bei `plugins.updater.pubkey` einsetzen (per Pull Request). Den Schlüssel gut aufbewahren: Ohne ihn können installierte Apps keine Updates mehr annehmen.
-4. **Workflows dürfen schreiben.** Im Repository ASK-App: Settings, Actions, General, ganz unten «Workflow permissions»: «Read and write permissions» wählen und speichern. Beim Merge macht der Workflow den Commit «Version …» und den Tag auf `main`. Ist `main` geschützt (Settings, Branches oder Rules), dort «GitHub Actions» als Ausnahme erlauben, sonst scheitert der Schritt «Version setzen».
-5. **Optional: Merge erst mit gewählter Release-Art.** In einer Regel für `main` (Settings, Rules oder Branches) die Prüfung «Release-Art gewählt» als erforderlich eintragen. Ohne das ist sie nur rot, ein Merge geht trotzdem.
+   `scripts/version.js` prüft die Form (`0.6.0`) und dass die Nummer grösser ist, setzt sie in `package.json` und `package-lock.json` und schreibt den Text nach `resources/neu.json`. Diesen Text zeigt «Neu in ASK» nach dem ersten Start der neuen Version (ENTSCHEIDE E65); mehrere Punkte mit `\n` trennen. Ohne Text steht dort nur «ASK ist jetzt auf Version 0.6.0.». Danach committen und hochladen; ein Test prüft, dass `resources/neu.json` zur Version passt.
+2. **Bauen** unter Windows: `npm run dist` (Abschnitt «Build»). Ergebnis: `ASK-Setup-0.6.0.exe` im Unterordner `dist` des Build-Ordners. Zum Ausprobieren vorher installieren und starten.
+3. **Für Intune verpacken.** Den Installer allein in einen Ordner legen und mit dem [Microsoft Win32 Content Prep Tool](https://learn.microsoft.com/de-de/intune/intune-service/apps/apps-win32-prepare) zu `ASK-Setup-0.6.0.intunewin` machen.
+4. **Im Unternehmensportal** (Intune Admin Center, Apps, Windows, Win32-App; macht die IT oder wer dort Rechte hat):
 
-### Vom Pull Request zur neuen Version
-
-1. **PR öffnen** nach `main`, wie gewohnt. Die Vorlage erinnert an die Wahl.
-2. **Release-Art wählen:** rechts beim PR unter «Labels» genau eines setzen:
-
-   | Label | Beim Merge |
+   | Feld | Wert |
    |---|---|
-   | `beta` | Beta-Version, nur für «Beta-Versionen erhalten» |
-   | `release` | neue Version für alle |
-   | `kein-release` | keine neue Version (z. B. nur Doku oder Tests) |
+   | Installationsbefehl | `ASK-Setup-0.6.0.exe /S` (still, ohne Fenster) |
+   | Deinstallationsbefehl | `"%LOCALAPPDATA%\ASK\uninstall.exe" /S` |
+   | Installationsverhalten | **Benutzer** (der Installer installiert pro Person nach `%LOCALAPPDATA%\ASK`, ohne Admin-Rechte) |
+   | Erkennungsregel | Registrierung `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\ASK`, Wert `DisplayVersion`, Vergleich «Version» grösser oder gleich `0.6.0` |
 
-   Die Prüfung «Release-Art gewählt» bleibt rot, bis genau eines gesetzt ist. Ist sie grün, steht in ihren Details, welche Version beim Merge entsteht («Beim Merge wird daraus ASK 0.2.1-beta.1»).
-3. **Versionsnummer:** Ohne Angabe zählt sie automatisch hoch:
+   Für ein Update die bestehende App mit dem neuen Paket und der neuen Version in der Erkennungsregel aktualisieren (oder eine neue App mit «Ersetzung» der alten). Der Installer ersetzt eine ältere Version selbst; Chats, Ordner und Einstellungen bleiben.
 
-   | Aktuell | `beta` | `release` |
-   |---|---|---|
-   | `0.2.0` | `0.2.1-beta.1` | `0.2.1` |
-   | `0.2.1-beta.1` | `0.2.1-beta.2` | `0.2.1` |
+Läuft ASK beim Installieren, schliesst der Installer es; beim nächsten Start ist die neue Version da.
 
-   Eigene Nummer, zum Beispiel für neue Funktionen: im PR-Text eine eigene Zeile `Version: 0.3.0`. Mit `release` wird daraus `0.3.0`, mit `beta` `0.3.0-beta.1` (bzw. die nächste Beta von `0.3.0`). Eine volle Beta-Nummer wie `Version: 0.3.0-beta.4` gilt so, wie sie ist. Die Nummer muss grösser sein als die aktuelle, sonst ist die Prüfung rot.
-4. **Text im Update-Dialog:** der Titel des PRs. Eigener Text für die Lernenden: im PR-Text eine Zeile `Release-Text: Die Seitenleiste lässt sich jetzt breiter ziehen`.
-5. **Mergen.** Der Workflow «Release» setzt die Version in `package.json`, macht den Commit «Version 0.2.1» und den Tag `v0.2.1` auf `main` und baut dann rund 15 bis 20 Minuten (Reiter «Actions»): npm-Pakete, Lint und Tests, Python, Installer, einzelne EXE, Veröffentlichen.
-6. **Prüfen.** In [ASK-Releases, Releases](https://github.com/KIYeager/ASK-Releases/releases) steht «ASK 0.2.1» mit sechs Dateien: `ASK-Setup-0.2.1.exe`, `ASK-Setup-0.2.1.exe.blockmap`, `latest.yml`, `ASK-0.2.1.exe` und mit festem Namen `ASK-Setup.exe` und `ASK.exe`; eine Vollversion mit «Latest», eine Beta mit «Pre-release». Installierte Apps fragen spätestens 6 Stunden später oder beim nächsten Start; sofort geht es mit «Nach Updates suchen» in den Einstellungen.
-
-Erstellt ein KI-Agent den PR (Claude Code, Codex, Copilot), fragt er nach der Release-Art und setzt das Label selbst; die Regel dafür steht in [AGENTS.md](AGENTS.md).
-
-Nach dem Merge liegt auf `main` ein Commit «Version …» mehr. Vor der nächsten Arbeit darum `git pull`.
-
-Jedes Release braucht rund 30 bis 40 der 2000 Gratis-Minuten von GitHub Actions pro Monat (Windows-Rechner zählen bei privaten Repositories doppelt).
-
-### Ohne Pull Request, von Hand
-
-Für den Fall, dass man direkt auf `main` arbeitet oder eine Version neu bauen will. Im Projektordner, auf `main`, alles committet:
-
-```powershell
-npm run release -- 0.3.0 "Was ist neu"
-```
-
-Für eine Beta `0.3.0-beta.1`. Das Skript (`scripts/release.js`) prüft, dass alles committet und die Version grösser ist, setzt sie in `package.json` und `package-lock.json`, macht Commit und Tag mit dem Text und lädt beides hoch; dann baut der Workflow wie oben. Dafür braucht es nur Node und Git, kein `npm install`.
-
-### Beta-Versionen
-
-Ab ASK 0.5.1 sucht die App nicht mehr selbst nach Updates und hat keinen Schalter für Beta-Versionen mehr (ENTSCHEIDE E130); Betas und Releases über GitHub erreichen nur noch ältere Installationen. Neue Versionen kommen über das Unternehmensportal.
-
-Eine Beta erscheint in ASK-Releases als «Pre-release». Angeboten bekommt sie nur, wer «Beta-Versionen erhalten» eingeschaltet hat (Einstellungen, Ordner-Menü oder `/beta`). Alle anderen sehen sie nicht, und der Link für die Lernenden zeigt weiter auf die letzte Vollversion. Weitere PRs mit `beta` zählen hoch (`0.2.1-beta.2`); der nächste PR mit `release` macht daraus `0.2.1` für alle, auch für die Beta-Tester.
-
-### Wenn etwas schiefgeht
-
-Im Reiter «Actions» den roten Lauf öffnen; der Schritt mit dem roten Kreuz nennt den Grund.
-
-| Meldung oder Lage | Abhilfe |
-|---|---|
-| «Secret RELEASES_TOKEN fehlt» | Einmal einrichten, Schritt 3. Danach im Lauf oben rechts «Re-run jobs». |
-| «Secret TAURI_SIGNING_PRIVATE_KEY fehlt» | Einmal einrichten, Schritt 3a. Danach «Re-run jobs». |
-| Fehler beim Veröffentlichen mit `401` oder `Bad credentials` | Token abgelaufen oder ohne Recht auf ASK-Releases: neues Token (Schritt 2), Secret ersetzen (Schritt 3), «Re-run jobs». |
-| «Tag … passt nicht zu package.json» | Der Tag wurde von Hand gesetzt. Immer per PR-Label oder `npm run release`. |
-| Prüfung «Release-Art gewählt» rot | Genau eines der Labels `beta`, `release`, `kein-release` setzen; bei einer Zeile `Version:` im PR die Meldung in den Details lesen. |
-| Schritt «Version setzen» scheitert mit `403` oder «protected branch» | Einmal einrichten, Schritt 4. Danach den Lauf mit «Re-run jobs» wiederholen. |
-| PR gemergt, aber kein Lauf «Release» | Kein Label `beta` oder `release` gesetzt. Nachholen von Hand: `npm run release` auf `main`. |
-| Fehler beim Herunterladen (npm, Python, NuGet) | Meist vorübergehend: einmal «Re-run jobs». |
-| Tests oder Build scheitern wegen des Codes | Fehler beheben und als neuer PR mit Label mergen; daraus entsteht die nächste Nummer. Die gescheiterte Version wird nie veröffentlicht; ihr Tag kann bleiben. |
-| Release in ASK-Releases ist halb da (Dateien fehlen) | Das Release in ASK-Releases löschen («Delete»), dann «Re-run jobs». |
-| Eine veröffentlichte Version hat einen Fehler | Nicht löschen, sondern schnell eine korrigierte Version nachschieben (`0.2.1`). Apps gehen nie auf eine ältere Version zurück. |
-
-`npm run release` meldet selbst, wenn noch Änderungen nicht committet sind, die Version nicht grösser ist oder es den Tag schon gibt; dann wurde nichts verändert.
-
-### Ort der Releases ändern
-
-`updates` in `resources/app-config.json` anpassen (gilt für App und Build) und im Workflow `.github/workflows/release.yml` das `--repo` ändern. Bereits installierte Apps suchen am alten Ort weiter, bis sie eine Version mit der neuen Angabe haben; die letzte Version am alten Ort muss also schon die neue Angabe enthalten.
+Laptops, die ASK noch aus dem früheren Download auf GitHub haben (bis 0.5.1), bekommen keine Updates mehr von selbst. Sie installieren ASK einmal aus dem Unternehmensportal; der Installer ersetzt die alte Version. Das alte Repository KIYeager/ASK-Releases kann weg, sobald alle Laptops die Version aus dem Unternehmensportal haben; bis dahin braucht es nur noch der Workflow «Benchmark», der eine alte Version zum Vergleich daraus holt.
 
 ## Installation
 
-Für die Lernenden gibt es eine Download-Seite mit der neuesten Version, ihren Neuerungen und einer Anleitung für die Warnung von Windows:
-
-https://kiyeager.github.io/ASK-Releases/
-
-Die Seite schreibt der Workflow «Download-Seite» nach jeder normalen Version neu, Beta-Versionen ändern sie nicht (ENTSCHEIDE E63). Wer die Datei ohne Seite will, nimmt den festen Link, der immer auf die neueste Version zeigt: https://github.com/KIYeager/ASK-Releases/releases/latest/download/ASK-Setup.exe
+Über das Unternehmensportal (Abschnitt oben). Von Hand geht es auch:
 
 `ASK-Setup.exe` ausführen. Die Installation läuft pro Nutzer nach `%LOCALAPPDATA%\ASK`, ohne Admin-Rechte, und legt Verknüpfungen im Startmenü und auf dem Desktop an. Python, Bibliotheken und Anleitungen sind dabei; die Lernenden müssen nichts installieren. Python liegt in der App als ein einziges Archiv; beim ersten Start entpackt ASK es nach `%LOCALAPPDATA%\ASK-Desktop\python\<Fassung>` (unten in der Statuszeile «Python wird eingerichtet (einmalig) … 40 %», je nach Laptop und Virenscanner einige Minuten). Danach startet ASK direkt, und ein Update entpackt Python nur neu, wenn sich Python selbst geändert hat (ENTSCHEIDE E39). Eine frühere Electron-Fassung von ASK entfernt der Installer selbst; Einstellungen, Chats und die Verbindung mit GitHub bleiben, bei ASK meldet man sich einmal neu an (ENTSCHEIDE E60). Deinstallieren über Einstellungen, Apps; das entpackte Python wird dabei entfernt. Einstellungen bleiben in `%APPDATA%\ASK`, Laufzeitdaten in `%LOCALAPPDATA%\ASK-Desktop`.
 
@@ -213,7 +147,7 @@ Mit `/goal <Ziel>` setzt man ein Ziel für den Chat (Leiste «◎ Ziel» über d
 
 **Nutzung.** `/nutzung` oder «Nutzung …» in den Einstellungen zeigt, wie viel man mit ASK gearbeitet hat (ENTSCHEIDE E49): oben Aufträge, erzeugte Token, angelegte und geänderte Dateien und die Zeit des Modells, darunter die letzten 30 Tage als Balken (Aufträge oder Token, Darüberfahren zeigt den Tag) und eine Tabelle pro Projekt mit Chats, Aufträgen, Arbeitsschritten, Token, Dateien und Zeit. Gezählt wird aus den Chats in `.ask/chats` aller Projekte, nur auf diesem Laptop (`src/main/usage.js`); nichts davon geht an ASK. Eingaben, die die App selbst schickt («Weiter am Ziel»), zählen nicht als Auftrag, ein rückgängig gemachter Auftrag zählt bei den Dateien nicht. «≈» heisst, dass ein Teil der Token geschätzt ist. Darunter steht ein Abschnitt «ASK-Webseite» (Zahl der eigenen Chats auf der Webseite, allenfalls Nutzungszahlen), aber nur, wenn ASK dem Konto solche Angaben gibt; ob das echte ASK das tut, ist nicht geprüft.
 
-**Neu in ASK.** Nach jeder neuen Version erscheint einmal eine Karte mit dem, was neu ist (ENTSCHEIDE E65).
+**Neu in ASK.** Nach jeder neuen Version erscheint einmal eine Karte mit dem, was neu ist (ENTSCHEIDE E65); jederzeit wieder über Profil oder Hilfe → «Neu in ASK». Der Text steht in `resources/neu.json` (`npm run neue-version`).
 
 **Vorlagen der TF Bern.** Gibt es `C:\Vorlagen` (Laptops der Schule), kennt das Modell die Vorlagen darin, liest sie und arbeitet in einer Kopie im Projekt; in `C:\Vorlagen` schreibt es nie. Mit `@` lässt sich eine Vorlage direkt wählen (E66).
 

@@ -57,7 +57,7 @@ jobs:
         run: scripts\build-python.ps1 -BuildDir $env:ASK_BUILD_DIR
 
       - name: Installer bauen (ohne Signatur)
-        run: npm run dist -- --ohne-signatur
+        run: npm run dist
 
       - name: Installieren und fotografieren
         shell: pwsh
