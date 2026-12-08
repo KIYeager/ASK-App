@@ -108,7 +108,8 @@ function GroupMembersDialog({ dialog, onClose }) {
   );
 }
 
-// «Neu in ASK» nach einem Update (ENTSCHEIDE E65): Text aus dem Release, Zeilen als Absätze
+// «Neu in ASK» nach einer neuen Version (ENTSCHEIDE E65) und jederzeit aus Profil und Hilfe (E130): Text aus
+// resources/neu.json, Zeilen als Absätze
 function WhatsNewDialog({ info, onClose }) {
   const lines = String(info?.text || '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
   return (
@@ -588,11 +589,11 @@ export default function Dialogs({ state, dialog, setDialog, selected, startError
       {name === 'trash' ? <TrashDialog onClose={close} /> : null}
       {name === 'schedule' ? <ScheduleDialog state={state} onClose={close} /> : null}
       {name === 'instructions' ? <InstructionsDialog onClose={close} /> : null}
-      {name === 'help' ? <HelpDialog pane={dialog.pane} releasesUrl={state.releasesUrl} onClose={close}
+      {name === 'help' ? <HelpDialog pane={dialog.pane} onClose={close}
         onPane={(pane) => setDialog({ ...dialog, pane })}
         onOpen={(target) => openFromHelp(target)}
-        onAsk={(t) => { setDialog(null); onCompose(t); }}
-        onLink={(url) => api().openLink(url)} /> : null}
+        onAsk={(t) => { setDialog(null); onCompose(t); }} /> : null}
+      {name === 'neu' ? <WhatsNewDialog info={state.neu} onClose={close} /> : null}
       {name === 'catalog' ? <CatalogDialog repo={dialog.repo} onClose={close} /> : null}
       {name === 'skill-view' ? <SkillViewDialog slug={dialog.slug} onClose={close}
         onCopy={(sk) => setDialog({ name: 'skills', copy: { name: sk.slug, description: sk.description, body: sk.body }, back: dialog.back })} /> : null}

@@ -72,7 +72,7 @@ Weitere Bereiche der Liste links: Konto und Nutzung stehen oben, darunter Darste
 - Einstellungen (Ctrl+,)
 - Nutzung
 - Skills, Gedächtnis, Git-Konten
-- Hilfe (F1, öffnet das Fenster «Hilfe», siehe Abschnitt 12), Tastenkombinationen, Neu in ASK (öffnet die Liste der Neuerungen im Browser)
+- Hilfe (F1, öffnet das Fenster «Hilfe», siehe Abschnitt 12), Tastenkombinationen, Neu in ASK (zeigt, was in dieser Version neu ist)
 - «ASK <Version>» mit dem Hinweis «Updates im Unternehmensportal» (nur zur Anzeige).
 - Abmelden (oder «Anmelden …», wenn man nicht angemeldet ist)
 
@@ -279,7 +279,7 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 ## 11. Neue Versionen, «Neu in ASK», Version
 
 - **Neue Versionen** verteilt die Schule über das **Unternehmensportal** (Intune): Dort installiert man ASK, und dort kommen auch neue Versionen. ASK selbst sucht nicht nach Updates und installiert nichts; einen Beta-Kanal gibt es nicht mehr (ENTSCHEIDE E130). Fragt jemand nach einem Update, verweise aufs Unternehmensportal; bei Fragen dazu hilft die IT der Schule.
-- **Neu in ASK**: Nach jeder neuen Version erscheint einmal eine Karte mit den Neuerungen. Jederzeit: Profil → Neu in ASK.
+- **Neu in ASK**: Nach jeder neuen Version erscheint einmal eine Karte mit den Neuerungen. Jederzeit: Profil → Neu in ASK oder Hilfe → Neu in ASK (zeigt die Neuerungen der installierten Version, frühere nicht).
 - **Version**: Einstellungen → Über ASK (Zeile «Version …») oder im Profilmenü.
 
 ## 12. Weiteres

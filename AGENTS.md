@@ -2,33 +2,24 @@
 
 Gilt für alle Agenten, die in diesem Repository arbeiten (Claude Code, Codex, Copilot und andere).
 
-## Pull Requests nach `main`: Release-Art
+## Neue Versionen: Unternehmensportal statt GitHub
 
-Jeder PR nach `main` braucht genau eines der Labels `beta`, `release` oder `kein-release`. Beim Merge veröffentlicht GitHub danach automatisch eine neue Version (README, «Vom Pull Request zur neuen Version»; ENTSCHEIDE E38). Ohne Label bleibt die Prüfung «Release-Art gewählt» rot.
+ASK sucht nicht selbst nach Updates; neue Versionen kommen über das Unternehmensportal der Schule (Intune; ENTSCHEIDE E130). Ein Merge veröffentlicht nichts, und PRs brauchen kein Label für eine Release-Art mehr.
 
-Wenn du einen PR nach `main` erstellst:
-
-1. **Frag die Person**, bevor oder während du den PR erstellst, welche Release-Art sie will. Wähl nicht selbst, auch nicht bei scheinbar klaren Fällen. Biete die drei Möglichkeiten an und nenn deinen Vorschlag mit Grund:
-   - `beta`: Beta-Version, nur für Lernende mit «Beta-Versionen erhalten»
-   - `release`: neue Version für alle Lernenden
-   - `kein-release`: keine neue Version (z. B. nur Doku, Tests, CI)
-   Frag im selben Zug, ob sie eine eigene Versionsnummer will (sonst zählt sie automatisch hoch) und ob der PR-Titel als Text im Update-Dialog passt.
-2. **Setz das gewählte Label selbst** am PR, genau eines. Entferne ein anderes der drei, falls schon eines gesetzt ist.
-3. Eine gewünschte eigene Nummer kommt als eigene Zeile `Version: 0.3.0` in den PR-Text, ein eigener Text für den Update-Dialog als Zeile `Release-Text: …`. Schreib den Text für Lernende verständlich, ohne Fachbegriffe.
-4. Prüf danach, ob «Release-Art gewählt» grün ist, und nenn der Person die Version aus deren Details («Beim Merge wird daraus ASK …»).
-
-Kannst du die Person nicht fragen (zum Beispiel ohne Rückkanal), setz kein Label und schreib im PR, dass die Release-Art noch gewählt werden muss.
+- Eine neue Version setzt man mit `npm run neue-version -- 0.6.0 "Text für «Neu in ASK»"` (`scripts/version.js`): Version in `package.json` und `package-lock.json`, Text in `resources/neu.json`. Danach unter Windows bauen (`npm run dist`) und ins Unternehmensportal stellen (README, «Neue Version bauen und verteilen»).
+- Setz eine neue Version nur, wenn die Person darum bittet. Frag dann nach der Nummer und schlag einen Text vor: für Lernende verständlich, ohne Fachbegriffe.
+- Baue keinen Weg ein, über den die App selbst Updates sucht, lädt oder installiert.
 
 Mergen, freigeben und Labels an PRs anderer Personen ändern nur auf ausdrücklichen Wunsch.
 
 ## Vor dem Mergen: neuen Stand von `main` holen
 
-Auf `main` kommen laufend Commits dazu, auch ohne dass jemand daran arbeitet: Nach jedem Merge mit `beta` oder `release` macht der Workflow «Release» einen Commit «Version …» (README, «Vom Pull Request zur neuen Version»), und andere PRs werden gemergt.
+Auf `main` kommen laufend Commits dazu, weil andere PRs gemergt werden.
 
 1. **Vor der Arbeit:** `git fetch origin main` und vom neuesten `main` aus beginnen. Ist der PR deines Branches schon gemergt, den Branch neu von `origin/main` aufsetzen, statt auf dem alten Stand weiterzumachen.
 2. **Vor dem Push und vor dem PR:** nochmals `git fetch origin main`. Ist `main` weiter als die Basis deines Branches (`git log --oneline HEAD..origin/main` zeigt etwas), `origin/main` in den Branch mergen (nicht rebasen, kein Force-Push auf fremde Branches), Konflikte lösen, Lint und Tests erneut laufen lassen.
 3. **Vor dem Mergen:** direkt davor prüfen, ob `main` seit dem letzten Lauf der CI neue Commits hat (PR-Status «hinter `main`» oder `git log HEAD..origin/main`). Wenn ja: `main` in den Branch mergen, pushen und die CI auf diesem Stand abwarten. Erst mergen, wenn alle Prüfungen auf dem aktuellen Kopf des PRs grün sind und es keinen Konflikt gibt.
-4. **Nach dem Merge:** `git fetch origin main`; der Commit «Version …» des Release-Workflows gehört zur Basis der nächsten Arbeit.
+4. **Nach dem Merge:** `git fetch origin main`; dieser Stand ist die Basis der nächsten Arbeit.
 
 ## Neue Einstellungen: auch per Chat änderbar
 
@@ -36,7 +27,7 @@ ASK kann Einstellungen auf Bitte der Person selbst ändern («mach den hellen Mo
 
 Wenn du eine neue Einstellung einbaust (Schalter, Auswahl, Zahl unter Einstellungen oder im Eingabefeld), bau sie in `einstellung_aendern` ein, ausser sie ist zu heikel dafür:
 
-1. **Entscheiden.** Zu heikel und darum nicht per Chat sind Einstellungen, mit denen ASK sich selbst mehr Rechte gäbe, ohne dass der Dialog das Risiko klar zeigen kann, oder die die Person bewusst selbst setzt: Anmeldung und Adresse von ASK, Git-Konten und Tokens, Updates und Beta, Autostart, Chats in ASK speichern, Werkzeuge aus ASK, eigene Anweisungen, Prüfmodell und Stufe der Rückfragen, Kontextgrösse, Modus von ASK Code (vollständige Liste in E127). Im Zweifel: per Chat mit Warnsatz, statt gar nicht. Frag die Person, wenn es knapp ist.
+1. **Entscheiden.** Zu heikel und darum nicht per Chat sind Einstellungen, mit denen ASK sich selbst mehr Rechte gäbe, ohne dass der Dialog das Risiko klar zeigen kann, oder die die Person bewusst selbst setzt: Anmeldung und Adresse von ASK, Git-Konten und Tokens, Autostart, Chats in ASK speichern, Werkzeuge aus ASK, eigene Anweisungen, Prüfmodell und Stufe der Rückfragen, Kontextgrösse, Modus von ASK Code (vollständige Liste in E127). Im Zweifel: per Chat mit Warnsatz, statt gar nicht. Frag die Person, wenn es knapp ist.
 2. **Einbauen** in `memorytools.rs`:
    - Schlüssel auf Deutsch ohne Umlaute in `SETTING_KEYS` (z. B. `neue_seitenleiste`) und mit den erlaubten Werten in die Beschreibung des Werkzeugs.
    - Ein Zweig in `plan_setting`, der denselben Befehl aufruft wie der Knopf in den Einstellungen (`prefs:set`, `settings:set` …), mit demselben Standardwert wie die Oberfläche (`pref_flag`, `setting_flag`, `choice`). Kein zweiter Weg an `App::handle` vorbei.

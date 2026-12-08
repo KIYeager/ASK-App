@@ -1,9 +1,10 @@
 // Baut den Installer ASK-Setup-<Version>.exe mit Tauri (ENTSCHEIDE E60): Oberfläche (Vite), Rust-Hülle,
-// NSIS-Installer pro Nutzer, dazu die Signatur für Updates (.sig). Das mitgelieferte Python kommt als
+// NSIS-Installer pro Nutzer. Das mitgelieferte Python kommt als
 // python-pack aus dem Build-Ordner dazu (ENTSCHEIDE E39); der Pfad steht nicht in tauri.conf.json, weil er je
 // Rechner anders ist, sondern in einer Zusatzkonfiguration für diesen Build.
-// Signieren: Umgebungsvariable TAURI_SIGNING_PRIVATE_KEY (und ..._PASSWORD), sonst nur ohne Updates (--ohne-signatur).
-// Ergebnis in <Build-Ordner>\dist: ASK-Setup-<Version>.exe, ASK-Setup-<Version>.exe.sig, app\ (für die einzelne EXE).
+// Updates signiert es nicht mehr: ASK kommt über das Unternehmensportal (ENTSCHEIDE E130). «Neu in ASK» liest
+// resources/neu.json (npm run neue-version).
+// Ergebnis in <Build-Ordner>\dist: ASK-Setup-<Version>.exe, app\ (für die einzelne EXE).
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -41,22 +42,15 @@ function appFolder(conf, res, out) {
 }
 
 function main() {
-  const unsigned = process.argv.includes('--ohne-signatur');
-  if (!unsigned && !process.env.TAURI_SIGNING_PRIVATE_KEY) {
-    throw new Error('TAURI_SIGNING_PRIVATE_KEY fehlt (README, «Updates signieren»). Ohne Updates bauen: npm run dist -- --ohne-signatur');
-  }
   const base = buildDir();
   require('./pack-python').pack(base);
   const conf = JSON.parse(fs.readFileSync(path.join(tauriDir, 'tauri.conf.json'), 'utf8'));
   const res = resources(conf, path.join(base, 'python-pack'));
-  // «Neu in ASK» (ENTSCHEIDE E65): Release-Text dieser Version, vom Release-Workflow in ASK_NOTES_FILE gelegt
-  const notesFile = process.env.ASK_NOTES_FILE;
-  const neu = path.join(base, 'neu.json');
-  const text = notesFile && fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8').trim() : '';
-  fs.writeFileSync(neu, JSON.stringify({ version, text }, null, 2));
-  res[neu.replaceAll('\\', '/')] = 'neu.json';
+  // «Neu in ASK» (ENTSCHEIDE E65): Text aus resources/neu.json; passt die Version nicht, zeigt die App nur die Nummer
+  const neu = JSON.parse(fs.readFileSync(path.join(repo, 'resources', 'neu.json'), 'utf8'));
+  if (neu.version !== version) console.warn(`resources/neu.json gehört zu ${neu.version}, nicht zu ${version}: «Neu in ASK» zeigt nur die Nummer. Mit npm run neue-version setzen.`);
   const extra = path.join(base, 'tauri.build.json');
-  fs.writeFileSync(extra, JSON.stringify({ bundle: { resources: res, createUpdaterArtifacts: !unsigned } }, null, 2));
+  fs.writeFileSync(extra, JSON.stringify({ bundle: { resources: res } }, null, 2));
   run('node', [path.join('scripts', 'nsis-plugins.js')]); // SpiderBanner fürs Fortschrittsfenster (E64)
   run('npx', ['tauri', 'build', '--config', extra, '--bundles', 'nsis']);
 
@@ -67,7 +61,6 @@ function main() {
   fs.mkdirSync(dist, { recursive: true });
   const target = path.join(dist, `ASK-Setup-${version}.exe`);
   fs.copyFileSync(path.join(bundle, setup), target);
-  if (fs.existsSync(path.join(bundle, `${setup}.sig`))) fs.copyFileSync(path.join(bundle, `${setup}.sig`), `${target}.sig`);
   appFolder(conf, res, path.join(dist, 'app'));
   console.log(`Fertig: ${target}`);
 }

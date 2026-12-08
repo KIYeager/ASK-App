@@ -5,46 +5,42 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { compare, VERSION, nextVersion, fromPrBody } = require('../scripts/release');
+const { compare, VERSION, setVersion } = require('../scripts/version');
 const { pythonId, countEntries } = require('../scripts/pack-python');
 
-test('Versionen für npm run release', () => {
-  assert.ok(VERSION.test('0.2.0') && VERSION.test('0.3.0-beta.1'));
-  assert.ok(!VERSION.test('v0.2.0') && !VERSION.test('0.2'));
+test('Versionen für npm run neue-version', () => {
+  assert.ok(VERSION.test('0.2.0') && VERSION.test('1.10.3'));
+  assert.ok(!VERSION.test('v0.2.0') && !VERSION.test('0.2') && !VERSION.test('0.3.0-beta.1'));
   assert.strictEqual(compare('0.2.0', '0.1.9'), 1);
-  assert.strictEqual(compare('0.3.0-beta.1', '0.3.0'), -1);
-  assert.strictEqual(compare('0.3.0-beta.2', '0.3.0-beta.1'), 1);
-  assert.strictEqual(compare('0.3.0-beta.1', '0.2.5'), 1);
+  assert.strictEqual(compare('0.5.1', '0.5.1-beta.17'), 1); // alte Betas zählen vor der Vollversion
+  assert.strictEqual(compare('0.10.0', '0.9.9'), 1);
   assert.strictEqual(compare('0.1.0', '0.1.0'), 0);
 });
 
-test('Version beim Merge: automatisch hochzählen', () => {
-  const v = (...a) => nextVersion(...a).version;
-  assert.strictEqual(v('0.2.0', 'beta'), '0.2.1-beta.1');
-  assert.strictEqual(v('0.2.0', 'release'), '0.2.1');
-  assert.strictEqual(v('0.2.1-beta.1', 'beta'), '0.2.1-beta.2');
-  assert.strictEqual(v('0.2.1-beta.2', 'release'), '0.2.1');
+test('npm run neue-version setzt Version und «Neu in ASK»', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ask-version-'));
+  fs.mkdirSync(path.join(dir, 'resources'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'ask-desktop', version: '0.5.1' }));
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ name: 'ask-desktop', version: '0.5.1', packages: { '': { version: '0.5.1' } } }));
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+  assert.match(setVersion(dir, '0.5.1').error, /nicht grösser/);
+  assert.match(setVersion(dir, '0.5.0').error, /nicht grösser/);
+  assert.match(setVersion(dir, 'v0.6').error, /Form/);
+  assert.match(setVersion(dir, '0.6.0-beta.1').error, /Form/);
+  assert.strictEqual(read('package.json').version, '0.5.1', 'bei Fehlern bleibt alles');
+  assert.ok(!fs.existsSync(path.join(dir, 'resources', 'neu.json')));
+  assert.deepStrictEqual(setVersion(dir, '0.5.2', '  Test  '), { version: '0.5.2', previous: '0.5.1' });
+  assert.strictEqual(read('package.json').version, '0.5.2');
+  assert.strictEqual(read('package-lock.json').version, '0.5.2');
+  assert.strictEqual(read('package-lock.json').packages[''].version, '0.5.2');
+  assert.deepStrictEqual(read('resources/neu.json'), { version: '0.5.2', text: 'Test' });
 });
 
-test('Version beim Merge: eigene Nummer aus dem PR', () => {
-  const v = (...a) => nextVersion(...a).version;
-  assert.strictEqual(v('0.2.0', 'release', '0.3.0'), '0.3.0');
-  assert.strictEqual(v('0.2.0', 'beta', '0.3.0'), '0.3.0-beta.1');
-  assert.strictEqual(v('0.3.0-beta.1', 'beta', '0.3.0'), '0.3.0-beta.2');
-  assert.strictEqual(v('0.2.0', 'beta', '0.3.0-beta.4'), '0.3.0-beta.4');
-  assert.match(nextVersion('0.2.0', 'release', '0.2.0').error, /nicht grösser/);
-  assert.match(nextVersion('0.2.0', 'release', '0.3.0-beta.1').error, /Beta/);
-  assert.match(nextVersion('0.2.0', 'release', 'v1').error, /Form/);
-  assert.match(nextVersion('0.2.0', 'kein-release').error, /Release-Art/);
-});
-
-test('Angaben aus dem Text des PRs', () => {
-  assert.deepStrictEqual(fromPrBody('Text\n\n**Version:** `0.3.0`\nRelease-Text: Neue Seitenleiste\n'), { wanted: '0.3.0', text: 'Neue Seitenleiste' });
-  assert.deepStrictEqual(fromPrBody('- version: 1.0.0'), { wanted: '1.0.0', text: '' });
-  assert.deepStrictEqual(fromPrBody(''), { wanted: '', text: '' });
-  // Die Vorlage selbst erwähnt «Version: 0.3.0» nur in einem Kommentar mitten im Satz
-  const template = require('node:fs').readFileSync(path.join(__dirname, '..', '.github', 'pull_request_template.md'), 'utf8');
-  assert.deepStrictEqual(fromPrBody(template), { wanted: '', text: '' });
+test('resources/neu.json passt zur Version in package.json', () => {
+  const root = path.join(__dirname, '..');
+  const neu = JSON.parse(fs.readFileSync(path.join(root, 'resources', 'neu.json'), 'utf8'));
+  assert.strictEqual(neu.version, require('../package.json').version, 'npm run neue-version vergessen?');
+  assert.ok(neu.text.trim());
 });
 
 test('Dateiversion der einzelnen EXE: immer vier Zahlen, auch bei Betas', () => {

@@ -135,15 +135,6 @@ pub(crate) struct SharedPlace {
     pub folder: String,
     pub name: String,
 }
-/// Seite mit den Neuerungen aller Versionen (Release-Repository aus app-config.json)
-fn releases_url() -> String {
-    let c = settings::app_config()["updates"].clone();
-    match (c.get("owner").and_then(Value::as_str), c.get("repo").and_then(Value::as_str)) {
-        (Some(o), Some(r)) if !o.is_empty() && !r.is_empty() => format!("https://github.com/{o}/{r}/releases"),
-        _ => String::new(),
-    }
-}
-
 /// Warnung vor «Alles erlauben» in ASK Code (E112)
 const ALL_WARNING_TITLE: &str = "«Alles erlauben» einschalten?";
 const ALL_WARNING: &str = "ASK führt dann Befehle aus und ändert, schreibt und löscht Dateien im Projekt, ohne nachzufragen, bis zum nächsten Neustart der App.\n\nGeschützt bleibt: Ausserhalb des Projektordners ändert ASK nichts, und das Terminal läuft mit eingeschränkten Rechten. «Vor jeder Dateiänderung fragen» gilt weiter.\n\nSchalte es nur ein, wenn du weisst, was der Auftrag tut, und eine Sicherung hast (Rückgängig oder Git). Sonst ist «Änderungen erlauben» die sicherere Wahl.";
@@ -1084,7 +1075,8 @@ Jetzt eingestellt: Farbschema {theme}; Modus {mode}; Modell {model_name}; Denkau
             "theme": if THEMES.iter().any(|(k, _)| *k == theme) { theme } else { "system".into() },
             "project": settings::find_project(&js_string(&s["folder"])).unwrap_or(Value::Null),
             "catalogs": crate::extensions::catalogs(),
-            "releasesUrl": releases_url(),
+            // «Neu in ASK» jederzeit aus dem Profil und der Hilfe (E130): Text dieser Version
+            "neu": whats_new_text(&crate::paths::resources(&["neu.json"]), &self.host.app_version()),
         })
     }
 
@@ -3051,11 +3043,11 @@ fn migrate_project(folder: &str) {
     project_file(folder, "sicherung", ".ask/sicherung");
 }
 
-/// Text für «Neu in ASK»: aus resources/neu.json ({ "version", "text" }, beim Bauen aus dem Release-Text
-/// geschrieben, scripts/dist.js); passt die Version nicht oder fehlt die Datei, ein allgemeiner Satz.
 /// Fortschritt beim Entpacken von Python in Prozent, -1: nichts zu tun (Zustand «python»)
 static PYTHON_PERCENT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
+/// Text für «Neu in ASK»: aus resources/neu.json ({ "version", "text" }, gesetzt mit npm run neue-version,
+/// scripts/version.js); passt die Version nicht oder fehlt die Datei, ein allgemeiner Satz.
 pub fn whats_new_text(file: &std::path::Path, current: &str) -> Value {
     let stored: Value = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let text = if js_string(&stored["version"]) == current { js_string(&stored["text"]).trim().to_string() } else { String::new() };

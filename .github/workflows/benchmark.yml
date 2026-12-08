@@ -49,7 +49,7 @@ jobs:
         shell: powershell
         run: scripts\build-python.ps1 -BuildDir $env:ASK_BUILD_DIR
       - name: Tauri-Fassung bauen (ohne Signatur)
-        run: npm run dist -- --ohne-signatur
+        run: npm run dist
       - name: Electron-Fassung laden und installieren
         env:
           GH_TOKEN: ${{ github.token }}
