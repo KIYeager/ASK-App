@@ -24,7 +24,7 @@ let state = {
   models: [{ id: 'qwen3-coder', name: 'Qwen3 Coder' }, { id: 'gpt-oss', name: 'GPT-OSS 120B' }], model: 'qwen3-coder',
   contextSize: 250000, contextReserve: 30000,
   webSearch: false, chatMemory: false, interactiveUi: params.get('interaktiv') !== 'aus', askTools: true, chatSync: params.get('abgleich') !== 'aus', subagents: 3, chatSyncError: '', askToolList: params.get('werkzeuge') === 'keine' ? [] : [{ id: 'server:netbox', name: 'NetBox', beschreibung: 'Geräte, IP-Adressen und VLANs', standard: true, an: true, funktionen: ['get_device'] }, { id: 'tfbern_dokumente', name: 'TF Bern Dokumente', beschreibung: 'Reglemente und Merkblätter', standard: false, an: false, funktionen: ['dokumente_suchen'] }, { id: 'server:mcp:ticket', name: 'Tickets', anmelden: true, standard: false, an: false, funktionen: [] }], memory: true, thinking: 'mittel', webSearchAvailable: true, approvals: 'heikel', mode: 'auto', theme: 'system',
-  version: '0.2.3', update: { state: params.get('update') || 'verfügbar', current: '0.2.3', version: '0.2.4', percent: 42, countdown: 7, beta: false, enabled: true, portable: false, postponed: false },
+  version: '0.2.3',
   prefs: { verbose: false, todoCollapsed: true, tourDone: !params.get('tour'), view: params.get('ansicht') === 'code' ? 'code' : 'ask', // ?tour=1 zeigt die Einführung, ?ansicht=code öffnet ASK Code
     sidebarNew: params.get('leiste') === 'neu', tabs: params.get('tabs') !== 'aus' }, // ?leiste=neu: neue Seitenleiste (E124), ?tabs=aus: ohne Tabs
   codeMode: 'nachfragen', codeSubagents: 'oft',
@@ -1012,8 +1012,7 @@ export function install() {
     forgetFolder: async () => true, folderMenu: async () => emit('ui:menu', { id: Date.now(), items: [
       ...projects.map((p, i) => ({ key: `f${i}`, label: p.folder, type: 'radio', checked: p.folder === FOLDER, enabled: true })), { separator: true },
       { key: 'a', label: 'Anderen Ordner wählen …', enabled: true }, { key: 'b', label: 'Neues Projekt …', enabled: true }, { separator: true },
-      { key: 'c', label: 'Aus der Liste entfernen', enabled: true, submenu: projects.map((p, i) => ({ key: `c.${i}`, label: p.folder, enabled: true })) }, { separator: true },
-      { key: 'd', label: 'Nach Updates suchen (ASK 0.2.3)', enabled: true }, { key: 'e', label: 'Beta-Versionen erhalten', type: 'checkbox', checked: false, enabled: true }] }),
+      { key: 'c', label: 'Aus der Liste entfernen', enabled: true, submenu: projects.map((p, i) => ({ key: `c.${i}`, label: p.folder, enabled: true })) }] }),
     showFolder: async () => {},
     projectMenu: async () => emit('ui:menu', { id: Date.now(), items: [
       { key: '0', label: 'Neuer Chat', enabled: true }, { key: '1', label: 'Umbenennen …', enabled: true },
@@ -1039,12 +1038,6 @@ export function install() {
       }
       state = { ...state, ...v }; push();
     },
-    updateAction: async () => emit('ui:ask', params.get('meldung')
-      ? { id: Date.now(), type: 'warning', message: 'Die Suche nach Updates hat nicht geklappt.', detail: 'Ist der Laptop mit dem Internet verbunden?\n\nnet::ERR_INTERNET_DISCONNECTED', buttons: ['OK'] }
-      : { id: Date.now(), type: 'question', message: 'ASK 0.2.4 ist da. Jetzt aktualisieren?', buttons: ['Jetzt aktualisieren', 'Später'], defaultId: 0, cancelId: 1,
-        kind: 'update', version: '0.2.4', current: '0.2.3', beta: false,
-        intro: 'Du hast 0.2.3. ASK lädt das Update im Hintergrund (Balken oben in der App), du kannst weiterarbeiten. Danach startet ASK von selbst neu, ausser während eines Auftrags. Chats, Ordner und Einstellungen bleiben.',
-        notes: '• Die Tabs oben sehen aufgeräumter aus und zeigen die Farbe des Projekts.\n• Tabs lassen sich verschieben, umbenennen und mit Ctrl+W schliessen.\n• Updates erscheinen in einem eigenen Fenster der App.' }),
     onUiAsk: on('ui:ask'), onUiMenu: on('ui:menu'),
     uiAnswer: async (id, value) => {
       console.log('uiAnswer', id, value);
@@ -1052,7 +1045,7 @@ export function install() {
       // wie webContents.paste()/copy() im Hauptprozess: wirkt auf das Feld mit dem Fokus
       if (value === 'edit2') document.execCommand('insertText', false, 'EINGEFÜGT');
       if (value === 'edit1') console.log('kopiert:', String(window.getSelection()) || document.activeElement?.value?.slice(document.activeElement.selectionStart, document.activeElement.selectionEnd));
-    }, updateLater: async () => {}, setBetaUpdates: async (on) => { state = { ...state, update: { ...state.update, beta: on } }; push(); },
+    },
     setPrefs: async (v) => { record('setPrefs', v); state = { ...state, prefs: { ...state.prefs, ...v } }; push(); },
     whatsNewSeen: async () => { state = { ...state, whatsNew: null }; push(); },
     usageGet: async (withAsk = true) => (withAsk ? (await wait(600), { ...mockUsage(), ask: params.get('ohneask') ? null : { webChats: 42, webChats30: 12 } }) : { ...mockUsage(), ask: null }),

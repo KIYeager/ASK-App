@@ -186,7 +186,7 @@ const PLAN_ALLOWED: &[&str] = &[WAIT_TOOL, "read_file", "list_files", "find_file
 const FREE_ALLOWED: &[&str] = &["read_file", "view_file", "web_search", "web_fetch", "bild_erstellen", "chat_search", "chat_read", "skill_lesen",
     "merken", "vergessen", "update_tasks", "frage_stellen", "goal_done", EFFORT_TOOL,
     "doc_liste", "doc_lesen", "doc_erstellen", "doc_bearbeiten", "doc_kommentieren", "einstellung_aendern",
-    "spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen", LOOP_TOOL];
+    "spaeter_nachsehen", "geplante_aufgabe", LOOP_TOOL];
 /// Nebenfrage mit /btw (ENTSCHEIDE E86): eigene Anfrage neben dem Auftrag, ohne Werkzeuge
 const BTW_PROMPT: &str = "\n\n# Nebenfrage\nDie Person stellt mit /btw eine Nebenfrage, während du am Auftrag arbeitest (oder danach). Beantworte nur diese Frage, kurz und direkt, aus dem bisherigen Chat und deinem Wissen. Hier hast du keine Werkzeuge: Du kannst nichts lesen, suchen, ändern oder ausführen, und du rufst keine Werkzeuge auf. Der Auftrag läuft unabhängig weiter; ändere ihn nicht und versprich nichts für ihn. Braucht die Frage Werkzeuge, oder soll sich am Auftrag etwas ändern, sag der Person in einem Satz, sie soll es als normale Nachricht schicken.";
 const BTW_HEAD: &str = "[Nebenfrage, der Auftrag läuft weiter] ";
@@ -2453,7 +2453,7 @@ Höchstens {} Läufe in diesem Chat. Du kannst die Wiederholung jederzeit mit ×
         let (has_sources, strict) = (self.o.get_sources)();
         // einstellung_aendern (E114) nur, wenn die App ihre Einstellungen dafür hergibt
         let settings_tool = self.o.knowledge.as_ref().is_some_and(|k| k.app_settings.is_some());
-        // Nachsehen, geplante Aufgaben und Updates (E120) nur, wenn die App sie hergibt
+        // Nachsehen und geplante Aufgaben (E120) nur, wenn die App sie hergibt
         let planning = self.o.knowledge.as_ref().is_some_and(|k| k.planning.is_some());
         let offline = self.offline(); // Schalter «Web» aus (E113); «Nur aus Quellen» ist `strict`
         let code = self.is_code();
@@ -5089,7 +5089,7 @@ mod tests {
             calls(vec![call("c3", LOOP_TOOL, json!({ "intervall": "30m", "auftrag": "Build prüfen" }))]), text("Läuft."),
             calls(vec![call("c4", LOOP_TOOL, json!({ "aktion": "stopp" }))]), text("Aus."),
         ];
-        let planning = Arc::new(crate::plantools::Planning { file: Arc::new(|| PathBuf::from("gibt-es-nicht.json")), changed: Arc::new(|| {}), updates: None, version: "0".into() });
+        let planning = Arc::new(crate::plantools::Planning { file: Arc::new(|| PathBuf::from("gibt-es-nicht.json")), changed: Arc::new(|| {}) });
         let t = make(Fake::new(replies), move |o| {
             o.knowledge = Some(KnowledgeCtx { planning: Some(planning), ..Default::default() });
             o.confirm = Some(Arc::new(move |m, d, _o| {
@@ -5117,15 +5117,15 @@ mod tests {
         let t = make(Fake::new(vec![text("Gut.")]), |_| {});
         t.send("schau später nach").await;
         let names = tool_names(&t.ask.requests()[0]);
-        for n in ["spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen", LOOP_TOOL] {
+        for n in ["spaeter_nachsehen", "geplante_aufgabe", LOOP_TOOL] {
             assert!(!names.iter().any(|x| x == n), "{n} ohne App");
         }
         assert!(names.iter().any(|x| x == "git_pruefungen"));
-        let planning = Arc::new(crate::plantools::Planning { file: Arc::new(|| PathBuf::from("x.json")), changed: Arc::new(|| {}), updates: None, version: "0".into() });
+        let planning = Arc::new(crate::plantools::Planning { file: Arc::new(|| PathBuf::from("x.json")), changed: Arc::new(|| {}) });
         let t = make(Fake::new(vec![text("Gut.")]), move |o| o.knowledge = Some(KnowledgeCtx { planning: Some(planning), ..Default::default() }));
         t.send("schau später nach").await;
         let names = tool_names(&t.ask.requests()[0]);
-        for n in ["spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen", LOOP_TOOL] {
+        for n in ["spaeter_nachsehen", "geplante_aufgabe", LOOP_TOOL] {
             assert!(names.iter().any(|x| x == n), "{n}");
             assert!(FREE_ALLOWED.contains(&n), "{n} auch ohne Projekt");
             assert!(!PLAN_ALLOWED.contains(&n) && !crate::modes::READ_ONLY.contains(&n) && !crate::helpers::HELPER_TOOLS.contains(&n), "{n}");

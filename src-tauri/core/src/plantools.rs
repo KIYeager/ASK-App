@@ -1,9 +1,9 @@
-//! ASK plant selbst (ENTSCHEIDE E120): Werkzeuge `spaeter_nachsehen`, `geplante_aufgabe` und `nach_updates_suchen`.
+//! ASK plant selbst (ENTSCHEIDE E120): Werkzeuge `spaeter_nachsehen` und `geplante_aufgabe`.
+//! Nach Updates sucht ASK nicht mehr: Die Schule verteilt sie über das Unternehmensportal (E130).
 //!
 //! - `spaeter_nachsehen`: ASK sieht einmal in diesem Chat nach (1 Minute bis 24 Stunden), ohne Dialog. Der Chat zeigt
 //!   eine Karte mit ×; höchstens `CHECK_OPEN_MAX` offen und `CHECK_CHAIN_MAX` nacheinander, ohne dass die Person schreibt.
 //! - `geplante_aufgabe`: Liste ohne Dialog; Anlegen, Ändern und Löschen nur nach einem Ja der Person.
-//! - `nach_updates_suchen`: nach einem Ja der Person; installiert wird nur über das Update-Fenster.
 //!
 //! Gespeichert wird alles in geplant.json (`schedule.rs`); der Takt der App (`App::run_due`) führt es aus.
 //! `wiederholen` (/loop durch ASK) braucht den Agent und steht darum in agent.rs.
@@ -11,14 +11,11 @@
 use crate::host::ConfirmOptions;
 use crate::memorytools::{KnowledgeTool, MemoryToolCtx, ToolOutput};
 use crate::schedule::{self, CHECK_CHAIN_MAX, CHECK_OPEN_MAX};
-use crate::util::{js_string, now_ms, str_of, take_chars, truthy};
+use crate::util::{now_ms, str_of, take_chars, truthy};
 use anyhow::{bail, Result};
-use futures::future::BoxFuture;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
-
-pub type UpdatesFn = Arc<dyn Fn() -> BoxFuture<'static, Value> + Send + Sync>;
 
 /// Was die Werkzeuge von der App brauchen
 pub struct Planning {
@@ -26,13 +23,9 @@ pub struct Planning {
     pub file: Arc<dyn Fn() -> PathBuf + Send + Sync>,
     /// Nach jeder Änderung: Liste und Karten in der Oberfläche neu laden
     pub changed: Arc<dyn Fn() + Send + Sync>,
-    /// Updates suchen (`Updater::check_quiet`), gibt den Stand zurück; None: keine Updates
-    pub updates: Option<UpdatesFn>,
-    /// Installierte Version
-    pub version: String,
 }
 
-pub const PLAN_TOOLS: [&str; 3] = ["spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen"];
+pub const PLAN_TOOLS: [&str; 2] = ["spaeter_nachsehen", "geplante_aufgabe"];
 
 pub fn plan_tools() -> Vec<KnowledgeTool> {
     vec![
@@ -80,15 +73,6 @@ pub fn plan_tools() -> Vec<KnowledgeTool> {
                 "required": ["aktion"],
             }),
         },
-        KnowledgeTool {
-            name: "nach_updates_suchen",
-            label: "Nach Updates gesucht",
-            description: concat!(
-                "Sucht nach einer neuen Version der ASK-App, wenn die Person darum bittet. Die Person bestätigt die Suche; installiert wird nur, ",
-                "wenn sie es danach im Update-Fenster wählt. Beta-Versionen ein- oder ausschalten kannst du nicht: Das macht die Person selbst im Menü («Beta-Versionen erhalten»)."
-            ),
-            parameters: json!({ "type": "object", "properties": {} }),
-        },
     ]
 }
 
@@ -97,7 +81,6 @@ pub fn describe(name: &str, a: &Value) -> Option<String> {
     Some(match name {
         "spaeter_nachsehen" => format!("in {} Min. · {}", a["minuten"].as_i64().unwrap_or(0), take_chars(&str_of(a, "auftrag"), 80)),
         "geplante_aufgabe" => [str_of(a, "aktion"), str_of(a, "name")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
-        "nach_updates_suchen" => String::new(),
         _ => return None,
     })
 }
@@ -107,7 +90,6 @@ pub async fn run(name: &str, a: &Value, ctx: &MemoryToolCtx) -> Option<Result<To
     Some(match name {
         "spaeter_nachsehen" => spaeter_nachsehen(a, ctx),
         "geplante_aufgabe" => geplante_aufgabe(a, ctx).await,
-        "nach_updates_suchen" => nach_updates_suchen(ctx).await,
         _ => return None,
     })
 }
@@ -248,34 +230,6 @@ async fn geplante_aufgabe(a: &Value, ctx: &MemoryToolCtx) -> Result<ToolOutput> 
     })
 }
 
-async fn nach_updates_suchen(ctx: &MemoryToolCtx) -> Result<ToolOutput> {
-    let p = planning(ctx)?;
-    let Some(updates) = p.updates.clone() else { return Ok(out(false, "Updates gibt es hier nicht.", "nicht verfügbar")) };
-    let Some(confirm) = &ctx.confirm else { return Ok(out(false, "Die Person hat nicht bestätigt.", "abgelehnt")) };
-    let text = format!("Installiert ist ASK {}. ASK fragt nach einer neueren Version. Installiert wird nichts, bevor du es im Update-Fenster wählst.", p.version);
-    if !confirm("Nach Updates suchen?".into(), text, ConfirmOptions::default()).await.ok {
-        return Ok(out(false, "Die Person hat abgelehnt. Es wurde nicht gesucht.", "abgelehnt"));
-    }
-    Ok(report(&updates().await))
-}
-
-/// Stand des Updaters als Antwort für das Modell
-pub fn report(s: &Value) -> ToolOutput {
-    let (current, version) = (str_of(s, "current"), str_of(s, "version"));
-    if s["enabled"] == json!(false) {
-        return out(false, "Updates gibt es nur in der installierten App oder der ASK-EXE, nicht in dieser Entwicklungsversion.", "nicht verfügbar");
-    }
-    let beta = if s["beta"] == json!(true) { " Beta-Versionen sind eingeschaltet." } else { "" };
-    match js_string(&s["state"]).as_str() {
-        "aktuell" => out(true, format!("ASK {current} ist die neueste Version.{beta}"), "aktuell"),
-        "verfügbar" => out(true, format!("ASK {version} ist verfügbar (installiert: {current}). ASK zeigt der Person das Update-Fenster, sobald dieser Auftrag fertig ist; dort entscheidet sie."), format!("{version} verfügbar")),
-        "lädt" => out(true, format!("ASK {version} wird gerade geladen ({} %).", s["percent"].as_u64().unwrap_or(0)), "lädt"),
-        "geladen" | "neustart" => out(true, format!("ASK {version} ist geladen und wird beim nächsten Neustart von ASK installiert."), "geladen"),
-        "fehler" => out(false, format!("Die Suche hat nicht geklappt: {}. Ist der Laptop mit dem Internet verbunden?", str_of(s, "error")), "Fehler"),
-        other => out(true, format!("Stand: {other}"), other.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,15 +244,14 @@ mod tests {
         asked: Arc<Mutex<Vec<String>>>,
         answer: Arc<AtomicBool>,
         changed: Arc<AtomicUsize>,
-        searched: Arc<AtomicUsize>,
         _dir: tempfile::TempDir,
     }
 
     fn setup(chain: u32) -> T {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("geplant.json");
-        let (asked, answer, changed, searched) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let (a2, an2, c2, s2, f2) = (asked.clone(), answer.clone(), changed.clone(), searched.clone(), file.clone());
+        let (asked, answer, changed) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+        let (a2, an2, c2, f2) = (asked.clone(), answer.clone(), changed.clone(), file.clone());
         let confirm: ConfirmFn = Arc::new(move |m, d, _o| {
             a2.lock().push(format!("{m}\n{d}"));
             let ok = an2.load(Ordering::SeqCst);
@@ -307,11 +260,6 @@ mod tests {
         let planning = Planning {
             file: Arc::new(move || f2.clone()),
             changed: Arc::new(move || { c2.fetch_add(1, Ordering::SeqCst); }),
-            updates: Some(Arc::new(move || {
-                s2.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async { json!({ "state": "verfügbar", "current": "0.5.1", "version": "0.5.2", "enabled": true }) })
-            })),
-            version: "0.5.1".into(),
         };
         let ctx = MemoryToolCtx {
             folder: "C:/projekte/web".into(),
@@ -321,7 +269,7 @@ mod tests {
             check_chain: chain,
             ..Default::default()
         };
-        T { ctx, file, asked, answer, changed, searched, _dir: dir }
+        T { ctx, file, asked, answer, changed, _dir: dir }
     }
 
     async fn call(t: &T, name: &str, a: Value) -> ToolOutput {
@@ -389,19 +337,5 @@ mod tests {
         assert!(call(&t, "geplante_aufgabe", json!({ "aktion": "loeschen", "id": id })).await.ok);
         assert!(!schedule::load_from(&t.file).iter().any(|x| x["id"] == id));
         assert!(!call(&t, "geplante_aufgabe", json!({ "aktion": "loeschen", "id": "gibtsnicht" })).await.ok);
-    }
-
-    #[tokio::test]
-    async fn updates_nur_nach_bestaetigung() {
-        let t = setup(0);
-        t.answer.store(false, Ordering::SeqCst);
-        assert!(!call(&t, "nach_updates_suchen", json!({})).await.ok);
-        assert_eq!(t.searched.load(Ordering::SeqCst), 0);
-        t.answer.store(true, Ordering::SeqCst);
-        let r = call(&t, "nach_updates_suchen", json!({})).await;
-        assert!(r.ok && r.output.contains("0.5.2 ist verfügbar"), "{}", r.output);
-        assert_eq!(t.searched.load(Ordering::SeqCst), 1);
-        assert!(report(&json!({ "state": "aktuell", "current": "0.5.1", "enabled": true })).output.contains("neueste"));
-        assert!(!report(&json!({ "enabled": false })).ok);
     }
 }

@@ -107,7 +107,7 @@ async function main() {
   // Ausgabe der App mitschreiben: Scheitert der Start, steht hier, warum
   const appLog = path.join(base, 'app.log');
   const out = fs.openSync(appLog, 'a');
-  const app = spawn(exe, [], { stdio: ['ignore', out, out], env: { ...process.env, ASK_NO_UPDATES: '1', ASK_TEST_SCRIPT: '1', ASK_DEVTOOLS_PORT: String(debugPort), RUST_BACKTRACE: '1' } });
+  const app = spawn(exe, [], { stdio: ['ignore', out, out], env: { ...process.env, ASK_TEST_SCRIPT: '1', ASK_DEVTOOLS_PORT: String(debugPort), RUST_BACKTRACE: '1' } });
   let exited = null;
   app.on('exit', (code) => { exited = code ?? 'Signal'; });
   try {

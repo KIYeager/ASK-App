@@ -101,7 +101,7 @@ function listening(port) {
 }
 
 function launch() {
-  const child = spawn(exe, [], { stdio: 'ignore', env: { ...process.env, ASK_NO_UPDATES: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` } });
+  const child = spawn(exe, [], { stdio: 'ignore', env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` } });
   return child;
 }
 

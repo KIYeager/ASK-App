@@ -56,40 +56,6 @@ function menuItems(list, pick) {
   }));
 }
 
-// Karte unten links während eines Updates: Download, Countdown, «Jetzt neu starten», «Später» (ENTSCHEIDE E40).
-// Schwebt über der Projektleiste, damit sie weder Tabs noch Chat verschiebt und nie unter Browser oder ASK-Seite liegt.
-function UpdateBar({ u }) {
-  const st = u?.state || '';
-  if (!['lädt', 'neustart', 'geladen', 'installiert'].includes(st)) return null;
-  const name = `ASK ${u.version}${/-/.test(u.version) ? ' (Beta)' : ''}`;
-  let title = `${name} ist bereit`;
-  let text = '';
-  let fill = null;
-  let now = true;
-  let later = false;
-  if (st === 'lädt') { title = `Update auf ${name}`; text = `Wird geladen … ${u.percent} %. Du kannst weiterarbeiten.`; fill = u.percent; now = false; }
-  else if (st === 'neustart') { text = `ASK startet in ${u.countdown} s neu.`; fill = Math.round(((10 - u.countdown) / 10) * 100); later = true; }
-  else if (st === 'installiert') { title = `${name} wird installiert`; text = 'ASK schliesst sich. Gleich ist ASK wieder da.'; now = false; }
-  else if (u.postponed) text = 'Installiert sich, wenn du ASK schliesst.';
-  else text = 'ASK startet neu, sobald der Auftrag fertig ist.';
-  return (
-    <div id="update-bar" className={`update-bar${st === 'lädt' ? ' loading' : ''}`} role="status">
-      <span className="update-icon" aria-hidden="true"><Icon name={st === 'lädt' || st === 'installiert' ? 'down' : 'reload'} size={16} strokeWidth={2} /></span>
-      <div className="update-main">
-        <strong className="ell">{title}</strong>
-        <span id="update-bar-text">{text}</span>
-        {fill !== null ? <span id="update-bar-track" className="update-track"><span id="update-bar-fill" style={{ width: `${fill}%` }} /></span> : null}
-        {now || later ? (
-          <span className="update-acts">
-            {later ? <button id="update-bar-later" type="button" className="btn small" onClick={() => api().updateLater()}>Später</button> : null}
-            {now ? <button id="update-bar-now" type="button" className="btn small primary" onClick={() => api().updateAction()}>Jetzt neu starten</button> : null}
-          </span>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 function reducer(model, action) {
   if (action.type === 'load') return loadChat(action.items, action.running, action.pending);
   if (action.type === 'events') return action.evs.reduce(applyEvent, model);
@@ -508,7 +474,7 @@ export default function App() {
       || (changed.find((p) => norm(p) === rel) ? { path: changed.find((p) => norm(p) === rel), name: baseName(rel) } : null);
   }, [allFiles, files, lastChanges]);
 
-  // Eigener Dialog des Hauptprozesses (Updates) zählt wie ein Dialog: Browser und ASK-Seite treten zurück
+  // Eigener Dialog des Hauptprozesses (Rückfragen, Meldungen) zählt wie ein Dialog: Browser und ASK-Seite treten zurück
   const dialogName = uiAsk ? 'app-ask' : activeDialog(state, dialog);
   const ask = state?.ask || {};
   const needsLogin = !!state?.askUrl && !!state?.warningAccepted && ['nicht-angemeldet', 'unbekannt', 'pruefen'].includes(ask.state);
@@ -852,8 +818,6 @@ export default function App() {
     { cmd: '/einstellungen', text: 'Einstellungen: Darstellung, Rückfragen, Version', run: () => setDialog({ name: 'settings' }) },
     { cmd: '/hilfe', text: 'Hilfe: Fragen und Antworten zu ASK, Einführung', run: () => setDialog({ name: 'help' }) },
     { cmd: '/nutzung', text: 'Nutzung: Aufträge, Token und Dateien pro Projekt', run: () => setDialog({ name: 'usage' }) },
-    { cmd: '/update', text: 'Nach einer neuen Version von ASK suchen', run: () => api().updateAction() },
-    { cmd: '/beta', text: 'Beta-Versionen erhalten ein- oder ausschalten', run: () => api().setBetaUpdates(!state.update?.beta, true) },
     { cmd: '/neustart', text: 'Terminal neu starten', run: () => api().restartTerminal() },
     { cmd: '/abmelden', text: 'Bei ASK abmelden', run: () => api().logout() },
     { cmd: '/gedaechtnis', text: 'Gedächtnis: was ASK sich über dich und deine Projekte merkt', run: () => setDialog({ name: 'memory' }) },
@@ -1118,7 +1082,6 @@ export default function App() {
         <WindowControls />
       </header>
 
-      <UpdateBar u={state.update} />
       <main className="layout" style={{ gridTemplateColumns: cols.join(' ') }}>
         {leftOpen ? (
           <Sidebar groups={groups} chatId={chatId} running={running} runningChats={state.running || []} query={query} setQuery={setQuery}
@@ -1129,7 +1092,6 @@ export default function App() {
             onNewProject={() => setDialog({ name: 'project' })} onProjectMenu={(folder) => api().projectMenu(folder)}
             onNewInProject={(folder) => newChat(folder)} state={state} codeView={codeView}
             onSettings={() => setDialog({ name: 'settings' })} onStatus={(name) => setDialog({ name })} onOpen={setDialog}
-            update={state.update} onUpdate={() => api().updateAction()}
             onRefresh={loadChats}
             teams={teams.map((t) => (t.id === team?.id || (t.last > 0 && (seenTeams[t.id] || 0) >= t.last) ? { ...t, unread: 0 } : t))} activeTeam={team?.id || null} onOpenTeam={openTeam} onDeleteTeam={deleteTeam}
             shared={shared} activeShared={sharedItem && sharedItem.kind !== 'folder' ? sharedItem.id : null} onOpenShared={openShared} onSharedChanged={loadShared} notice={notice}

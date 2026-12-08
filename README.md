@@ -10,7 +10,7 @@ Neue Version veröffentlichen: siehe [unten](#neue-version-veröffentlichen). We
 
 | Teil | Ort | Aufgabe |
 |---|---|---|
-| Hülle | `src-tauri/src/` | Tauri 2 in Rust (ENTSCHEIDE E60): Hauptfenster mit den Webansichten Oberfläche, ASK-Anmeldung und Browser, DevTools-Protokoll von WebView2, Dialoge, Benachrichtigungen, Updates, Protokoll `askfile` |
+| Hülle | `src-tauri/src/` | Tauri 2 in Rust (ENTSCHEIDE E60): Hauptfenster mit den Webansichten Oberfläche, ASK-Anmeldung und Browser, DevTools-Protokoll von WebView2, Dialoge, Benachrichtigungen, Protokoll `askfile` |
 | Logik | `src-tauri/core/` (Crate `ask-core`) | Steuerung der App (`app.rs`), Anmeldung und Modell-Anfragen an ASK (`askapi.rs`), Arbeitsschleife (`agent.rs`), Werkzeuge (`tools.rs`), Ordnerwahl und -sperre, Terminal-Verwaltung, Sicherung, GitHub, Office-Umwandlung, Docs (`docs.rs`, Word-Export `docx.rs`); Chats in `.ask/chats` |
 | Oberfläche | `src/renderer/` (React, Vite), Brücke `src/renderer/src/bridge.js` | Projekte und Chats, Chat mit Arbeitsschritten, Fragen und Rückfragen, Eingabe mit `/`-Befehlen, rechts Dateien, Vorschau, Browser und GitHub, Dialoge, Anmeldeansicht. Datenmodell des Chats in `src/renderer/src/lib/chatModel.mjs` |
 | Terminal-Server | `src-tauri/terminal/` (Crate `ask-terminal`) | der Server läuft in derselben ASK.exe (`--terminal`), Low Integrity und Job-Objekt setzt `NativeLowBackend`; Ordnersperre in der Datei-API, CORS |
@@ -123,6 +123,8 @@ Für eine Beta `0.3.0-beta.1`. Das Skript (`scripts/release.js`) prüft, dass al
 
 ### Beta-Versionen
 
+Ab ASK 0.5.1 sucht die App nicht mehr selbst nach Updates und hat keinen Schalter für Beta-Versionen mehr (ENTSCHEIDE E130); Betas und Releases über GitHub erreichen nur noch ältere Installationen. Neue Versionen kommen über das Unternehmensportal.
+
 Eine Beta erscheint in ASK-Releases als «Pre-release». Angeboten bekommt sie nur, wer «Beta-Versionen erhalten» eingeschaltet hat (Einstellungen, Ordner-Menü oder `/beta`). Alle anderen sehen sie nicht, und der Link für die Lernenden zeigt weiter auf die letzte Vollversion. Weitere PRs mit `beta` zählen hoch (`0.2.1-beta.2`); der nächste PR mit `release` macht daraus `0.2.1` für alle, auch für die Beta-Tester.
 
 ### Wenn etwas schiefgeht
@@ -161,9 +163,9 @@ Die Seite schreibt der Workflow «Download-Seite» nach jeder normalen Version n
 
 Ohne Installation: `ASK-<Version>.exe` irgendwo ablegen und doppelklicken. Beim ersten Start entpackt die EXE die App einmal nach `%LOCALAPPDATA%\ASK-Desktop\app\<Version>-<Build>` (Startbild «ASK wird gestartet …»), danach startet sie die App direkt von dort. Eine neuere EXE entpackt sich beim ersten Start neu, die App löscht dann den älteren Stand. Es gibt keine Verknüpfungen und keinen Eintrag unter «Apps». Einstellungen und Laufzeitdaten liegen am gleichen Ort wie bei der installierten App. Installierte App und EXE laufen nicht gleichzeitig.
 
-**Updates.** Die installierte App sucht 20 Sekunden nach dem Start und danach alle 6 Stunden in ASK-Releases nach einer neueren Version. Gibt es eine, fragt sie einmal «ASK 0.2.0 ist da. Jetzt aktualisieren?» und zeigt den Text des Releases. Nach «Jetzt aktualisieren» lädt sie das Update im Hintergrund; eine Karte unten links und die Taskleiste zeigen den Fortschritt, man kann weiterarbeiten. Updates sind signiert; ASK installiert nur geprüfte Pakete. Ist es geladen, zählt die Karte 10 Sekunden herunter, dann schliesst sich ASK, ein kleines Fenster zeigt das Installieren (ohne Admin-Rechte), und ASK startet von selbst wieder; «Jetzt neu starten» wartet nicht, «Später» installiert erst beim Schliessen von ASK. Während das Modell arbeitet, fragt und startet sie nie, sondern erst danach (ENTSCHEIDE E40). Chats, Ordner und Einstellungen bleiben. Bei «Später» in der Frage fragt sie bis zum nächsten Start nicht mehr von selbst, unten steht aber «Update 0.2.0» zum Anklicken. Von Hand: «Nach Updates suchen» in den Einstellungen oder im Ordner-Menü, `/update` oder der Eintrag unten. Ohne Internet bleibt die Suche still. Fragen und Meldungen zu Updates erscheinen als Dialog in der App selbst, mit Versionen und der Liste der Neuerungen, nicht als Fenster von Windows; dasselbe gilt für alle anderen Rückfragen und für die Menüs von Projekt und Ordner. Rechtsklick zeigt das Menü von WebView2 mit Ausschneiden, Kopieren, Einfügen und der Rechtschreibprüfung (ENTSCHEIDE E56, E60).
+**Updates.** ASK sucht nicht selbst nach neuen Versionen (ENTSCHEIDE E130). Die Schule verteilt ASK und neue Versionen über das Unternehmensportal (Intune); dort installieren die Lernenden auch Updates. Rückfragen und Meldungen erscheinen als Dialog in der App selbst, nicht als Fenster von Windows; dasselbe gilt für die Menüs von Projekt und Ordner. Rechtsklick zeigt das Menü von WebView2 mit Ausschneiden, Kopieren, Einfügen und der Rechtschreibprüfung (ENTSCHEIDE E56, E60).
 
-Die einzelne EXE kann sich nicht selbst ersetzen. Sie sucht genauso, meldet eine neue Version aber nur mit «Download öffnen» (Seite des Releases); die neue `ASK.exe` entpackt sich beim ersten Start und räumt den alten Stand weg.
+Die einzelne EXE sucht ebenfalls nicht nach Updates; eine neuere `ASK.exe` entpackt sich beim ersten Start und räumt den alten Stand weg.
 
 Installer und EXE sind nicht signiert. Windows SmartScreen kann deshalb beim ersten Start warnen («Weitere Informationen», «Trotzdem ausführen»).
 
@@ -211,7 +213,7 @@ Mit `/goal <Ziel>` setzt man ein Ziel für den Chat (Leiste «◎ Ziel» über d
 
 **Nutzung.** `/nutzung` oder «Nutzung …» in den Einstellungen zeigt, wie viel man mit ASK gearbeitet hat (ENTSCHEIDE E49): oben Aufträge, erzeugte Token, angelegte und geänderte Dateien und die Zeit des Modells, darunter die letzten 30 Tage als Balken (Aufträge oder Token, Darüberfahren zeigt den Tag) und eine Tabelle pro Projekt mit Chats, Aufträgen, Arbeitsschritten, Token, Dateien und Zeit. Gezählt wird aus den Chats in `.ask/chats` aller Projekte, nur auf diesem Laptop (`src/main/usage.js`); nichts davon geht an ASK. Eingaben, die die App selbst schickt («Weiter am Ziel»), zählen nicht als Auftrag, ein rückgängig gemachter Auftrag zählt bei den Dateien nicht. «≈» heisst, dass ein Teil der Token geschätzt ist. Darunter steht ein Abschnitt «ASK-Webseite» (Zahl der eigenen Chats auf der Webseite, allenfalls Nutzungszahlen), aber nur, wenn ASK dem Konto solche Angaben gibt; ob das echte ASK das tut, ist nicht geprüft.
 
-**Neu in ASK.** Nach jedem Update erscheint einmal eine Karte mit dem, was neu ist (ENTSCHEIDE E65).
+**Neu in ASK.** Nach jeder neuen Version erscheint einmal eine Karte mit dem, was neu ist (ENTSCHEIDE E65).
 
 **Vorlagen der TF Bern.** Gibt es `C:\Vorlagen` (Laptops der Schule), kennt das Modell die Vorlagen darin, liest sie und arbeitet in einer Kopie im Projekt; in `C:\Vorlagen` schreibt es nie. Mit `@` lässt sich eine Vorlage direkt wählen (E66).
 

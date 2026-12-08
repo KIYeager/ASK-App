@@ -147,19 +147,6 @@ impl Host for HostImpl {
         }
     }
 
-    fn set_progress(&self, value: f64) {
-        use tauri::window::{ProgressBarState, ProgressBarStatus};
-        let Some(w) = self.window() else { return };
-        let state = if value < 0.0 {
-            ProgressBarState { status: Some(ProgressBarStatus::None), progress: None }
-        } else if value > 1.0 {
-            ProgressBarState { status: Some(ProgressBarStatus::Indeterminate), progress: None }
-        } else {
-            ProgressBarState { status: Some(ProgressBarStatus::Normal), progress: Some((value * 100.0).round() as u64) }
-        };
-        let _ = w.set_progress_bar(state);
-    }
-
     fn focus_window(&self) {
         if let Some(w) = self.window() {
             let _ = w.unminimize();

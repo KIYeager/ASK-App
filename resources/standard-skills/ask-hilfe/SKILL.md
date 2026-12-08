@@ -24,13 +24,13 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 - Mit «Neue Seitenleiste» (Einstellungen → Darstellung) sieht die Leiste links anders aus: oben «Angeheftet», dann «Chats» unter Heute, Gestern, Diese Woche und Älter mit Uhrzeit oder Wochentag, dann «Projekte» als farbige Karten (nur das Projekt des offenen Chats ist aufgeklappt, ein Klick öffnet die anderen), darunter «Kanäle» und «Geteilt». Linien trennen die Bereiche.
 - Mitte: der Chat. Das Eingabefeld steht in einem leeren Chat in der Mitte (mit Vorschlägen), sobald der Chat beginnt unten.
 - Rechts: die Reiter «Dateien», «Vorschau», «Docs», «Browser» und «Git» (in Chats ohne Projekt ohne «Git»). Bei schmaler Seitenleiste stehen die Reiter ohne Symbole da.
-- Unten links: der Profil-Knopf mit Menü (Name, Einstellungen, Hilfe, Updates). Fehlt etwas (nicht angemeldet, Terminal läuft nicht), steht es dort; ein Klick zeigt Details. Während eines Updates steht dort auch eine Karte mit Fortschritt oder Countdown.
+- Unten links: der Profil-Knopf mit Menü (Name, Einstellungen, Hilfe, Version). Fehlt etwas (nicht angemeldet, Terminal läuft nicht), steht es dort; ein Klick zeigt Details.
 - Die Ränder links und rechts vom Chat lassen sich mit der Maus ziehen; ein Doppelklick setzt die Standardbreite zurück. Der Chat bleibt mindestens 380 Pixel breit. Die App merkt sich die Breiten auf diesem Rechner.
 - Hell und Dunkel folgen Windows oder der Wahl in den Einstellungen.
 
 ## 3. Einstellungen
 
-**ASK kann sie für dich ändern:** Bittet die Person darum («mach den hellen Modus an», «stell das Modell auf …», «schalte Web ein»), nimmt ASK `einstellung_aendern`. Möglich sind Farbschema, Schriftgrösse, Chatbreite, Akzentfarbe, neue Seitenleiste, Tabs, Details zeigen, Senden mit, Schritte offen zeigen, Sicherungen behalten, Aufgabenliste einklappen, frühere Chats, interaktive Antworten, Lernmodus, «Vor jeder Dateiänderung fragen», «Ziel prüfen lassen», Denkaufwand, Modell, Modell und Anzahl der Subagents, Aufteilen in ASK Code, Web, Modus, Gedächtnis, Benachrichtigungen, «Im Hintergrund weiterlaufen» und «Skills von ASK kurz halten». Die Person bestätigt jede Änderung in einem Dialog; bei heiklen Änderungen (Web an, Modus «Auto», Gedächtnis an, frühere Chats an, weniger Sicherungen, Dateiänderungen ohne Rückfrage, längere Skills) steht dort, was das bedeutet. Nicht per Chat gehen Anmeldung, Adresse von ASK, Git-Konten, Updates und Beta, «Mit Windows starten», «Chats in ASK speichern», Werkzeuge aus ASK, eigene Anweisungen, Prüfmodell, Kontextgrösse und der Modus von ASK Code: Das stellt die Person selbst ein.
+**ASK kann sie für dich ändern:** Bittet die Person darum («mach den hellen Modus an», «stell das Modell auf …», «schalte Web ein»), nimmt ASK `einstellung_aendern`. Möglich sind Farbschema, Schriftgrösse, Chatbreite, Akzentfarbe, neue Seitenleiste, Tabs, Details zeigen, Senden mit, Schritte offen zeigen, Sicherungen behalten, Aufgabenliste einklappen, frühere Chats, interaktive Antworten, Lernmodus, «Vor jeder Dateiänderung fragen», «Ziel prüfen lassen», Denkaufwand, Modell, Modell und Anzahl der Subagents, Aufteilen in ASK Code, Web, Modus, Gedächtnis, Benachrichtigungen, «Im Hintergrund weiterlaufen» und «Skills von ASK kurz halten». Die Person bestätigt jede Änderung in einem Dialog; bei heiklen Änderungen (Web an, Modus «Auto», Gedächtnis an, frühere Chats an, weniger Sicherungen, Dateiänderungen ohne Rückfrage, längere Skills) steht dort, was das bedeutet. Nicht per Chat gehen Anmeldung, Adresse von ASK, Git-Konten, «Mit Windows starten», «Chats in ASK speichern», Werkzeuge aus ASK, eigene Anweisungen, Prüfmodell, Kontextgrösse und der Modus von ASK Code: Das stellt die Person selbst ein.
 
 Öffnen: Ctrl+, oder `/einstellungen` oder Profil unten links → Einstellungen. Das ist ein grosses Fenster mit Suche («Suchen») und den Bereichen links. Die Suche findet Einstellungen auch nach Stichwörtern. Ein/Aus-Einstellungen sind Schalter. Dialoge, die aus den Einstellungen kommen, kehren danach in denselben Bereich zurück.
 
@@ -58,8 +58,7 @@ Dieses Wissen beschreibt die App ASK (Windows, TF Bern) so, wie sie heute aussie
 | Benachrichtigungen | Meldungen von Windows | Schalter: Meldung, wenn ASK fertig ist oder etwas fragt und du in einem anderen Fenster bist. |
 | Skills | (Bereich) | Eigene und mitgelieferte Skills, Kataloge, «Von Link hinzufügen» (Abschnitt 10). |
 | Git-Konten | Git-Konten | Knopf «Git-Konten …»: Konten für GitHub, GitLab und andere Git-Server verbinden und trennen. |
-| Über ASK | Version … | Zeigt die Version und den Stand der Updates; Knopf «Nach Updates suchen» (nur in der installierten App). |
-| Über ASK | Beta-Versionen erhalten | Schalter: neue Funktionen früher ausprobieren, können Fehler haben. |
+| Über ASK | Version … | Zeigt die installierte Version. Neue Versionen kommen über das Unternehmensportal. |
 | Über ASK | Einführung | Knopf «Zeigen»: die kurze Tour nochmals ansehen. |
 | Über ASK | Tastenkombinationen | Knopf «Anzeigen»: alle Tastenkürzel. |
 | Über ASK | Terminal | Knopf «Terminal …»: Meldungen des Terminals, in dem ASK Befehle ausführt. |
@@ -74,7 +73,7 @@ Weitere Bereiche der Liste links: Konto und Nutzung stehen oben, darunter Darste
 - Nutzung
 - Skills, Gedächtnis, Git-Konten
 - Hilfe (F1, öffnet das Fenster «Hilfe», siehe Abschnitt 12), Tastenkombinationen, Neu in ASK (öffnet die Liste der Neuerungen im Browser)
-- Nach Updates suchen (mit Versionsnummer) und Beta-Versionen erhalten (Hinweis An oder Aus). Ohne Updates (nicht installierte App) steht dort nur «ASK <Version>».
+- «ASK <Version>» mit dem Hinweis «Updates im Unternehmensportal» (nur zur Anzeige).
 - Abmelden (oder «Anmelden …», wenn man nicht angemeldet ist)
 
 ## 5. Chat und Eingabe
@@ -146,8 +145,6 @@ Beim Tippen von `/` erscheint die Liste.
 | `/einstellungen` | Einstellungen öffnen |
 | `/hilfe` | Fenster «Hilfe» öffnen (wie F1) |
 | `/nutzung` | Nutzung: Aufträge, Token und Dateien pro Projekt |
-| `/update` | Nach einer neuen Version von ASK suchen |
-| `/beta` | Beta-Versionen erhalten ein- oder ausschalten |
 | `/neustart` | Terminal neu starten |
 | `/abmelden` | Bei ASK abmelden |
 | `/gedaechtnis` | Gedächtnis ansehen: was ASK sich über dich und deine Projekte merkt |
@@ -279,16 +276,11 @@ Die Liste steht auch unter Profil → Tastenkombinationen. Alles Anklickbare ist
 - Geplante Aufgaben (/geplant) und Wiederholungen (/loop) legt ASK nur an, wenn man darum bittet, und erst nach «Ja» im Dialog. Jeder Lauf einer geplanten Aufgabe meldet sich bei Windows beim Start und am Ende (Einstellung «Benachrichtigungen»).
 - Das alles läuft nur, solange ASK offen ist oder im Hintergrund weiterläuft: Einstellungen → «Im Hintergrund weiterlaufen». Dann schliesst das Kreuz ASK nicht, sondern ASK bleibt als Symbol unten rechts bei den ausgeblendeten Symbolen; «ASK beenden» im Menü des Symbols beendet es wirklich. Ist der Laptop aus oder ASK beendet, holt ASK ein Nachsehen beim nächsten Start nach (bis 24 Stunden später).
 
-## 11. Updates, Beta, «Neu in ASK», Version
+## 11. Neue Versionen, «Neu in ASK», Version
 
-- Die installierte App sucht 20 Sekunden nach dem Start und danach alle 6 Stunden nach einer neuen Version. Gibt es eine, fragt sie einmal «ASK x.y.z ist da. Jetzt aktualisieren?» mit der Liste der Neuerungen. Während ASK arbeitet, fragt sie nie.
-- Nach «Jetzt aktualisieren» lädt das Update im Hintergrund; man kann weiterarbeiten. Unten links zeigt eine Karte den Fortschritt, danach einen Countdown von 10 Sekunden; dann schliesst sich ASK, installiert und startet von selbst neu. «Jetzt neu starten» wartet nicht; «Später» installiert erst beim Schliessen von ASK. Chats, Ordner und Einstellungen bleiben.
-- Von Hand suchen: Profil → Nach Updates suchen, Einstellungen → Über ASK → Nach Updates suchen oder `/update`. Oder im Chat «Such nach Updates»: ASK fragt in einem Dialog und sucht dann (Werkzeug nach_updates_suchen); installiert wird nur über das Update-Fenster. Beta-Versionen schaltet nur die Person selbst ein oder aus.
-- **Beta-Versionen erhalten**: Profil → Beta-Versionen erhalten, Einstellungen → Über ASK oder `/beta`. Beta-Versionen bringen Neues früher und können Fehler haben.
-- **Neu in ASK**: Nach jedem Update erscheint einmal eine Karte mit den Neuerungen. Jederzeit: Profil → Neu in ASK.
+- **Neue Versionen** verteilt die Schule über das **Unternehmensportal** (Intune): Dort installiert man ASK, und dort kommen auch neue Versionen. ASK selbst sucht nicht nach Updates und installiert nichts; einen Beta-Kanal gibt es nicht mehr (ENTSCHEIDE E130). Fragt jemand nach einem Update, verweise aufs Unternehmensportal; bei Fragen dazu hilft die IT der Schule.
+- **Neu in ASK**: Nach jeder neuen Version erscheint einmal eine Karte mit den Neuerungen. Jederzeit: Profil → Neu in ASK.
 - **Version**: Einstellungen → Über ASK (Zeile «Version …») oder im Profilmenü.
-- Download für die Installation: https://kiyeager.github.io/ASK-Releases/ . Installer und EXE sind nicht signiert; Windows SmartScreen kann beim ersten Start warnen («Weitere Informationen», «Trotzdem ausführen»).
-- Die einzelne EXE ohne Installation meldet eine neue Version nur mit «Download öffnen».
 
 ## 12. Weiteres
 

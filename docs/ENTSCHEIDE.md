@@ -245,6 +245,8 @@ Beta: Tags wie `v0.3.0-beta.1` werden Vorabversionen. Der Schalter «Beta-Versio
 
 Die Angabe des Repositorys steht einmal in `resources/app-config.json` (`updates`); electron-builder schreibt daraus `app-update.yml` in die installierte App, die einzelne EXE setzt sie zur Laufzeit. electron-builder lädt selbst nichts hoch (`--publish never`), das macht `gh release create` im Workflow mit dem Secret `RELEASES_TOKEN` (Fine-grained Token nur für ASK-Releases). Installer und EXE bleiben unsigniert; electron-updater prüft die Signatur nur, wenn `publisherName` gesetzt ist, und die Prüfsumme aus `latest.yml` (SHA-512) schützt vor beschädigten Downloads, nicht vor einem fremden Release im Repository.
 
+**Nachtrag (E130):** Die App sucht nicht mehr selbst nach Updates; neue Versionen kommen über das Unternehmensportal. ASK-Releases bleibt, bis alle Laptops die Version aus dem Unternehmensportal haben.
+
 ## E38 Neue Version beim Merge, Beta oder Vollversion per Label
 
 Eine neue Version soll ohne eigenen Befehl entstehen, und bei jeder soll man bewusst wählen, ob sie Beta oder für alle ist. Darum hat jeder PR nach `main` genau eines der Labels `beta`, `release` oder `kein-release`; die Prüfung «Release-Art gewählt» (`release-label.yml`) ist rot, bis eines gesetzt ist, und zeigt die Version, die beim Merge entsteht. Ein Label statt eines Ankreuzfelds, weil es sich zuverlässig auslesen lässt und auch nach dem Merge am PR sichtbar bleibt; `kein-release`, damit Doku- und Test-PRs nicht jedes Mal eine Version an alle schicken.
@@ -256,6 +258,8 @@ Nummern: Eine Beta zählt auf die nächste Vollversion hin (0.2.0 → 0.2.1-beta
 Voraussetzung: Workflows dürfen auf `main` schreiben (Einstellung «Read and write permissions», bei geschütztem `main` eine Ausnahme für GitHub Actions).
 
 Dabei behoben: v0.2.0 scheiterte beim Veröffentlichen mit `no matches found for '-'` von `gh release create`. Die Argumente gingen als `@flags` an gh, und `$flags` war nach `if` nur ein Text statt einer Liste. Vermutlich hat PowerShell den Text beim Splatting nicht als Argument übergeben; nachgestellt ist das nicht. Jetzt bekommt gh eine ausdrückliche Liste `[string[]]`, und der Workflow schreibt den Aufruf ins Log.
+
+**Nachtrag (E130):** Der Schalter «Beta-Versionen erhalten» ist weg; der Ablauf mit Labels entfällt, sobald der Code ins GitLab der Schule zieht.
 
 ## E39 Python als ein Archiv, einmal entpackt
 
@@ -279,6 +283,7 @@ Jetzt gibt es nur noch die eine Frage vor dem Download. Danach zeigt ein Balken 
 
 Dass beim Test nach «Jetzt neu starten» kein Fortschrittsfenster kam, lag an der installierten 0.2.2: Das Update führt immer die alte Version aus, und die installierte noch still. Das Fenster von E39 zeigt erst ein Update aus 0.2.3-beta.2 heraus.
 
+**Nachtrag (E130):** Balken, Countdown und Update-Dialog sind mit dem Updater entfernt.
 
 ## E41 Rückfrage vor heiklen Schritten
 
@@ -1720,6 +1725,8 @@ Tests: `schedule.rs` (Nachsehen: Grenzen, fällig, verspätet, nicht in der List
 
 **Nachtrag (E122):** `github_pruefungen` heisst jetzt `git_pruefungen` und liest bei GitLab die Jobs der neuesten Pipeline (umgeformt wie Check-Runs, Log aus `/jobs/:id/trace`).
 
+**Nachtrag (E130):** Das Werkzeug `nach_updates_suchen` ist entfernt; fragt die Person nach einem Update, verweist ASK aufs Unternehmensportal.
+
 ## E121 Mods entfernt
 
 Wunsch: ASK wird produktiv an Lernende und Mitarbeitende der TF Bern verteilt. Mods (E72, E75) erlaubten zu viel: eigenes JavaScript in der Oberfläche, eigene Bereiche, Befehle und Knöpfe, Regeln vor Werkzeugen, eigene Anfragen ans Modell (`ASK.modell.fragen`) und Mods aus beliebigen öffentlichen GitHub-Repositories. Das ist ein Sicherheitsrisiko, macht den Support schwer (sieht ASK anders aus, weiss niemand, ob ein Mod schuld ist) und bringt für die Arbeit wenig. Entscheid der Person: ganz entfernen, nicht nur verstecken oder für Admins einschaltbar lassen. Code, der nicht mehr da ist, kann auch niemand wieder einschalten.
@@ -1891,3 +1898,21 @@ Wunsch: Kanäle sollen sich löschen lassen, und sie sollen in der App heissen w
 - Bei den anderen Mitgliedern verschwindet der Kanal beim nächsten Laden der Liste (alle 30 Sekunden). Ist er dort gerade offen, schliesst sich die Ansicht mit «Den Kanal «…» gibt es nicht mehr.»; das gilt auch, wenn man aus einem Kanal entfernt wurde.
 
 Tests: `groups.rs` (`kanal_loeschen`: DELETE, 403, 404, anderer Fehler), `tests/ui/groups.test.mjs` (Name «Kanäle», fremder Kanal ohne Löschen, Rückfrage mit «Nein» und «Ja», Ansicht zu, Meldung; von jemand anderem gelöscht), `tests/ui/sidebar.test.mjs` («Kanal erstellen»).
+
+## E130 Keine Updates mehr aus der App, Verteilung über das Unternehmensportal
+
+Wunsch: ASK soll produktiv an Lernende und Mitarbeitende der TF verteilt werden, über das Unternehmensportal der Schule (Intune). Der Code zieht ins interne GitLab. Die App soll sich darum nicht mehr selbst aktualisieren: Sonst sucht sie weiter in ASK-Releases auf GitHub und könnte sich selbst ersetzen, während Intune eine andere Version verteilt.
+
+Entfernt:
+- Der Updater im Kern (`updater.rs`, Feld `App::updater`, `AppOptions::update_backend`) und die Umsetzung in der Hülle (`src-tauri/src/updates.rs`, Plugin `tauri-plugin-updater`). Mit ihm `Host::set_progress` (Fortschritt in der Taskleiste), dessen einziger Aufrufer er war.
+- In der Oberfläche: Karte mit Balken und Countdown (`UpdateBar`), «Update x.y.z» unten links, der Update-Dialog (`kind: 'update'` in `AppAsk`), «Nach Updates suchen» und «Beta-Versionen erhalten» im Profil, im Menü und unter Einstellungen → Über ASK, «Automatisch nach Updates suchen» (`prefs.autoUpdate`), die Befehle `/update` und `/beta`, die Kanäle `update:*`.
+- Der Beta-Kanal: Einstellung `betaUpdates` (alte Werte in bestehenden Einstellungen stören nicht und werden ignoriert).
+- Das Werkzeug `nach_updates_suchen` (E120). Der Systemprompt sagt dem Modell, dass Updates übers Unternehmensportal kommen.
+
+Bleibt: «Neu in ASK» nach einer neuen Version (E65), die Version unter Einstellungen → Über ASK und im Profilmenü (dort mit dem Hinweis «Updates im Unternehmensportal»), das Aufräumen alter Stände der einzelnen EXE (`portable::cleanup_old_versions`).
+
+Übergang: Diese Änderung erscheint ein letztes Mal als Release über GitHub, damit bestehende Installationen sie noch automatisch bekommen und danach still bleiben. Darum bleiben in diesem Schritt `release.yml`, die Signatur der Updates (`createUpdaterArtifacts`, `plugins.updater` in `tauri.conf.json`, `updates` in `app-config.json`) und `releasesUrl`. Sie fallen in einem zweiten Schritt weg, zusammen mit den Labels für die Release-Art; die Version setzt dann ein kleines Skript. ASK-Releases auf GitHub bleibt, bis alle Laptops die Version aus dem Unternehmensportal haben.
+
+Per Chat: Es gibt keine Einstellung mehr dazu, darum auch nichts für `einstellung_aendern`.
+
+Tests: `tests/ui/update.test.mjs` (kein «Nach Updates suchen» und kein «Beta» im Profilmenü und unter «Über ASK», Version mit Hinweis aufs Unternehmensportal, `/update` und `/beta` nicht in der Liste der Befehle, Hilfe nennt das Unternehmensportal). Weggefallen: der Test zu `nach_updates_suchen` in `plantools.rs` und die Tests in `updater.rs`.
