@@ -202,12 +202,9 @@ export function install() {
   downloadFile: (rel) => call('file:download', rel),
   chatFileDiff: (snapshot, rel) => call('chat:file-diff', snapshot, rel),
   chatRevertFile: (snapshot, rel) => call('chat:revert-file', snapshot, rel),
-  updateAction: () => call('update:action'),
   onUiAsk: on('ui:ask'),
   onUiMenu: on('ui:menu'),
   uiAnswer: (id, value) => call('ui:answer', id, value),
-  updateLater: () => call('update:later'),
-  setBetaUpdates: (on, tell) => call('update:beta', on, tell),
   // Gedächtnis und eigene Skills (src/main/knowledge.js)
   memoryList: () => call('memory:list'),
   memoryAdd: (item) => call('memory:add', item),

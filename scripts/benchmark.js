@@ -86,7 +86,7 @@ function killTree(pid) {
 }
 
 async function startOnce(kind, exe, measureMemory) {
-  const env = { ...process.env, ASK_NO_UPDATES: '1' };
+  const env = { ...process.env, ASK_NO_UPDATES: '1' }; // alte Versionen aus ASK-Releases haben noch den Updater (E130)
   const argv = [];
   if (kind === 'electron') argv.push(`--remote-debugging-port=${debugPort}`);
   else env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${debugPort}`;

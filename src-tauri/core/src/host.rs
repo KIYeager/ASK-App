@@ -61,8 +61,6 @@ pub trait Host: Send + Sync + 'static {
     fn notify(&self, title: &str, body: &str, silent: bool, on_click: Box<dyn FnOnce() + Send>);
     fn window_focused(&self) -> bool;
     fn flash_frame(&self, on: bool);
-    /// Fortschritt in der Taskleiste: 0..1, 2 = unbestimmt, negativ = aus
-    fn set_progress(&self, value: f64);
     /// Fenster nach vorne holen (wiederherstellen, zeigen, fokussieren)
     fn focus_window(&self);
     /// Farbschema: system | light | dark
@@ -96,7 +94,6 @@ impl Host for NullHost {
     fn notify(&self, _t: &str, _b: &str, _s: bool, _c: Box<dyn FnOnce() + Send>) {}
     fn window_focused(&self) -> bool { true }
     fn flash_frame(&self, _on: bool) {}
-    fn set_progress(&self, _v: f64) {}
     fn focus_window(&self) {}
     fn set_theme(&self, _t: &str) {}
     fn app_version(&self) -> String { env!("CARGO_PKG_VERSION").to_string() }

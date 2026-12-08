@@ -413,16 +413,6 @@ function GithubDialog({ onClose, free }) {
   );
 }
 
-export const UPDATE_TEXT = {
-  sucht: 'Sucht nach Updates …',
-  aktuell: 'Du hast die neueste Version.',
-  verfügbar: 'Eine neue Version ist da.',
-  lädt: 'Das Update wird geladen …',
-  geladen: 'Das Update ist geladen.',
-  neustart: 'ASK startet gleich neu.',
-  fehler: 'Prüfen nicht möglich.',
-};
-
 export function Segmented({ value, options, onChange, name }) {
   return (
     <div className="segmented" role="radiogroup" aria-label={name}>

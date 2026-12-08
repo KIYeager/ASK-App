@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { api } from '../api.js';
-import { Segmented, UPDATE_TEXT, UsageView } from './Dialogs.jsx';
+import { Segmented, UsageView } from './Dialogs.jsx';
 
 export const PANES = [
   [
@@ -81,7 +81,6 @@ function NumberField({ id, label, value, min, max, step = 1000, unit = 'Token', 
 
 // Zeilen der einfachen Bereiche als Daten, damit die Suche sie findet
 function rowsOf(state, go, onVerbose, close) {
-  const u = state.update || {};
   const loggedIn = state.ask?.state === 'angemeldet';
   return [
     { pane: 'konto', title: 'ASK-Konto', text: loggedIn ? `Angemeldet als ${state.ask.user || '(unbekannt)'}` : 'Nicht angemeldet. «Anmelden» öffnet die Anmeldung von ASK in einem eigenen Fenster.',
@@ -183,12 +182,8 @@ function rowsOf(state, go, onVerbose, close) {
       control: <Toggle id="pref-skill-limit" label="Skills von ASK kurz halten" checked={state.skillLimit !== false} onChange={(v) => api().setSettings({ skillLimit: v })} /> },
     { pane: 'github', title: 'Git-Konten', text: 'GitHub, GitLab (auch das der Schule) und andere Git-Server: Projekte holen und hochladen, Branches, Pull und Merge Requests.', keywords: 'github gitlab git token repository',
       control: <button type="button" className="btn" onClick={() => go('github')}><Icon name="git" size={15} /> Git-Konten …</button> },
-    { pane: 'ueber', title: `Version ${state.version}`, text: UPDATE_TEXT[u.state] || (u.enabled ? 'ASK sucht regelmässig nach neuen Versionen.' : 'Updates gibt es nur in der installierten App.'), keywords: 'update',
-      control: u.enabled ? <button type="button" id="settings-update" className="btn" onClick={() => api().updateAction()}>Nach Updates suchen</button> : null },
-    { pane: 'ueber', title: 'Automatisch nach Updates suchen', text: 'Kurz nach dem Start und danach alle 6 Stunden. Aus: nur mit «Nach Updates suchen».', keywords: 'update automatisch prüfen',
-      control: <Toggle id="pref-auto-update" label="Automatisch nach Updates suchen" checked={state.prefs?.autoUpdate !== false} onChange={(v) => api().setPrefs({ autoUpdate: v })} /> },
-    { pane: 'ueber', title: 'Beta-Versionen erhalten', text: 'Neue Funktionen früher ausprobieren. Beta-Versionen können Fehler haben.',
-      control: <Toggle id="pref-beta" label="Beta-Versionen erhalten" checked={!!u.beta} onChange={(v) => api().setBetaUpdates(v, false)} /> },
+    // Updates verteilt die Schule über das Unternehmensportal; ASK sucht nicht selbst (ENTSCHEIDE E130)
+    { pane: 'ueber', title: `Version ${state.version}`, text: 'Neue Versionen von ASK bekommst du über das Unternehmensportal.', keywords: 'update version unternehmensportal intune neue version' },
     { pane: 'ueber', title: 'Einführung', text: 'Die kurze Tour durch ASK nochmals ansehen.', keywords: 'tour hilfe',
       control: <button type="button" id="settings-tour" className="btn" onClick={() => go('tour')}>Zeigen</button> },
     { pane: 'ueber', title: 'Tastenkombinationen', text: 'Alle Tastenkürzel auf einen Blick.', keywords: 'shortcuts tastatur',

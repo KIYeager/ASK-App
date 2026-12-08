@@ -45,7 +45,7 @@ pub struct KnowledgeCtx {
     pub changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Einstellungen der App für einstellung_aendern (ENTSCHEIDE E114); fehlt es, gibt es das Werkzeug nicht
     pub app_settings: Option<Arc<AppSettings>>,
-    /// Nachsehen, geplante Aufgaben und Updates durch ASK (plantools.rs, ENTSCHEIDE E120); fehlt es, gibt es die Werkzeuge nicht
+    /// Nachsehen und geplante Aufgaben durch ASK (plantools.rs, ENTSCHEIDE E120); fehlt es, gibt es die Werkzeuge nicht
     pub planning: Option<Arc<crate::plantools::Planning>>,
 }
 
@@ -1006,7 +1006,7 @@ mod tests {
     fn werkzeugbeschreibungen_im_openai_format() {
         let specs: Vec<Value> = knowledge_tools().iter().map(KnowledgeTool::spec).collect();
         let names: Vec<&str> = specs.iter().map(|s| s["function"]["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["merken", "vergessen", "skill_lesen", "skill_erstellen", "katalog_suchen", "katalog_hinzufuegen", "einstellung_aendern", "spaeter_nachsehen", "geplante_aufgabe", "nach_updates_suchen"]);
+        assert_eq!(names, ["merken", "vergessen", "skill_lesen", "skill_erstellen", "katalog_suchen", "katalog_hinzufuegen", "einstellung_aendern", "spaeter_nachsehen", "geplante_aufgabe"]);
         assert_eq!(specs[0]["type"], "function");
         assert_eq!(specs[0]["function"]["parameters"]["required"], json!(["text", "bereich"]));
         let keys: Vec<&String> = specs[0]["function"]["parameters"]["properties"].as_object().unwrap().keys().collect();

@@ -1,4 +1,5 @@
-//! ASK Desktop: Tauri-Hülle (Fenster, Webansichten, Dialoge, Benachrichtigungen, Updates).
+//! ASK Desktop: Tauri-Hülle (Fenster, Webansichten, Dialoge, Benachrichtigungen). Updates verteilt die Schule über
+//! das Unternehmensportal; die App aktualisiert sich nicht selbst (ENTSCHEIDE E130).
 //! Die Logik liegt in ask-core (src-tauri/core); die Oberfläche in src/renderer.
 //! Die App gibt es nur für Windows; unter Linux (Entwicklung) sind die WebView2-Teile leer.
 #![cfg_attr(not(windows), allow(dead_code, unused_imports, unused_variables))]
@@ -11,7 +12,6 @@ mod pages;
 mod platform;
 mod protocol;
 mod tray;
-mod updates;
 mod views;
 
 use ask_core::app::App;
@@ -113,7 +113,6 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("askfile", protocol::handle)
         .register_asynchronous_uri_scheme_protocol("askui", protocol::handle_ui)
         .invoke_handler(tauri::generate_handler![ipc::ipc])
@@ -187,15 +186,11 @@ fn setup(app: AppHandle) -> anyhow::Result<()> {
         anyhow::bail!("Hülle doppelt gestartet");
     }
     let host = Arc::new(host::HostImpl::new(app.clone()));
-    let cfg = ask_core::settings::app_config();
-    let owner = cfg.pointer("/updates/owner").and_then(Value::as_str).unwrap_or("");
-    let repo = cfg.pointer("/updates/repo").and_then(Value::as_str).unwrap_or("");
     let file_base = if cfg!(windows) { "http://askfile.localhost/datei/" } else { "askfile://datei/" };
     let core = App::new(ask_core::app::AppOptions {
         host,
         ask_view: Arc::new(askview::AskViewImpl),
         pages: Arc::new(pages::Pages),
-        update_backend: Arc::new(updates::TauriUpdates::new(app.clone(), owner, repo)),
         file_base: file_base.into(),
     });
     let _ = shell().core.set(core.clone());

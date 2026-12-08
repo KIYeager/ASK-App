@@ -11,7 +11,7 @@ const toggled = (set, key) => { const n = new Set(set); if (n.has(key)) n.delete
 
 // Linke Leiste: oben die Chats ohne Projekt (ENTSCHEIDE E78), darunter die Projekte (ein Projekt = ein Arbeitsordner) mit ihren Chats
 export default function Sidebar({ groups, chatId, running, runningChats = [], query, setQuery, renaming, onRenameDone, onNewChat, onOpenChat, onDeleteChat,
-  onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, update, onUpdate, onRefresh, onChatMoved, codeView = false,
+  onNewProject, onProjectMenu, onNewInProject, state, onSettings, onStatus, onOpen, onRefresh, onChatMoved, codeView = false,
   teams = [], activeTeam = null, onOpenTeam, onNewTeam, onDeleteTeam, shared = [], activeShared = null, onOpenShared, onSharedChanged, notice,
   activeSharedFolder = null, onOpenSharedFolder }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -57,7 +57,6 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
   const askOk = ask.state === 'angemeldet';
   // Menü am Profil wie in Claude: Konto, Einstellungen, Abkürzungen, Hilfe, Version
   const profileItems = () => {
-    const u = state.update || {};
     let host = state.askUrl || '';
     try { host = new URL(state.askUrl).host; } catch { /* keine Adresse */ }
     return [
@@ -74,9 +73,8 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
       { icon: 'keyboard', label: 'Tastenkombinationen', run: () => onOpen({ name: 'shortcuts' }) },
       state.releasesUrl ? { icon: 'gift', label: 'Neu in ASK', run: () => api().openLink(state.releasesUrl) } : null,
       { separator: true },
-      u.enabled ? { icon: 'reload', label: 'Nach Updates suchen', hint: `ASK ${state.version || ''}`, run: () => api().updateAction() }
-        : { icon: 'info', label: `ASK ${state.version || ''}`, enabled: false },
-      u.enabled ? { icon: 'spark', label: 'Beta-Versionen erhalten', hint: u.beta ? 'An' : 'Aus', run: () => api().setBetaUpdates(!u.beta, true) } : null,
+      // Updates kommen über das Unternehmensportal der Schule (ENTSCHEIDE E130)
+      { icon: 'info', label: `ASK ${state.version || ''}`, hint: 'Updates im Unternehmensportal', enabled: false },
       { separator: true },
       askOk ? { icon: 'logout', label: 'Abmelden', run: () => api().logout() } : { icon: 'logout', label: 'Anmelden …', run: () => onStatus('ask') },
     ];
@@ -349,14 +347,6 @@ export default function Sidebar({ groups, chatId, running, runningChats = [], qu
           : { label: 'Löschen darf nur, wer ihn erstellt hat', enabled: false },
       ]} /> : null}
       <div className="side-foot">
-        {/* Nur solange das Update noch nicht geladen wird; danach zeigt die Update-Karte den Stand */}
-        {update && update.state === 'verfügbar' ? (
-          <button type="button" id="update-pill" className="update-chip" onClick={onUpdate}
-            title={update.portable ? `ASK ${update.version} ist da (du hast ${update.current}). Klicken für den Download.` : `ASK ${update.version} ist da (du hast ${update.current}).`}>
-            <Icon name="down" size={14} />
-            <span id="update-text">{`Update ${update.version}${/-/.test(update.version) ? ' (Beta)' : ''}`}</span>
-          </button>
-        ) : null}
         {/* Terminal und Python nur, wenn etwas nicht stimmt; sonst ruhig */}
         {!termOk || state.python ? (
           <div className="side-status">

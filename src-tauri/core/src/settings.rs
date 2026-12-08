@@ -28,7 +28,6 @@ fn defaults() -> Map<String, Value> {
         "approvals": "heikel",
         "mode": "auto",
         "theme": "system",
-        "betaUpdates": false,
         "interactiveUi": true, // interaktive Antworten (E80)
         "learnMode": true, // Lernmodus mit /lernen erlaubt
         "goalJudge": true, // Ziel-Prüfer bei /goal
