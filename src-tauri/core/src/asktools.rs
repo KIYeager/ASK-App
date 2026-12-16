@@ -1,7 +1,7 @@
 //! Werkzeuge aus ASK (ENTSCHEIDE E90, Analyse in docs/WERKZEUGE_ANALYSE.md): Die App bietet dem Modell die Werkzeuge an,
 //! die ASK dem Konto auf der Webseite anbietet (Liste `/api/v1/tools/`, vom Server nach Gruppen gefiltert), und lässt
 //! sie auf dem Server von ASK laufen. Zugangsdaten (Valves, z. B. NetBox-Token) bleiben dort; die App sieht nur
-//! Parameter und Ergebnis. Flux hat sein eigenes Werkzeug `bild_erstellen` (bild.rs) und kommt hier nicht vor.
+//! Parameter und Ergebnis. Das Bildwerkzeug (Ideogram, früher Flux) hat seinen eigenen Weg `bild_erstellen` (bild.rs) und kommt hier nicht vor.
 //!
 //! Open WebUI 0.13.5 führt Server-Werkzeuge nur in einem gespeicherten Chat aus und nimmt keine Werkzeuge der App in
 //! dieselbe Anfrage (mit eigenem `tools` wirkt `tool_ids` nicht). Darum bleibt die Schleife in der App, und jeder
@@ -39,8 +39,11 @@ const MAX_DIRECT_PER_TOOL: usize = 15;
 const TIMEOUT_S: u64 = 600;
 /// Funktionen, die die App selbst anbietet
 const OWN: [&str; 1] = ["bild_erstellen"];
-/// Werkzeuge, die die App selbst anbietet (Flux: bild.rs)
-const OWN_TOOLS: [&str; 1] = ["flux_bild"];
+/// Werkzeuge, die die App selbst anbietet (Bildwerkzeug: bild.rs), erkannt an id oder Name wie dort
+fn own_tool(id: &str, name: &str) -> bool {
+    let lower = format!("{id} {name}").to_lowercase();
+    lower.contains("ideogram") || lower.contains("flux")
+}
 /// Einstellung mit Chats in ASK, die noch gelöscht werden müssen (App mitten im Aufruf beendet)
 const LEFTOVER_KEY: &str = "askToolChats";
 /// Anhalten und Löschen des kurzen Chats dürfen höchstens so lange dauern
@@ -111,7 +114,7 @@ pub fn parse_tools(data: &Value) -> Vec<AskTool> {
     let mut out = Vec::new();
     for t in list_of(data) {
         let id = str_of(&t, "id");
-        if id.is_empty() || OWN_TOOLS.contains(&id.as_str()) || t.get("is_active") == Some(&json!(false)) {
+        if id.is_empty() || own_tool(&id, &str_of(&t, "name")) || t.get("is_active") == Some(&json!(false)) {
             continue;
         }
         let name = { let n = str_of(&t, "name"); if n.is_empty() { id.clone() } else { n } };
@@ -121,7 +124,7 @@ pub fn parse_tools(data: &Value) -> Vec<AskTool> {
             .filter(|(n, _)| !n.is_empty() && !OWN.contains(&n.as_str()) && !sanitize(n).is_empty())
             .collect()).unwrap_or_default();
         if !mcp && functions.is_empty() {
-            continue; // ohne Funktion nichts aufzurufen (z. B. nur Flux)
+            continue; // ohne Funktion nichts aufzurufen (z. B. nur das Bildwerkzeug)
         }
         out.push(AskTool {
             id,

@@ -23,7 +23,7 @@
 //! * Rückfragen ohne `ctx.confirm` gelten als abgelehnt (in JS wäre das ein TypeError).
 
 use crate::askapi::{Signal, Source};
-use crate::bild::{Images, FORMATS as FLUX_FORMATS, QUALITIES as FLUX_QUALITIES};
+use crate::bild::{Images, FORMATS as IMAGE_FORMATS, QUALITIES as IMAGE_QUALITIES};
 use crate::github::{encode_uri_component, GitHub, PendingChanges};
 use crate::history;
 use crate::host::{ConfirmFn, ConfirmOptions, Confirmed};
@@ -393,7 +393,7 @@ pub struct ToolCtx {
     pub visual: Option<Arc<dyn VisualTools>>,
     pub servers: Option<Arc<Servers>>,
     pub web: Option<Arc<Web>>,
-    /// Bilder mit Flux; nur gesetzt, wenn ASK dem Konto das Werkzeug anbietet
+    /// Bilder mit dem Bildwerkzeug von ASK (Ideogram); nur gesetzt, wenn ASK dem Konto das Werkzeug anbietet
     pub images: Option<Arc<Images>>,
     /// Frühere Chats freigegeben (Schalter «Chats»)
     pub chat_memory: bool,
@@ -1579,7 +1579,7 @@ async fn bild_erstellen(ctx: &ToolCtx, a: &Value) -> Result<ToolResult> {
             "{}: {}{}\nDie Person sieht {} in der App. Ansehen kannst du {} mit view_file; zum Ändern bild_erstellen mit vorlage.",
             if one { "Bild gespeichert" } else { "Bilder gespeichert" },
             r.files.join(", "),
-            if r.text.is_empty() { String::new() } else { format!("\nFlux/ASK: {}", r.text) },
+            if r.text.is_empty() { String::new() } else { format!("\nASK: {}", r.text) },
             if one { "das Bild" } else { "die Bilder" },
             if one { "es" } else { "sie" }
         ),
@@ -1973,13 +1973,14 @@ fn build_tools() -> Vec<Tool> {
             "Listet die Server dieses Projekts mit Zustand, Adresse und den letzten Zeilen der Ausgabe.",
             json!({ "type": "object", "properties": {} }),
         ),
-        // Bilder mit Flux (src/main/bild.js): ASK führt Flux auf dem Server aus, die App speichert die Bilder
+        // Bilder mit dem Bildwerkzeug von ASK (bild.rs, heute Ideogram): ASK führt es auf dem Server aus, die App speichert die Bilder
         // im Arbeitsordner. Nur angeboten, wenn ASK dem Konto das Werkzeug anbietet (agent.js).
         tool(
             "bild_erstellen",
             "Bild erstellen",
             concat!(
-                "Erstellt oder bearbeitet Bilder mit Flux, dem Bildmodell von ASK, und speichert sie im Arbeitsordner (Standard: bilder/). ",
+                "Erstellt oder bearbeitet Bilder mit Ideogram, dem Bildmodell von ASK, und speichert sie im Arbeitsordner (Standard: bilder/). ",
+                "Neue Bilder bis 16 Megapixel; bearbeitete Bilder haben höchstens 4 Megapixel, ist die Vorlage grösser, bleibt sie und das Ergebnis kommt daneben. ",
                 "Für jedes gewünschte Bild, Foto, Zeichnung, Illustration oder Hintergrundbild. Zum Ändern eines Bildes (angehängt oder früher erstellt) ",
                 "den Pfad als vorlage angeben und in beschreibung nur die Änderung; das Ergebnis ersetzt die Vorlage, ein Anhang bleibt und das Ergebnis kommt nach bilder/. ",
                 "Diagramme und Grafiken aus Daten weiterhin mit Python. ",
@@ -1992,8 +1993,8 @@ fn build_tools() -> Vec<Tool> {
                     "beschreibung": { "type": "string", "description": "Neues Bild: was es zeigen soll, in den Worten und der Sprache der Person, mit allen Details. Bearbeiten: nur die Änderung, z. B. «mach den Himmel stürmisch»." },
                     "vorlage": { "type": "string", "description": "Nur zum Bearbeiten: Pfad des Bildes im Arbeitsordner, z. B. ein Anhang oder ein früher erstelltes Bild" },
                     "datei": { "type": "string", "description": "Optional: speichern unter diesem Pfad, z. B. «plakat/titelbild.png». Sonst neue Bilder unter bilder/ mit Namen aus der Beschreibung." },
-                    "format": { "type": "string", "enum": FLUX_FORMATS, "description": "quadrat (1:1), hochformat (2:3), querformat (3:2), breitbild (16:9), handy (9:16), panorama (21:9). Beim Bearbeiten leer: Form bleibt." },
-                    "qualitaet": { "type": "string", "enum": FLUX_QUALITIES, "description": "schnell (Entwurf), hoch (Standard), maximal (beste Details, langsamer)" },
+                    "format": { "type": "string", "enum": IMAGE_FORMATS, "description": "quadrat (1:1), hochformat (2:3), querformat (3:2), breitbild (16:9), handy (9:16), panorama (sehr breit), klassisch (4:3), klassisch_hoch (3:4). Beim Bearbeiten leer: Form bleibt." },
+                    "qualitaet": { "type": "string", "enum": IMAGE_QUALITIES, "description": "schnell (Entwurf), hoch (Standard), maximal (beste Details, langsamer)" },
                     "stil": { "type": "string", "description": "Optional: foto, comic, aquarell, oel, pixel, bausteine, skizze, render. Leer, wenn die Beschreibung den Stil schon nennt." },
                     "anzahl": { "type": "integer", "description": "Verschiedene Bilder, 1 bis 4 (Standard 1)" },
                     "referenzen": { "type": "string", "description": concat!(

@@ -1,4 +1,4 @@
-# Baut den Installer ohne Signatur, installiert ASK auf dem Runner zweimal (neu, dann als Update) und nimmt
+# Baut den Installer ohne Signatur (Artefakt «installer»), installiert ASK auf dem Runner zweimal (neu, dann als Update) und nimmt
 # dabei Bildschirmfotos auf (ENTSCHEIDE E64). Die Bilder liegen als Artefakt «installer-bilder» bereit; drei
 # davon stehen zusätzlich als Base64 im Protokoll (Zeilen mit «BILD»), damit man sie ohne Download prüfen kann.
 name: Installer-Vorschau
@@ -58,6 +58,13 @@ jobs:
 
       - name: Installer bauen (ohne Signatur)
         run: npm run dist
+
+      # Der Installer selbst, z. B. zum Verpacken fürs Unternehmensportal (.intunewin)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: ${{ env.ASK_BUILD_DIR }}\dist\ASK-Setup-*.exe
+          if-no-files-found: error
 
       - name: Installieren und fotografieren
         shell: pwsh

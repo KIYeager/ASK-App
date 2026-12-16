@@ -178,6 +178,31 @@ pub fn image_url(folder: &Path, path: &str, resize: Option<&ResizeFn>) -> Option
 
 /// Verkleinern mit dem Crate `image` (PNG und JPEG); `None`, wenn nicht nötig oder nicht möglich.
 pub fn native_resize(data: &[u8], ext: &str) -> Option<Resized> {
+    resize_with(data, ext, |w, h| w.max(h) > MAX_IMAGE_SIDE, |w, h| {
+        let side = f64::from(MAX_IMAGE_SIDE);
+        if w >= h {
+            (MAX_IMAGE_SIDE, ((f64::from(h) * side / f64::from(w)).round() as u32).max(1))
+        } else {
+            (((f64::from(w) * side / f64::from(h)).round() as u32).max(1), MAX_IMAGE_SIDE)
+        }
+    })
+}
+
+/// Verkleinern auf höchstens `max_pixels` Bildpunkte, Seitenverhältnis bleibt (z. B. Vorlagen zum Bearbeiten)
+pub fn resize_to_pixels(data: &[u8], ext: &str, max_pixels: u64) -> Option<Resized> {
+    resize_with(data, ext, |w, h| u64::from(w) * u64::from(h) > max_pixels, |w, h| {
+        let scale = (max_pixels as f64 / (f64::from(w) * f64::from(h))).sqrt();
+        let fit = |v: u32| ((f64::from(v) * scale).floor() as u32).max(1);
+        (fit(w), fit(h))
+    })
+}
+
+/// Breite und Höhe eines Bildes, ohne es ganz zu lesen
+pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
+fn resize_with(data: &[u8], ext: &str, too_big: impl Fn(u32, u32) -> bool, target: impl Fn(u32, u32) -> (u32, u32)) -> Option<Resized> {
     use image::codecs::jpeg::JpegEncoder;
     use image::imageops::FilterType;
     use image::{ExtendedColorType, ImageEncoder, ImageFormat};
@@ -187,15 +212,10 @@ pub fn native_resize(data: &[u8], ext: &str) -> Option<Resized> {
     }
     let img = image::load_from_memory(data).ok()?; // leer oder nicht lesbar
     let (width, height) = (img.width(), img.height());
-    if width == 0 || height == 0 || width.max(height) <= MAX_IMAGE_SIDE {
+    if width == 0 || height == 0 || !too_big(width, height) {
         return None;
     }
-    let side = f64::from(MAX_IMAGE_SIDE);
-    let (new_w, new_h) = if width >= height {
-        (MAX_IMAGE_SIDE, ((f64::from(height) * side / f64::from(width)).round() as u32).max(1))
-    } else {
-        (((f64::from(width) * side / f64::from(height)).round() as u32).max(1), MAX_IMAGE_SIDE)
-    };
+    let (new_w, new_h) = target(width, height);
     let scaled = img.resize_exact(new_w, new_h, FilterType::Lanczos3);
     let mut out = Cursor::new(Vec::new());
     if ext == ".png" {

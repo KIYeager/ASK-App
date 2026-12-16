@@ -1,9 +1,10 @@
-//! Bilder mit Flux (ENTSCHEIDE E31). Flux ist in ASK ein Server-Werkzeug («Flux Bild», Funktion
-//! bild_erstellen). Die App kann es nicht selbst ausführen: Sie schickt ASK eine eigene, kurze Anfrage
+//! Bilder mit dem Bildwerkzeug von ASK (ENTSCHEIDE E31, E131). Heute ist das «Ideogram Bild» (vorher
+//! «Flux Bild»), ein Server-Werkzeug in ASK. Die App kann es nicht selbst ausführen: Sie schickt ASK eine eigene, kurze Anfrage
 //! mit tool_ids, so wie die ASK-Webseite, und holt danach die Bilder ab. Getrennt vom normalen Chat,
 //! weil sich die Werkzeuge der App und die Server-Werkzeuge in einer Anfrage in die Quere kommen.
 //!
-//! Beim Bau liess sich Flux nicht ausprobieren (nur im Beta-Arbeitsbereich). Deshalb fragt die App wie
+//! Die App liest Name und Parameter des Werkzeugs aus ASK und schickt nur Argumente, die das Werkzeug
+//! kennt (E131). Beim Bau liess sich das Werkzeug nicht ausprobieren. Deshalb fragt die App wie
 //! die Webseite in einem vorübergehenden Chat in ASK an (dort legt ASK die Dateien ab, die das Werkzeug
 //! meldet) und sucht die Bilder an allen üblichen Stellen: im gestreamten Ergebnis, in den Dateien der
 //! Antwort, als Bild-Link oder eingebettet im Text. Der vorübergehende Chat wird danach gelöscht.
@@ -12,9 +13,9 @@
 //!
 //! Portiert aus src/main/bild.js. Öffentliche Schnittstelle:
 //! - `Images::new(ask, get_model)` mit `with_client` (für Bilder auf anderen Servern, JS `fetchImpl`),
-//!   `with_allow_local`, `with_resize` (Standard `attachments::native_resize`), `with_poll_ms`
+//!   `with_allow_local`, `with_resize` (Standard: Vorlage auf 4 MP verkleinern), `with_poll_ms`
 //! - `available`, `discover`, `forget`, `origin`, `create(root, args, CreateOptions) -> CreateResult`
-//! - freie Funktionen `flux_arguments`, `find_image_refs`, `image_type`, `save_names`, `plain_text`, `slug`
+//! - freie Funktionen `flux_arguments`, `tool_arguments`, `find_image_refs`, `image_type`, `save_names`, `plain_text`, `slug`
 //! - Konstanten `FUNCTION`, `FORMATS`, `QUALITIES`
 //!
 //! Unterschiede zu JS: `AbortController` ist ein `Signal` (`CancellationToken`); die Anfragen an ASK laufen
@@ -23,7 +24,7 @@
 #![allow(clippy::regex_creation_in_loops)] // `re!` legt jeden Ausdruck nur einmal an (OnceLock)
 
 use crate::askapi::{AskError, AskSession, RequestOptions, Signal, SseParser, Utf8Stream};
-use crate::attachments::{image_url, native_resize, Resized};
+use crate::attachments::{image_size, image_url, resize_to_pixels, Resized};
 use crate::util::{js_string, take_chars, truthy};
 use crate::web::{check_url, decode_entities};
 use anyhow::{anyhow, bail, Result};
@@ -45,25 +46,32 @@ macro_rules! re {
 }
 
 pub const FUNCTION: &str = "bild_erstellen";
-pub const FORMATS: [&str; 6] = ["quadrat", "hochformat", "querformat", "breitbild", "handy", "panorama"];
+pub const FORMATS: [&str; 8] = ["quadrat", "hochformat", "querformat", "breitbild", "handy", "panorama", "klassisch", "klassisch_hoch"];
 pub const QUALITIES: [&str; 3] = ["schnell", "hoch", "maximal"];
 const MAX_IMAGES: usize = 8;
-const MAX_BYTES: usize = 40 * 1024 * 1024;
+/// Neue Bilder bis 16 MP: als PNG bis gut 50 MB
+const MAX_BYTES: usize = 100 * 1024 * 1024;
+/// Das Werkzeug bearbeitet mit 4 MP; grössere Vorlagen verkleinert die App vorher
+pub const EDIT_PIXELS: u64 = 4 * 1024 * 1024;
 const TIME_LIMIT_MS: u64 = 5 * 60 * 1000;
 const POLL_MS: u64 = 1500;
 /// Bild da, Antworttext noch nicht: so lange höchstens noch warten
 const AFTER_IMAGE_MS: i64 = 20000;
 const TEMPLATE_TYPES: [&str; 5] = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 
-const SYSTEM: &str = "Du erstellst Bilder für die App ASK Desktop. Rufe das Werkzeug bild_erstellen genau einmal auf, \
+const SYSTEM: &str = "Du erstellst Bilder für die App ASK Desktop. Rufe das Bildwerkzeug genau einmal auf, \
 mit genau den Argumenten aus der Nachricht, ohne etwas wegzulassen oder hinzuzufügen. \
 Gib danach das Ergebnis des Werkzeugs weiter, mit allen Bild-Links, und schreib höchstens einen kurzen Satz dazu.";
 
-/// Das Flux-Werkzeug in ASK
+/// Das Bildwerkzeug in ASK (Ideogram, früher Flux)
 #[derive(Clone, Debug, PartialEq)]
-pub struct FluxTool {
+pub struct ImageTool {
     pub id: String,
     pub name: String,
+    /// Name der Funktion in ASK (bisher immer `bild_erstellen`)
+    pub function: String,
+    /// `parameters.properties` der Funktion; `Null`, wenn ASK sie nicht nennt
+    pub params: Value,
 }
 
 // ---------- Argumente ----------
@@ -93,7 +101,7 @@ fn is_true(v: Option<&Value>) -> bool {
     matches!(v, Some(Value::Bool(true))) || matches!(v, Some(Value::String(s)) if s == "true")
 }
 
-/// Argumente für das Flux-Werkzeug: nur, was gesetzt ist, unbekannte Werte fallen weg
+/// Argumente für das Bildwerkzeug: nur, was gesetzt ist, unbekannte Werte fallen weg
 pub fn flux_arguments(a: &Value, editing: bool) -> Value {
     let mut out = Map::new();
     out.insert("beschreibung".into(), json!(text_of(a.get("beschreibung")).trim()));
@@ -129,6 +137,75 @@ pub fn flux_arguments(a: &Value, editing: bool) -> Value {
     }
     if is_true(a.get("verwandeln")) {
         out.insert("verwandeln".into(), json!(true));
+    }
+    Value::Object(out)
+}
+
+/// Werte der App und wie sie andere Werkzeuge nennen könnten (Ideogram: Seitenverhältnis, Tempo)
+fn aliases(key: &str, value: &str) -> &'static [&'static str] {
+    match (key, value) {
+        ("format", "quadrat") => &["1:1"],
+        ("format", "hochformat") => &["2:3", "3:4"],
+        ("format", "querformat") => &["3:2", "4:3"],
+        ("format", "breitbild") => &["16:9", "16:10"],
+        ("format", "handy") => &["9:16", "10:16"],
+        ("format", "panorama") => &["21:9", "3:1", "16:9"],
+        ("format", "klassisch") => &["4:3", "3:2"],
+        ("format", "klassisch_hoch") => &["3:4", "2:3"],
+        ("qualitaet", "schnell") => &["turbo", "fast", "schnell"],
+        ("qualitaet", "hoch") => &["default", "standard", "balanced", "hoch"],
+        ("qualitaet", "maximal") => &["quality", "maximal", "hoch"],
+        _ => &[],
+    }
+}
+
+/// Namen, unter denen ein Werkzeug denselben Parameter führen könnte
+fn key_aliases(key: &str) -> &'static [&'static str] {
+    match key {
+        "beschreibung" => &["prompt", "beschreibung"],
+        "format" => &["seitenverhaeltnis", "aspect_ratio", "format"],
+        "qualitaet" => &["rendering_speed", "tempo", "qualitaet"],
+        "anzahl" => &["num_images", "anzahl"],
+        _ => &[],
+    }
+}
+
+/// «16:9», «16x9» und «ASPECT_16_9» gelten als gleich
+fn same_value(a: &str, b: &str) -> bool {
+    let digits = |s: &str| -> String { re!(r"\d+").find_iter(s).map(|m| m.as_str()).collect::<Vec<_>>().join(":") };
+    let (da, db) = (digits(a), digits(b));
+    if !da.is_empty() && da.contains(':') { da == db } else { a.eq_ignore_ascii_case(b) }
+}
+
+/// Argumente passend zum Werkzeug in ASK: Kennt ASK die Parameter, gehen nur bekannte Namen und erlaubte Werte
+/// mit (mit Umbenennen, z. B. format «breitbild» → «16:9»). Sonst bleiben die Argumente der App, wie sie sind.
+pub fn tool_arguments(args: &Value, params: &Value) -> Value {
+    let (Some(props), Some(given)) = (params.as_object(), args.as_object()) else { return args.clone() };
+    if props.is_empty() {
+        return args.clone();
+    }
+    let mut out = Map::new();
+    for (key, value) in given {
+        let name = if props.contains_key(key) {
+            key.as_str()
+        } else {
+            match key_aliases(key).iter().find(|k| props.contains_key(**k)) {
+                Some(k) => k,
+                None => continue, // kennt das Werkzeug nicht
+            }
+        };
+        let allowed: Vec<String> = props[name].get("enum").and_then(Value::as_array).map(|a| a.iter().map(js_string).collect()).unwrap_or_default();
+        let value = match value {
+            Value::String(v) if !allowed.is_empty() => {
+                let wanted = std::iter::once(v.as_str()).chain(aliases(key, v).iter().copied());
+                match wanted.into_iter().find_map(|w| allowed.iter().find(|a| same_value(a, w))) {
+                    Some(a) => json!(a),
+                    None => continue, // Wert gibt es dort nicht: Standard des Werkzeugs
+                }
+            }
+            other => other.clone(),
+        };
+        out.insert(name.to_string(), value);
     }
     Value::Object(out)
 }
@@ -390,7 +467,8 @@ fn same_type(a: &str, b: &str) -> bool {
 /// - beim Bearbeiten ersetzt das Ergebnis die Vorlage, ausser sie ist ein Anhang unter .ask
 ///   (dann kommt es nach bilder/) oder das Format ändert sich (dann daneben)
 /// - sonst unter bilder/ mit einem Namen aus der Beschreibung, ohne Bestehendes zu überschreiben
-pub fn save_names(root: &Path, datei: &str, beschreibung: &str, vorlage: &str, exts: &[&str]) -> Result<Vec<String>> {
+/// - `keep`: die Vorlage nicht ersetzen, sondern daneben speichern (Ergebnis kleiner als die Vorlage)
+pub fn save_names(root: &Path, datei: &str, beschreibung: &str, vorlage: &str, exts: &[&str], keep: bool) -> Result<Vec<String>> {
     let mut dir = "bilder".to_string();
     let stem;
     let mut given = String::new(); // Endung der gewünschten Datei, wenn sie zum Bild passt
@@ -411,7 +489,7 @@ pub fn save_names(root: &Path, datei: &str, beschreibung: &str, vorlage: &str, e
         let name = posix_base(&target);
         given = posix_ext(name);
         stem = if !given.is_empty() && name != given { name[..name.len() - given.len()].to_string() } else { name.to_string() };
-        replace = exts.len() == 1 && (!datei.trim().is_empty() || same_type(&given, exts[0]));
+        replace = exts.len() == 1 && (!datei.trim().is_empty() || (same_type(&given, exts[0]) && !keep));
     } else if !vorlage.is_empty() {
         let name = posix_base(vorlage);
         let ext = posix_ext(name);
@@ -482,7 +560,7 @@ impl Drop for AbortOnDrop {
 
 // ---------- Ablaufprotokoll ----------
 
-/// Ablauf einer Anfrage, für `.ask/arbeit/<Chat>/flux-….json`, wenn kein Bild kam
+/// Ablauf einer Anfrage, für `.ask/arbeit/<Chat>/bild-….json`, wenn kein Bild kam
 struct Trace {
     zeit: String,
     werkzeug: Value,
@@ -578,8 +656,8 @@ pub struct Images {
     allow_local: bool,
     resize: Option<ResizeImageFn>,
     poll_ms: u64,
-    /// { id, name } des Flux-Werkzeugs in ASK
-    tool: Mutex<Option<FluxTool>>,
+    /// { id, name } des Bildwerkzeugs in ASK
+    tool: Mutex<Option<ImageTool>>,
 }
 
 impl Images {
@@ -590,7 +668,7 @@ impl Images {
             get_model,
             client: reqwest::Client::new(),
             allow_local: false,
-            resize: Some(Arc::new(native_resize)),
+            resize: Some(Arc::new(|data: &[u8], ext: &str| resize_to_pixels(data, ext, EDIT_PIXELS))),
             poll_ms: POLL_MS,
             tool: Mutex::new(None),
         }
@@ -621,18 +699,18 @@ impl Images {
         self.tool.lock().is_some()
     }
 
-    pub fn tool(&self) -> Option<FluxTool> {
+    pub fn tool(&self) -> Option<ImageTool> {
         self.tool.lock().clone()
     }
 
-    /// Bietet ASK diesem Konto das Flux-Werkzeug an? Sucht in den Werkzeugen nach bild_erstellen.
-    pub async fn discover(&self) -> Option<FluxTool> {
+    /// Bietet ASK diesem Konto das Bildwerkzeug an? Sucht nach bild_erstellen, sonst nach Ideogram oder Flux.
+    pub async fn discover(&self) -> Option<ImageTool> {
         let found = self.find_tool().await.ok().flatten();
         *self.tool.lock() = found.clone();
         found
     }
 
-    async fn find_tool(&self) -> Result<Option<FluxTool>> {
+    async fn find_tool(&self) -> Result<Option<ImageTool>> {
         let res = self.ask.raw("/api/v1/tools/", RequestOptions::default()).await?;
         if !res.status().is_success() {
             bail!("HTTP {}", res.status().as_u16());
@@ -647,21 +725,27 @@ impl Images {
                 .and_then(|v| v.as_array().cloned())
                 .unwrap_or_default(),
         };
-        let by_spec = list.iter().find(|t| {
-            t.get("specs").and_then(Value::as_array).is_some_and(|s| s.iter().any(|x| x.get("name").and_then(Value::as_str) == Some(FUNCTION)))
-        });
-        let by_name = || {
-            list.iter().find(|t| {
-                !t.get("specs").is_some_and(Value::is_array) && {
-                    let (id, name) = (t.get("id").map(js_or_undefined), t.get("name").map(js_or_undefined));
-                    re!(r"(?i)flux").is_match(&format!("{} {}", id.unwrap_or_else(|| "undefined".into()), name.unwrap_or_else(|| "undefined".into())))
-                }
-            })
+        let spec_of = |t: &Value, name: Option<&str>| -> Option<Value> {
+            let specs = t.get("specs").and_then(Value::as_array)?;
+            specs.iter().find(|x| name.is_none_or(|n| x.get("name").and_then(Value::as_str) == Some(n))).cloned()
         };
-        Ok(by_spec.or_else(by_name).map(|t| {
+        let by_spec = list.iter().find_map(|t| spec_of(t, Some(FUNCTION)).map(|s| (t, Some(s))));
+        let by_name = || {
+            let named = |t: &&Value| {
+                let (id, name) = (t.get("id").map(js_or_undefined), t.get("name").map(js_or_undefined));
+                re!(r"(?i)ideogram|flux").is_match(&format!("{} {}", id.unwrap_or_else(|| "undefined".into()), name.unwrap_or_else(|| "undefined".into())))
+            };
+            // mit Funktion vor ohne (ältere ASK nennen keine specs)
+            list.iter().filter(named).find_map(|t| spec_of(t, None).map(|s| (t, Some(s))))
+                .or_else(|| list.iter().filter(named).find(|t| !t.get("specs").is_some_and(Value::is_array)).map(|t| (t, None)))
+        };
+        Ok(by_spec.or_else(by_name).map(|(t, spec)| {
             let id = js_string(t.get("id").unwrap_or(&Value::Null));
             let name = t.get("name").filter(|n| truthy(n)).map(js_string).unwrap_or_else(|| id.clone());
-            FluxTool { id, name }
+            let spec = spec.unwrap_or(Value::Null);
+            let function = spec.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(FUNCTION).to_string();
+            let params = spec.pointer("/parameters/properties").cloned().unwrap_or(Value::Null);
+            ImageTool { id, name, function, params }
         }))
     }
 
@@ -747,7 +831,7 @@ impl Images {
             self.discover().await;
         }
         let Some(tool) = self.tool() else {
-            bail!("Flux ist in ASK für dein Konto nicht freigegeben, Bilder lassen sich darum nicht erstellen.");
+            bail!("Das Bildwerkzeug (Ideogram) ist in ASK für dein Konto nicht freigegeben, Bilder lassen sich darum nicht erstellen.");
         };
         let model = (self.get_model)();
         if model.is_empty() {
@@ -760,10 +844,11 @@ impl Images {
         let template = if !vorlage.trim().is_empty() { Some(self.template(root, &js_string(&args["vorlage"]))?) } else { None };
         let datei = text_of(args.get("datei"));
         if !datei.trim().is_empty() {
-            inside(root, &js_string(&args["datei"]))?; // falscher Pfad: melden, bevor Flux arbeitet
+            inside(root, &js_string(&args["datei"]))?; // falscher Pfad: melden, bevor das Werkzeug arbeitet
         }
         let flux = flux_arguments(args, template.is_some());
-        let text = format!("Rufe {FUNCTION} mit genau diesen Argumenten auf:\n{}", serde_json::to_string_pretty(&flux)?)
+        let sent = tool_arguments(&flux, &tool.params);
+        let text = format!("Rufe {} mit genau diesen Argumenten auf:\n{}", tool.function, serde_json::to_string_pretty(&sent)?)
             + if template.is_some() { "\n\nDas Bild zum Bearbeiten ist dieser Nachricht angehängt." } else { "" };
 
         let controller = match &opts.signal {
@@ -776,7 +861,7 @@ impl Images {
             c2.cancel();
         }));
         let started = crate::util::now_ms();
-        let status = Arc::new(Mutex::new("Flux erstellt das Bild".to_string()));
+        let status = Arc::new(Mutex::new("ASK erstellt das Bild".to_string()));
         let progress = {
             let (status, on) = (status.clone(), opts.on_progress.clone());
             move || {
@@ -800,7 +885,7 @@ impl Images {
         let mut trace = Trace {
             zeit: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             werkzeug: json!({ "id": tool.id, "name": tool.name }),
-            argumente: flux.clone(),
+            argumente: sent.clone(),
             ablauf: Vec::new(),
             strom: None,
             antwort: None,
@@ -815,7 +900,7 @@ impl Images {
         drop(_limit);
         let result = result.map_err(|err| {
             if controller.is_cancelled() && !opts.signal.as_ref().is_some_and(Signal::is_cancelled) {
-                anyhow!("Flux hat nach {} Minuten kein Bild geliefert.", TIME_LIMIT_MS / 60000)
+                anyhow!("Das Bildwerkzeug hat nach {} Minuten kein Bild geliefert.", TIME_LIMIT_MS / 60000)
             } else {
                 err
             }
@@ -843,7 +928,7 @@ impl Images {
         &self,
         root: &Path,
         args: &Value,
-        tool: &FluxTool,
+        tool: &ImageTool,
         model: &str,
         text: &str,
         flux: &Value,
@@ -914,7 +999,7 @@ impl Images {
             let saved = self.keep_trace(root, chat, trace, &content);
             let said = plain_text(&content);
             let reason = if tool_call {
-                "ASK hat Flux nicht selbst ausgeführt, sondern den Aufruf zurückgegeben.".to_string()
+                "ASK hat das Bildwerkzeug nicht selbst ausgeführt, sondern den Aufruf zurückgegeben.".to_string()
             } else if !error.is_empty() {
                 format!("ASK meldet: {error}")
             } else {
@@ -927,12 +1012,22 @@ impl Images {
             );
         }
         let exts: Vec<&str> = images.iter().map(|i| i.1).collect();
+        // Bearbeiten liefert höchstens 4 MP: eine grössere Vorlage nicht damit überschreiben (E131)
+        let keep = template.is_some_and(|t| {
+            let pixels = |d: &[u8]| image_size(d).map(|(w, h)| u64::from(w) * u64::from(h));
+            let original = std::fs::read(root.join(t.path.split('/').collect::<PathBuf>())).ok();
+            match (original.as_deref().and_then(pixels), images.first().and_then(|i| pixels(&i.0))) {
+                (Some(before), Some(after)) => after < before,
+                _ => false,
+            }
+        });
         let names = save_names(
             root,
             &datei_of(args),
             &js_string(&flux["beschreibung"]),
             template.map(|t| t.path.as_str()).unwrap_or(""),
             &exts,
+            keep,
         )?;
         for (rel, (data, _)) in names.iter().zip(&images) {
             let full = root.join(rel.split('/').collect::<PathBuf>());
@@ -953,7 +1048,7 @@ impl Images {
     #[allow(clippy::too_many_arguments)]
     async fn request(
         &self,
-        tool: &FluxTool,
+        tool: &ImageTool,
         model: &str,
         text: &str,
         template: Option<&Template>,
@@ -1016,7 +1111,7 @@ impl Images {
             };
             return Ok(Run {
                 content: text_of(message.get("content")),
-                tool_call: has_flux_call(&message),
+                tool_call: has_tool_call(&message),
                 error,
                 ..Default::default()
             });
@@ -1124,7 +1219,7 @@ impl Images {
             bail!("HTTP {}", res.status().as_u16());
         }
         if res.content_length().unwrap_or(0) as usize > MAX_BYTES {
-            bail!("grösser als 40 MB");
+            bail!("grösser als 100 MB");
         }
         let mut data = Vec::new();
         let mut stream = res.bytes_stream();
@@ -1136,7 +1231,7 @@ impl Images {
             let Some(chunk) = next else { break };
             data.extend_from_slice(&chunk.map_err(|e| anyhow!("{e}"))?);
             if data.len() > MAX_BYTES {
-                bail!("grösser als 40 MB");
+                bail!("grösser als 100 MB");
             }
         }
         Ok(data)
@@ -1144,7 +1239,7 @@ impl Images {
 
     /// Antwort von ASK zum Nachsehen, wenn kein Bild kam (unter .ask/arbeit, mit dem Chat gelöscht)
     fn keep_trace(&self, root: &Path, chat: &str, trace: &Trace, content: &str) -> String {
-        let rel = format!(".ask/arbeit/{chat}/flux-{}.json", base36(crate::util::now_ms().max(0) as u64));
+        let rel = format!(".ask/arbeit/{chat}/bild-{}.json", base36(crate::util::now_ms().max(0) as u64));
         let full = root.join(rel.split('/').collect::<PathBuf>());
         let write = || -> std::io::Result<()> {
             if let Some(dir) = full.parent() {
@@ -1172,11 +1267,12 @@ fn enc(s: &str) -> String {
     crate::github::encode_uri_component(s)
 }
 
-fn has_flux_call(message: &Value) -> bool {
+/// Hat ASK einen Werkzeugaufruf zurückgegeben, statt ihn selbst auszuführen?
+fn has_tool_call(message: &Value) -> bool {
     message
         .get("tool_calls")
         .and_then(Value::as_array)
-        .is_some_and(|calls| calls.iter().any(|c| c.pointer("/function/name").and_then(Value::as_str) == Some(FUNCTION)))
+        .is_some_and(|calls| calls.iter().any(|c| c.pointer("/function/name").and_then(Value::as_str).is_some_and(|n| !n.is_empty())))
 }
 
 /// Ein Stück der gestreamten Antwort
@@ -1191,7 +1287,7 @@ fn handle_chunk(chunk: &Value, st: &mut Run, found: &mut Found, origin: &str, tr
         if let Some(Value::String(s)) = d.get("content") {
             st.content.push_str(s);
         }
-        if has_flux_call(d) {
+        if has_tool_call(d) {
             st.tool_call = true;
         }
     }
@@ -1326,7 +1422,7 @@ mod tests {
         let root = dir.path();
         std::fs::create_dir(root.join("bilder")).unwrap();
         std::fs::write(root.join("bilder").join("fuchs-im-schnee.png"), "alt").unwrap();
-        let names = |datei: &str, beschreibung: &str, vorlage: &str, exts: &[&str]| save_names(root, datei, beschreibung, vorlage, exts).unwrap();
+        let names = |datei: &str, beschreibung: &str, vorlage: &str, exts: &[&str]| save_names(root, datei, beschreibung, vorlage, exts, false).unwrap();
         assert_eq!(names("", "Fuchs im Schnee!", "", &[".png"]), ["bilder/fuchs-im-schnee-2.png"]);
         assert_eq!(names("", "Grüsse über Bern", "", &[".png", ".jpg"]), ["bilder/gruesse-ueber-bern-1.png", "bilder/gruesse-ueber-bern-2.jpg"]);
         assert_eq!(names("bilder/fuchs-im-schnee.png", "", "", &[".png"]), ["bilder/fuchs-im-schnee.png"]);
@@ -1335,15 +1431,47 @@ mod tests {
         assert_eq!(names("", "", "fotos/klasse.jpeg", &[".jpg"]), ["fotos/klasse.jpeg"]);
         assert_eq!(names("", "", "fotos/klasse.jpeg", &[".png"]), ["fotos/klasse.png"]);
         assert_eq!(names("", "", ".ask/anhaenge/c1/Mein Foto.png", &[".png"]), ["bilder/mein-foto.png"]);
-        let err = save_names(root, "../draussen.png", "", "", &[".png"]).unwrap_err().to_string();
+        // Vorlage grösser als das Ergebnis: daneben speichern statt ersetzen
+        assert_eq!(save_names(root, "", "", "bilder/fuchs-im-schnee.png", &[".png"], true).unwrap(), ["bilder/fuchs-im-schnee-2.png"]);
+        let err = save_names(root, "../draussen.png", "", "", &[".png"], false).unwrap_err().to_string();
         assert!(err.contains("nicht im Arbeitsordner"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn ideogram_mit_eigenen_parametern_finden() {
+        let list = json!([{ "id": "ideogram_bild", "name": "Ideogram Bild", "specs": [{ "name": "ideogram_bild", "parameters": { "properties": {
+            "prompt": { "type": "string" }, "aspect_ratio": { "type": "string", "enum": ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4"] }
+        } } }] }]);
+        let (ask, _s) = fake_ask(move |req| (req.path == "/api/v1/tools/").then(|| Resp::json(200, &list))).await;
+        let tool = images(ask).discover().await.expect("Werkzeug");
+        assert_eq!((tool.id.as_str(), tool.name.as_str(), tool.function.as_str()), ("ideogram_bild", "Ideogram Bild", "ideogram_bild"));
+        assert_eq!(tool.params["aspect_ratio"]["enum"][1], json!("16:9"));
+    }
+
+    #[test]
+    fn argumente_passend_zum_werkzeug() {
+        let args = json!({ "beschreibung": "Fuchs", "format": "breitbild", "qualitaet": "maximal", "stil": "foto" });
+        // ohne Parameter von ASK: unverändert
+        assert_eq!(tool_arguments(&args, &Value::Null), args);
+        // gleiche Namen, andere Werte: Format über das Seitenverhältnis, Unbekanntes fällt weg
+        let params = json!({ "beschreibung": {}, "format": { "enum": ["1:1", "16:9", "ASPECT_3_1"] }, "stil": {} });
+        assert_eq!(tool_arguments(&args, &params), json!({ "beschreibung": "Fuchs", "format": "16:9", "stil": "foto" }));
+        assert_eq!(tool_arguments(&json!({ "format": "panorama" }), &params), json!({ "format": "ASPECT_3_1" }));
+        // andere Namen
+        let params = json!({ "prompt": {}, "aspect_ratio": { "enum": ["4x3", "3x4"] }, "rendering_speed": { "enum": ["TURBO", "DEFAULT", "QUALITY"] } });
+        assert_eq!(
+            tool_arguments(&json!({ "beschreibung": "Fuchs", "format": "klassisch", "qualitaet": "maximal" }), &params),
+            json!({ "prompt": "Fuchs", "aspect_ratio": "4x3", "rendering_speed": "QUALITY" })
+        );
+        // Wert gibt es nicht: Standard des Werkzeugs
+        assert_eq!(tool_arguments(&json!({ "format": "handy" }), &params), json!({}));
     }
 
     #[tokio::test]
     async fn flux_werkzeug_finden() {
         let (ask, _s) = fake_ask(|req| (req.path == "/api/v1/tools/").then(|| Resp::json(200, &tools()))).await;
         let images = images(ask);
-        assert_eq!(images.discover().await, Some(FluxTool { id: "flux_bild".into(), name: "Flux Bild".into() }));
+        assert_eq!(images.discover().await, Some(ImageTool { id: "flux_bild".into(), name: "Flux Bild".into(), function: "bild_erstellen".into(), params: Value::Null }));
         assert!(images.available());
         let (ask, _s) = fake_ask(|req| (req.path == "/api/v1/tools/").then(|| Resp::json(200, &json!([tools()[0].clone()])))).await;
         assert_eq!(self::images(ask).discover().await, None);
@@ -1404,7 +1532,7 @@ mod tests {
         assert!(sent["messages"][1]["content"].as_str().unwrap().contains("\"format\": \"querformat\""));
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(calls(&server).iter().any(|c| c.path == "/api/v1/chats/tmp1" && c.method == "DELETE"), "vorübergehender Chat gelöscht");
-        let re = Regex::new(r"^Flux erstellt das Bild … \d+ s$").unwrap();
+        let re = Regex::new(r"^ASK erstellt das Bild … \d+ s$").unwrap();
         assert!(progress.lock().iter().any(|t| re.is_match(t)), "{:?}", progress.lock());
     }
 
@@ -1452,7 +1580,7 @@ mod tests {
         })
         .await;
         let err = images(ask).create(dir.path(), &json!({ "beschreibung": "Fuchs" }), CreateOptions { chat: "c1".into(), ..Default::default() }).await.unwrap_err().to_string();
-        let re = Regex::new(r"ASK hat kein Bild zurückgegeben\. Antwort von ASK: «Das Bild konnte nicht erstellt werden\.» Details: \.ask/arbeit/c1/flux-\w+\.json").unwrap();
+        let re = Regex::new(r"ASK hat kein Bild zurückgegeben\. Antwort von ASK: «Das Bild konnte nicht erstellt werden\.» Details: \.ask/arbeit/c1/bild-\w+\.json").unwrap();
         assert!(re.is_match(&err), "{err}");
         assert_eq!(std::fs::read_dir(dir.path().join(".ask/arbeit/c1")).unwrap().count(), 1);
         assert!(!dir.path().join("bilder").exists());

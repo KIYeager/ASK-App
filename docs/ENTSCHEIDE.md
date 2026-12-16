@@ -1931,3 +1931,20 @@ Neu: `npm run neue-version -- 0.6.0 "Text"` (`scripts/version.js`) prüft die Fo
 Bleibt: `benchmark.yml` holt eine alte Version zum Vergleich aus ASK-Releases. ASK-Releases auf GitHub bleibt, bis alle Laptops die Version aus dem Unternehmensportal haben.
 
 Tests: `tests/scripts.test.js` (Form, grösser, alles bleibt bei Fehlern, Dateien geschrieben; `resources/neu.json` passt zur Version), `tests/ui/update.test.mjs` («Neu in ASK» aus Profil und Hilfe ohne Link).
+
+## E131 Ideogram statt Flux für Bilder
+
+ASK hat das Werkzeug «Flux Bild» durch «Ideogram Bild» ersetzt. Ideogram erstellt Bilder bis 16 Megapixel in verschiedenen Formaten; bearbeitete Bilder haben höchstens 4 Megapixel (die Vorlage darf grösser sein).
+
+Die Parameter von «Ideogram Bild» liessen sich beim Bau nicht nachsehen. Die App passt sich darum dem Werkzeug an, statt Flux fest vorauszusetzen (`bild.rs`):
+- **Finden:** zuerst eine Funktion `bild_erstellen`, sonst ein Werkzeug, dessen id oder Name «Ideogram» oder «Flux» enthält. Die App merkt sich Funktionsname und Parameter (`ImageTool`) und nennt in der Anfrage an ASK diese Funktion.
+- **Argumente:** `tool_arguments` schickt nur Parameter, die das Werkzeug kennt, auch unter anderem Namen (`beschreibung` → `prompt`, `format` → `aspect_ratio` …). Erlaubt das Werkzeug nur feste Werte, übersetzt die App ihre eigenen (`breitbild` → `16:9`, `16x9` oder `ASPECT_16_9`, `maximal` → `QUALITY`). Gibt es einen Wert nicht, fällt er weg und das Werkzeug nimmt seinen Standard. Nennt ASK keine Parameter, gehen die Argumente wie bisher mit.
+- **Formate:** neu `klassisch` (4:3) und `klassisch_hoch` (3:4); `panorama` wird je nach Werkzeug 21:9 oder 3:1.
+- **Grösse:** Bilder bis 100 MB statt 40 MB (16 MP als PNG). Vorlagen zum Bearbeiten verkleinert die App auf höchstens 4 MP (Seitenverhältnis bleibt) statt auf 2048 Pixel Kantenlänge.
+- **Bearbeiten:** Ist die Vorlage grösser als das Ergebnis (z. B. 16 MP bearbeitet zu 4 MP), überschreibt das Ergebnis sie nicht, sondern kommt daneben (`bild-2.png`). Sonst ersetzt es die Vorlage wie bisher.
+- **Werkzeuge aus ASK:** Das Bildwerkzeug erscheint nicht im Menü «Werkzeuge» (E90), auch unter dem neuen Namen.
+- Texte ohne «Flux»: Status «ASK erstellt das Bild», Ablauf bei Fehlern unter `.ask/arbeit/<Chat>/bild-….json`.
+
+Per Chat: keine neue Einstellung, darum nichts für `einstellung_aendern`.
+
+Tests: `bild.rs` (`ideogram_mit_eigenen_parametern_finden`, `argumente_passend_zum_werkzeug`, Vorlage behalten in `dateinamen_neu_nummeriert_gewuenscht_vorlage_ersetzen`), `asktools/tests.rs` (Ideogram nicht im Menü).

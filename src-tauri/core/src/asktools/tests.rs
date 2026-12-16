@@ -19,6 +19,7 @@ fn tool_list() -> Value {
         { "id": "server:mcp:monitoring", "name": "Monitoring", "meta": { "description": "Zabbix" } },
         { "id": "server:mcp:ticket", "name": "Tickets", "authenticated": false },
         { "id": "flux_bild", "name": "Flux Bild", "specs": [{ "name": "bild_erstellen" }] },
+        { "id": "ideogram_bild", "name": "Ideogram Bild", "specs": [{ "name": "ideogram_bild" }] },
         { "id": "alt", "name": "Alt", "is_active": false, "specs": [{ "name": "x" }] },
     ])
 }
@@ -106,7 +107,7 @@ pub(crate) fn output(id: &str, text: &str) -> Value {
 fn liste_aus_ask() {
     let tools = parse_tools(&tool_list());
     let ids: Vec<&str> = tools.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(ids, vec!["tfbern_dokumente", "server:netbox", "server:mcp:monitoring", "server:mcp:ticket"], "Flux (eigener Weg) und abgeschaltete fehlen");
+    assert_eq!(ids, vec!["tfbern_dokumente", "server:netbox", "server:mcp:monitoring", "server:mcp:ticket"], "Bildwerkzeuge (eigener Weg) und abgeschaltete fehlen");
     assert!(tools[3].needs_login && !tools[2].needs_login);
     let f = functions_of(&tools[..3], &parameters_of(&tool_list()));
     let keys: Vec<&str> = f.iter().map(|x| x.key.as_str()).collect();
